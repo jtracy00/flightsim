@@ -1,0 +1,207 @@
+// Forest scatter worker: turns one 640 m vegetation tile (tools/veg_tiles.py: canopy colour + forest density)
+// and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
+// tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
+
+export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number }
+export interface ScatterInit {
+  type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
+  vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
+}
+export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
+export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
+
+const L = 10;
+const HN = 259;
+const GRID = 92;   // near grid per tile side: 640 / 92 = 6.96 m, about one canopy tree per crown in closed forest
+
+let cfg: ScatterInit;
+const byForm: Record<string, number[]> = {};
+
+function hash(a: number, b: number, c: number) {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x7f4a7c15, 0xc2b2ae35) ^ Math.imul(c + 0x165667b1, 0x27d4eb2f);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+// smooth value noise over world metres (stands of pine, tall and short patches)
+function vnoise(x: number, y: number, scale: number, seed: number) {
+  const gx = x / scale, gy = y / scale, ix = Math.floor(gx), iy = Math.floor(gy);
+  const fx = gx - ix, fy = gy - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const h = (a: number, b: number) => hash(a, b, seed);
+  return (h(ix, iy) * (1 - sx) + h(ix + 1, iy) * sx) * (1 - sy) + (h(ix, iy + 1) * (1 - sx) + h(ix + 1, iy + 1) * sx) * sy;
+}
+const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lin = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+
+async function pixels(url: string): Promise<Uint8ClampedArray> {
+  const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const c = new OffscreenCanvas(bmp.width, bmp.height);
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(bmp, 0, 0);
+  bmp.close();
+  return g.getImageData(0, 0, c.width, c.height).data;
+}
+async function heights(i: number, j: number): Promise<Uint16Array | null> {
+  const r = await fetch(`${cfg.base}/h/${L}/${i}_${j}.h16z`);
+  if (!r.ok) return null;
+  const h = new Uint16Array(await new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  for (let row = 0; row < HN; row++) {
+    let acc = 0;
+    for (let c = row * HN, e = c + HN; c < e; c++) { acc = (acc + h[c]) & 0xffff; h[c] = acc; }
+  }
+  return h;
+}
+
+interface Foot { minx: number; miny: number; maxx: number; maxy: number; rect?: number[]; ring?: number[] }
+const footCache = new Map<string, Promise<Foot[]>>();
+/** building footprints of a level-9 tile (tools/buildings_tiles.py), if that tile has any */
+function footprints(i: number, j: number): Promise<Foot[]> {
+  const k = `${i}_${j}`;
+  if (!footCache.has(k)) {
+    if (footCache.size > 64) footCache.delete(footCache.keys().next().value!);
+    footCache.set(k, fetch(`${cfg.base}/b/${k}.json`).then((r) => (r.ok ? r.json() : { b: [] })).catch(() => ({ b: [] })).then((d) =>
+      (d.b as number[][]).map((r) => {
+        const s = r.slice(8);
+        if (s[0] === 0) {
+          const [, cx, cy, hl, hw, a] = s, e = hl + hw + 2;
+          return { minx: cx - e, miny: cy - e, maxx: cx + e, maxy: cy + e, rect: [cx, cy, hl, hw, Math.cos(a), Math.sin(a)] };
+        }
+        const q = s.slice(1), xs = q.filter((_, n) => n % 2 === 0), ys = q.filter((_, n) => n % 2 === 1);
+        return { minx: Math.min(...xs) - 2, miny: Math.min(...ys) - 2, maxx: Math.max(...xs) + 2, maxy: Math.max(...ys) + 2, ring: q };
+      })));
+  }
+  return footCache.get(k)!;
+}
+
+async function gen(job: ScatterJob): Promise<ScatterResult> {
+  const S = cfg.root / 2 ** L, half = cfg.root / 2;
+  const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
+  const [veg, hts, blds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j), footprints(job.i >> 1, job.j >> 1)]);
+  // no tree grows through a roof (lidar building footprints, 1.5 m clearance)
+  const onRoof = (x: number, y: number) => {
+    for (const b of blds) {
+      if (x < b.minx || x > b.maxx || y < b.miny || y > b.maxy) continue;
+      if (b.rect) {
+        const dx = x - b.rect[0], dy = y - b.rect[1];
+        const s = dx * b.rect[4] + dy * b.rect[5], t = -dx * b.rect[5] + dy * b.rect[4];
+        if (Math.abs(s) < b.rect[2] + 1.5 && Math.abs(t) < b.rect[3] + 1.5) return true;
+      } else if (b.ring) {
+        let inside = false;
+        const r = b.ring;
+        for (let k = 0, m = r.length - 2; k < r.length; m = k, k += 2) {
+          if ((r[k + 1] > y) !== (r[m + 1] > y) && x < ((r[m] - r[k]) * (y - r[k + 1])) / (r[m + 1] - r[k + 1]) + r[k]) inside = !inside;
+        }
+        if (inside) return true;
+      }
+    }
+    return false;
+  };
+  const N = cfg.vegPx, px = S / N, hs = S / cfg.cells;
+  const out = new Float32Array(job.cap * 12);
+  let n = 0;
+  const dens = (x: number, y: number) => {   // bilinear forest density
+    const cx = Math.min(N - 1.001, Math.max(0, (x - x0) / px - 0.5)), cy = Math.min(N - 1.001, Math.max(0, (y1 - y) / px - 0.5));
+    const c0 = Math.floor(cx), r0 = Math.floor(cy), fx = cx - c0, fy = cy - r0;
+    const a = (c: number, r: number) => veg[(r * N + c) * 4 + 3] / 255;
+    return (a(c0, r0) * (1 - fx) + a(c0 + 1, r0) * fx) * (1 - fy) + (a(c0, r0 + 1) * (1 - fx) + a(c0 + 1, r0 + 1) * fx) * fy;
+  };
+  const ground = (x: number, y: number) => {
+    if (!hts) return 0;
+    const cx = (x - x0) / hs + 1, ry = (y1 - y) / hs + 1;
+    const c0 = Math.min(HN - 2, Math.max(0, Math.floor(cx))), r0 = Math.min(HN - 2, Math.max(0, Math.floor(ry)));
+    const fx = cx - c0, fy = ry - r0;
+    const g = (c: number, r: number) => (hts[r * HN + c] - cfg.heightOffset) * cfg.heightScale;
+    return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
+  };
+  const ref = cfg.ref, refLum = 0.2126 * ref[0] + 0.7152 * ref[1] + 0.0722 * ref[2];
+  const cell = S / GRID;
+  const step = job.far ? 2 : 1;
+  grid: for (let gj = 0; gj < GRID; gj += step) for (let gi = 0; gi < GRID; gi += step) {
+    const gx = job.i * GRID + gi, gy = job.j * GRID + gj;   // global grid index: hashes match across tiles
+    const x = x0 + (gi + 0.1 + 0.8 * hash(gx, gy, 1)) * cell;
+    const y = y1 - (gj + 0.1 + 0.8 * hash(gx, gy, 2)) * cell;
+    let hole = onRoof(x, y);
+    for (const r of cfg.holes) if (x > r[0] && x < r[2] && y > r[1] && y < r[3]) { hole = true; break; }
+    if (hole) continue;
+    const d = dens(x, y);
+    if (hash(gx, gy, 3) > sstep(0.22, 0.7, d)) continue;
+    // canopy colour under the tree (dehazed, linear)
+    const c = Math.min(N - 1, Math.max(0, Math.floor((x - x0) / px))), r = Math.min(N - 1, Math.max(0, Math.floor((y1 - y) / px)));
+    const o = (r * N + c) * 4;
+    const t = [lin(veg[o]), lin(veg[o + 1]), lin(veg[o + 2])];
+    const lum = 0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2];
+    const dark = lum / refLum;
+    // open ground within ~12 m: this tree stands at a forest edge (road, field, yard)
+    const rim = 1 - sstep(0.15, 0.5, Math.min(dens(x + 12, y), dens(x - 12, y), dens(x, y + 12), dens(x, y - 12)));
+    // species: dark, blue-green canopy in pine-leaning stands reads as loblolly/Virginia pine
+    const stand = vnoise(x, y, 180, 11);
+    const pPine = sstep(1.0, 0.62, dark) * sstep(0.25, 0.65, stand) * 0.9 + 0.04;
+    const edge = 1 - sstep(0.45, 0.85, d);       // 0 deep in the forest, 1 at a thin edge or a lone tree
+    const u = hash(gx, gy, 4);
+    let form: string;
+    if (u < pPine) form = "pine";
+    else if (edge > 0.5 && d < 0.5 && hash(gx, gy, 5) < 0.55) form = hash(gx, gy, 23) < 0.3 && byForm.cedar ? "cedar" : "open";
+    else if (rim > 0.4 && hash(gx, gy, 24) < 0.12 && byForm.cedar) form = "cedar";
+    else if (edge > 0.25 && hash(gx, gy, 6) < 0.3 * edge) form = "sapling";
+    else { const w = hash(gx, gy, 7); form = w < 0.3 ? "broad" : w < 0.45 ? "tall" : "round"; }
+    const list = byForm[form] ?? byForm.round;
+    const vi = list[Math.floor(hash(gx, gy, 8) * list.length) % list.length];
+    const V = cfg.variants[vi];
+    // height: stand-scale variation, shorter at edges; crown radius sized to close the canopy at this spacing
+    const tallness = vnoise(x, y, 260, 21);
+    const nz = hash(gx, gy, 9) - 0.5;
+    let H: number, R: number;
+    if (form === "pine") { H = 15 + 10 * tallness + 4 * nz; R = 3.4 + 0.8 * nz; }
+    else if (form === "cedar") { H = 6 + 6 * hash(gx, gy, 10); R = 1.6 + 0.8 * hash(gx, gy, 11); }
+    else if (form === "sapling") { H = 5 + 3 * hash(gx, gy, 10); R = 2.2 + 0.6 * nz; }
+    else if (form === "open") { H = 9 + 6 * tallness + 3 * nz; R = 4.5 + 2.0 * hash(gx, gy, 10); }
+    else { H = 13 + 11 * tallness + 4 * nz; R = 4.8 + 1.0 * nz; }
+    H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
+    if (job.far) R *= 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
+    const sz = Math.max(0.2, H / V.height_m);
+    const sxy = Math.max(0.6 * sz, Math.min(1.8 * sz, R / V.crown_radius_m));
+    // tint: the calibrated species tint, scaled by this canopy's colour relative to the region's dense forest
+    const kind = V.kind === "deciduous_open" || V.kind === "shrub" ? "deciduous" : V.kind;
+    const base = cfg.tints[kind] ?? cfg.tints.deciduous;
+    const mixc = (k: number) => Math.min(1.5, Math.max(0.6, (0.6 * t[k] + 0.4 * ref[k]) / ref[k]));
+    const g = mixc(1);
+    const tint = [base[0] * Math.min(mixc(0), g * 1.1), base[1] * g, base[2] * Math.min(mixc(2), g * 1.1)];
+    const k = n * 12;
+    out[k] = x; out[k + 1] = y; out[k + 2] = ground(x, y) - 0.3; out[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
+    out[k + 4] = sxy; out[k + 5] = sz; out[k + 6] = vi; out[k + 7] = hash(gx, gy, 13);
+    out[k + 8] = tint[0]; out[k + 9] = tint[1]; out[k + 10] = tint[2];
+    if (++n >= job.cap) break grid;
+    // forest edge: a wall of saplings and shrubs in the edge light, leafy to the ground (near tiles only)
+    if (!job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
+      const sap = hash(gx, gy, 15) < 0.45;
+      const sl = sap ? byForm.sapling : byForm.shrub;
+      const si = sl[Math.floor(hash(gx, gy, 16) * sl.length) % sl.length];
+      const SV = cfg.variants[si];
+      const ex = x + (hash(gx, gy, 17) - 0.5) * cell * 0.9, ey = y + (hash(gx, gy, 18) - 0.5) * cell * 0.9;
+      const sh = sap ? 4 + 3.5 * hash(gx, gy, 19) : 2 + 2.5 * hash(gx, gy, 19);
+      const ssz = sh / SV.height_m;
+      const q = n * 12;
+      out[q] = ex; out[q + 1] = ey; out[q + 2] = ground(ex, ey) - 0.2; out[q + 3] = hash(gx, gy, 20) * Math.PI * 2;
+      out[q + 4] = ssz * (0.9 + 0.4 * hash(gx, gy, 21)); out[q + 5] = ssz; out[q + 6] = si; out[q + 7] = hash(gx, gy, 22);
+      const sb = cfg.tints.deciduous;
+      out[q + 8] = sb[0] * tint[0] / base[0]; out[q + 9] = sb[1] * tint[1] / base[1]; out[q + 10] = sb[2] * tint[2] / base[2];
+      if (++n >= job.cap) break grid;
+    }
+  }
+  return { type: "done", id: job.id, data: out, count: n };
+}
+
+self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
+  const m = e.data;
+  if (m.type === "init") {
+    cfg = m;
+    m.variants.forEach((v, i) => (byForm[v.form] ??= []).push(i));
+    return;
+  }
+  try {
+    const r = await gen(m);
+    (self as unknown as Worker).postMessage(r, [r.data.buffer]);
+  } catch (err) {
+    console.warn("scatter", m.key, err);
+    (self as unknown as Worker).postMessage({ type: "done", id: m.id, data: new Float32Array(0), count: 0 });
+  }
+};

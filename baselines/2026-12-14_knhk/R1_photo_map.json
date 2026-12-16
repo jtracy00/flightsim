@@ -1,0 +1,210 @@
+{
+ "_note": "Shot -> reference photos (files in reference/regions/photos/, git-ignored; licences in photos_ledger.json). Each shot is measured on the materials listed; tolerance = the spread between its photos. crop = fraction box (l,t,r,b) of the material area, applied to render and photos alike.",
+ "forest_edge_eye": {
+  "refs": [
+   "smd_road_forest_aug",
+   "smd_road_forest_aug_b",
+   "pine_stand_edge_aug",
+   "md2_4_treelines_may",
+   "md712_sunny_may"
+  ],
+  "classes": [
+   "veg"
+  ],
+  "crop": "0,0,1,0.75"
+ },
+ "forest_edge_8m": {
+  "refs": [
+   "calvert_forest_interior",
+   "smd_road_forest_aug",
+   "smd_road_forest_aug_b"
+  ],
+  "classes": [
+   "veg"
+  ],
+  "crop": "0,0,1,0.8"
+ },
+ "road_eye": {
+  "refs": [
+   "md235_stmarys_may",
+   "great_mills_rd",
+   "md235_nas_gate2",
+   "md712_sunny_may",
+   "smd_road_forest_aug"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.45,1,1"
+ },
+ "field_eye": {
+  "refs": [
+   "point_lookout_field",
+   "monocacy_field",
+   "md712_sunny_may"
+  ],
+  "classes": [
+   "veg",
+   "ground"
+  ],
+  "crop": "0,0.55,1,1"
+ },
+ "lot_eye": {
+  "refs": [
+   "parkland_lot",
+   "great_mills_rd"
+  ],
+  "classes": [
+   "ground"
+  ],
+  "crop": "0,0.6,1,1"
+ },
+ "house_eye": {
+  "refs": [
+   "calvert_house"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0,1,1"
+ },
+ "commercial_eye": {
+  "refs": [
+   "md235_commercial",
+   "great_mills_rd",
+   "parkland_lot"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "rwy_eye": {
+  "refs": [
+   "suburban_threshold"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.5,1,1"
+ },
+ "rwy_final": {
+  "refs": [
+   "w18_final"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.2,1,1"
+ },
+ "forest_150m": {
+  "refs": [
+   "osprey_over_lexpark",
+   "annapolis_oblique_june"
+  ],
+  "classes": [
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "forest_canopy_60m": {
+  "refs": [
+   "osprey_over_lexpark"
+  ],
+  "classes": [
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "suburb_150m": {
+  "refs": [
+   "rt29_216_suburb_sep",
+   "annapolis_oblique_june"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "commercial_150m": {
+  "refs": [
+   "arundel_mills_sep",
+   "osprey_over_lexpark"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "region_1500m": {
+  "refs": [
+   "pax_p8_p3_overview",
+   "annapolis_oblique_june"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.35,1,1"
+ },
+ "region_5000m": {
+  "refs": [
+   "airliner_sep_maryland",
+   "airliner_sep_maryland_b"
+  ],
+  "classes": [
+   "ground"
+  ],
+  "crop": "0,0.35,1,1"
+ },
+ "shore_30m": {
+  "refs": [
+   "hail_cove_marsh",
+   "point_lookout_field"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "water_300m": {
+  "refs": [
+   "swan_island_bay",
+   "hail_cove_marsh"
+  ],
+  "classes": [
+   "ground"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "road_30m": {
+  "refs": [
+   "md4_overpass_oct",
+   "rt29_216_suburb_sep"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ },
+ "house_150m": {
+  "refs": [
+   "rt29_216_suburb_sep",
+   "annapolis_oblique_june"
+  ],
+  "classes": [
+   "ground",
+   "veg"
+  ],
+  "crop": "0,0.3,1,1"
+ }
+}

@@ -1,0 +1,186 @@
+// Forest everywhere: a streamed pool of trees grown from the world's vegetation tiles (tools/veg_tiles.py) in
+// a worker, around the camera. Tiles within NEAR_M get every tree; out to FAR_M a quarter of them with wider
+// crowns. Nothing is stored per tree: a tile regrows the same trees whenever it comes back into range.
+// Drawn by a Trees pool that shares the hero trees' meshes and impostors (same variant list).
+import type { Meta, TreeVariant } from "./meta";
+import type { Drawable, FrameContext } from "./renderer";
+import { Trees } from "./trees";
+import type { World } from "./world";
+import type { ScatterInit, ScatterJob, ScatterResult } from "./scatter_worker";
+
+const L = 10;
+const NEAR_M = 2000, FAR_M = 4200, MAX_AGL = 6000;
+const NEAR_SLOTS = 44, FAR_SLOTS = 120;
+const NEAR_CAP = Math.ceil(92 * 92 * 1.3), FAR_CAP = 46 * 46;
+const WORKERS = 3;
+// Species tints (linear albedo multipliers) as calibrated for the hero lidar trees against the same imagery
+// (tools/prep_web.py medians for knhk_hero); the scatter scales them by each tree's own canopy colour.
+const HERO_TINTS: Record<string, number[]> = { deciduous: [0.336, 0.486, 0.332], evergreen: [0.16, 0.268, 0.215] };
+// Closed canopy renders darker and greener than those mostly open-grown lidar trees (crowns shade each other):
+// per-channel gain measured overhead at 400 m, scatter on vs off over the same forest (match the photo).
+export const CANOPY_GAIN = [1.7, 1.05, 1.45];
+const TINTS = Object.fromEntries(Object.entries(HERO_TINTS).map(([k, t]) => [k, t.map((c, i) => c * CANOPY_GAIN[i])]));
+
+interface Veg { level: number; px: number; tiles: string[]; forest_ref_lin: number[] }
+interface Slot { key: string; far: boolean; ready: boolean; job: number }
+
+/** Variant list in the order prep_web assigns indices (sorted names), from the generator's trees.json. */
+export async function treeVariants(): Promise<TreeVariant[]> {
+  const a = await (await fetch("/assets/trees/trees.json")).json();
+  return Object.keys(a).sort().map((n) => ({
+    name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
+    crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),
+    lods: a[n].lods, atlas: a[n].atlas, count: 0,
+  }));
+}
+
+export class Scatter implements Drawable {
+  trees!: Trees;
+  visible = true;
+  private veg!: Veg;
+  private have = new Set<string>();
+  private slots: (Slot | null)[] = [];
+  private workers: Worker[] = [];
+  private busy = 0;
+  private jobs = new Map<number, number>();   // job id -> slot
+  private nextJob = 1;
+  private zeros = new Float32Array(NEAR_CAP * 12);
+  stats = { tiles: 0, trees: 0, pending: 0, missing: 0, starved: 0 };
+  private counts: number[] = [];
+
+  private base: string;
+  constructor(private device: GPUDevice, private world: World) { this.base = world.base; }
+
+  async load(variants: TreeVariant[], holes: number[][], frameLayout: GPUBindGroupLayout, frameGroup: GPUBindGroup, share?: Trees) {
+    const v = this.world.meta.layers.veg;
+    if (!v) throw new Error("region has no vegetation layer (run tools/veg_tiles.py)");
+    this.veg = v as unknown as Veg;
+    this.have = new Set(this.veg.tiles);
+    const meta = { trees: { count: 0, stride_floats: 12, fields: [], variants } } as unknown as Meta;
+    if (share && share.vars.map((v) => v.name).join() !== variants.map((v) => v.name).join()) throw new Error("scatter: variant lists differ");
+    this.trees = new Trees(this.device, meta, { capacity: NEAR_SLOTS * NEAR_CAP + FAR_SLOTS * FAR_CAP, share });
+    this.trees.impostorGain = 1.5;   // overhead closed canopy vs the photo (eye-level meshes stay as calibrated)
+    await this.trees.load(null, frameLayout, frameGroup);
+    this.trees.fade = [FAR_M - 1500, FAR_M - 150];
+    // cheaper than the hero set: meshes only when big on screen, sub-2-px crowns dropped, near shadows only
+    this.trees.lodScreen = [0.3, 0.15, 0.003];
+    this.trees.shadowCascades = 2;
+    this.slots = new Array(NEAR_SLOTS + FAR_SLOTS).fill(null);
+    this.counts = new Array(this.slots.length).fill(0);
+    const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
+    const init: ScatterInit = {
+      type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
+      vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: TINTS, holes,
+      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m })),
+    };
+    for (let k = 0; k < WORKERS; k++) {
+      const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });
+      wk.postMessage(init);
+      wk.onmessage = (e: MessageEvent<ScatterResult>) => this.done(e.data);
+      this.workers.push(wk);
+    }
+  }
+
+  private slotRange(s: number): [number, number] {
+    return s < NEAR_SLOTS ? [s * NEAR_CAP, NEAR_CAP] : [NEAR_SLOTS * NEAR_CAP + (s - NEAR_SLOTS) * FAR_CAP, FAR_CAP];
+  }
+  private clear(s: number) {
+    const [at, cap] = this.slotRange(s);
+    this.trees.setInstances(at, this.zeros.subarray(0, cap * 12));
+    this.slots[s] = null;
+    this.counts[s] = 0;
+  }
+  /** Drop every tile (in-flight jobs are ignored when they return), so what is drawn next depends only on the
+   *  camera, not on where it has been: repeatable captures. */
+  reset() {
+    for (let s = 0; s < this.slots.length; s++) if (this.slots[s]) this.clear(s);
+    this.jobs.clear();
+    this.busy = 0;
+  }
+  private done(r: ScatterResult) {
+    this.busy = Math.max(0, this.busy - 1);
+    const s = this.jobs.get(r.id);
+    this.jobs.delete(r.id);
+    if (s == null) return;
+    const slot = this.slots[s];
+    if (!slot || slot.job !== r.id) return;   // released or reassigned while the worker was busy
+    const [at] = this.slotRange(s);
+    if (r.data.length) this.trees.setInstances(at, r.data);
+    slot.ready = true;
+    this.counts[s] = r.count;
+    // the other density of the same tile can go now that this one is drawn
+    for (let k = 0; k < this.slots.length; k++) {
+      const o = this.slots[k];
+      if (k !== s && o && o.key === slot.key && o.far !== slot.far) this.clear(k);
+    }
+  }
+
+  private update(cam: ArrayLike<number>) {
+    const S = this.world.meta.root / 2 ** L, half = this.world.meta.root / 2;
+    const agl = cam[2] - this.world.heightAt(cam[0], cam[1]);
+    const want = new Map<string, { far: boolean; d: number; i: number; j: number }>();
+    if (agl < MAX_AGL) {
+      const n = Math.ceil(FAR_M / S) + 1;
+      const ci = Math.floor((cam[0] + half) / S), cj = Math.floor((cam[1] + half) / S);
+      for (let dj = -n; dj <= n; dj++) for (let di = -n; di <= n; di++) {
+        const i = ci + di, j = cj + dj, key = `${i}_${j}`;
+        if (!this.have.has(key)) continue;
+        // distance from the camera to the nearest point of the tile
+        const x0 = -half + i * S, y0 = -half + j * S;
+        const dx = Math.max(x0 - cam[0], 0, cam[0] - x0 - S), dy = Math.max(y0 - cam[1], 0, cam[1] - y0 - S);
+        const d = Math.hypot(dx, dy, Math.max(0, agl - 300));
+        if (d > FAR_M) continue;
+        want.set(key, { far: d > NEAR_M, d, i, j });
+      }
+    }
+    // release what is no longer wanted at that density (keep a ready tile until its replacement is ready)
+    for (let s = 0; s < this.slots.length; s++) {
+      const o = this.slots[s];
+      if (!o) continue;
+      const w = want.get(o.key);
+      if (!w) { this.clear(s); continue; }
+      if (w.far !== o.far && !o.ready) this.clear(s);
+    }
+    // request missing tiles, nearest first
+    const order = [...want].sort((a, b) => a[1].d - b[1].d);
+    for (const [key, w] of order) {
+      if (this.busy >= WORKERS * 2) break;
+      if (this.slots.some((o) => o && o.key === key && o.far === w.far)) continue;
+      const lo = w.far ? NEAR_SLOTS : 0, hi = w.far ? this.slots.length : NEAR_SLOTS;
+      let s = -1;
+      for (let k = lo; k < hi; k++) if (!this.slots[k]) { s = k; break; }
+      if (s < 0) continue;
+      const id = this.nextJob++;
+      this.slots[s] = { key, far: w.far, ready: false, job: id };
+      this.jobs.set(id, s);
+      const [, cap] = this.slotRange(s);
+      const job: ScatterJob = { type: "gen", key, i: w.i, j: w.j, far: w.far, cap, id };
+      this.workers[id % WORKERS].postMessage(job);
+      this.busy++;
+    }
+    this.stats.tiles = this.slots.filter((o) => o?.ready).length;
+    this.stats.trees = this.counts.reduce((a, b) => a + b, 0);
+    this.stats.pending = this.busy;
+    // wanted tiles not yet drawn at the wanted density (capture code waits for 0)
+    // ("starved": wanted but every slot of that density is taken, so it will not load; drawn coarser or not at all)
+    let missing = 0, starved = 0;
+    const free = (far: boolean) => { const lo = far ? NEAR_SLOTS : 0, hi = far ? this.slots.length : NEAR_SLOTS; for (let k = lo; k < hi; k++) if (!this.slots[k]) return true; return false; };
+    const freeNear = free(false), freeFar = free(true);
+    for (const [key, w] of want) {
+      if (this.slots.some((o) => o && o.ready && o.key === key && o.far === w.far)) continue;
+      if (this.slots.some((o) => o && o.key === key && o.far === w.far) || (w.far ? freeFar : freeNear)) missing++;
+      else starved++;
+    }
+    this.stats.missing = missing;
+    this.stats.starved = starved;
+  }
+
+  prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
+    if (!this.visible) return;
+    this.update(ctx.cam.pos);
+    this.trees.prepare(enc, ctx);
+  }
+  draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade: number) {
+    if (this.visible) this.trees.draw(pass, g, mode, cascade);
+  }
+}

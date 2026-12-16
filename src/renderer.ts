@@ -1,0 +1,369 @@
+// Frame orchestration: atmosphere LUTs -> sun shadow cascades -> scene (4x MSAA HDR) -> composite.
+import { mat4 } from "wgpu-matrix";
+import { Atmosphere } from "./atmosphere";
+import { Camera, V3, cross, dot, norm } from "./camera";
+import { DEPTH_FORMAT, FRAME_FLOATS, FrameData, HDR_FORMAT, MSAA, SHADOW_SIZE, frameLayout, packFrame } from "./frame";
+import { GPU, shader } from "./gpu";
+import frameWGSL from "./shaders/frame.wgsl?raw";
+import atmoCommon from "./shaders/atmo_common.wgsl?raw";
+import compositeWGSL from "./shaders/composite.wgsl?raw";
+
+export interface Drawable {
+  /** compute work before any pass (culling); cascades: camera-relative shadow view-projections */
+  prepare?(enc: GPUCommandEncoder, ctx: FrameContext): void;
+  draw(pass: GPURenderPassEncoder, frameGroup: GPUBindGroup, mode: "main" | "shadow", cascade: number): void;
+  /** additive light (flames, lights) drawn after the scene into the emissive target, depth-tested, no depth write */
+  drawEmissive?(pass: GPURenderPassEncoder, frameGroup: GPUBindGroup): void;
+}
+
+export interface FrameContext {
+  cam: Camera;
+  viewProj: Float32Array;
+  shadowVP: Float32Array[];
+  cascadeSplits: number[];
+  groundZ: number;
+  /** cascades re-rendered this frame (the far ones refresh less often) */
+  cascadeUpdate: boolean[];
+  cascadeTexel: number[];
+  ts?: (label: string) => GPURenderPassTimestampWrites | undefined;
+  sunDir: V3;
+  frameGroup: GPUBindGroup;
+}
+
+export interface Settings {
+  exposure: number;
+  haze: number;
+  sunDir: V3;
+  shadows: boolean;
+  renderScale: number;
+  /** fixed drawing-buffer size in pixels (repeatable captures); default: the canvas's CSS size x renderScale */
+  size?: [number, number];
+}
+
+export class Renderer {
+  device: GPUDevice;
+  frameLayout: GPUBindGroupLayout;
+  atmo: Atmosphere;
+  drawables: Drawable[] = [];
+  private frameBuf: GPUBuffer;
+  private shadowBufs: GPUBuffer[];
+  private shadowTex: GPUTexture;
+  mainGroup!: GPUBindGroup;
+  private shadowGroups: GPUBindGroup[] = [];
+  private color?: GPUTexture;
+  private resolve?: GPUTexture;
+  private depth?: GPUTexture;
+  private emis?: GPUTexture;
+  private emisResolve?: GPUTexture;
+  private compPipe: GPURenderPipeline;
+  private compGroup?: GPUBindGroup;
+  private size = [0, 0];
+  private time = 0;
+  /** when set, animation time (wind, water) stays at this value: repeatable captures */
+  frozenTime: number | null = null;
+  lastSplits = [0, 0, 0];
+  private frameEntries!: (buf: GPUBuffer, sh: GPUTexture) => GPUBindGroupEntry[];
+  private dummyShadow!: GPUTexture;
+  private offsetFrames: { offset: [number, number]; bufs: GPUBuffer[]; main: GPUBindGroup; shadow: GPUBindGroup[] }[] = [];
+
+  /** Frame bind groups for content authored in a local frame whose origin sits at `offset` in the world:
+   *  identical to the main frame except camPos is shifted, so camera-relative shaders need no changes. */
+  offsetFrame(offset: [number, number]) {
+    const d = this.device;
+    const bufs = [0, 1, 2, 3].map(() => d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+    const f = {
+      offset, bufs,
+      main: d.createBindGroup({ layout: this.frameLayout, entries: this.frameEntries(bufs[0], this.shadowTex) }),
+      shadow: bufs.slice(1).map((b) => d.createBindGroup({ layout: this.frameLayout, entries: this.frameEntries(b, this.dummyShadow) })),
+    };
+    this.offsetFrames.push(f);
+    return f;
+  }
+
+  constructor(private gpu: GPU) {
+    const d = (this.device = gpu.device);
+    this.frameLayout = frameLayout(d);
+    this.frameBuf = d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.shadowBufs = [0, 1, 2].map(() => d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+    this.atmo = new Atmosphere(d, this.frameBuf);
+    this.shadowTex = d.createTexture({
+      size: [SHADOW_SIZE, SHADOW_SIZE, 3], format: DEPTH_FORMAT, label: "shadow cascades",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const dummyShadow = d.createTexture({ size: [1, 1, 1], format: DEPTH_FORMAT, usage: GPUTextureUsage.TEXTURE_BINDING });
+    const cmp = d.createSampler({ compare: "less-equal", minFilter: "linear", magFilter: "linear" });
+    const lin = this.atmo.sampler;
+    const entries = this.frameEntries = (buf: GPUBuffer, sh: GPUTexture): GPUBindGroupEntry[] => [
+      { binding: 0, resource: { buffer: buf } },
+      { binding: 1, resource: sh.createView({ dimension: "2d-array" }) },
+      { binding: 2, resource: cmp },
+      { binding: 3, resource: this.atmo.trans.createView() },
+      { binding: 4, resource: lin },
+      { binding: 5, resource: { buffer: this.atmo.atmoBuf } },
+      { binding: 6, resource: this.atmo.sky.createView() },
+    ];
+    this.mainGroup = d.createBindGroup({ layout: this.frameLayout, entries: entries(this.frameBuf, this.shadowTex) });
+    this.shadowGroups = this.shadowBufs.map((b) => d.createBindGroup({ layout: this.frameLayout, entries: entries(b, dummyShadow) }));
+    this.dummyShadow = dummyShadow;
+    const mod = shader(d, frameWGSL + atmoCommon + compositeWGSL, "composite.wgsl");
+    this.compPipe = d.createRenderPipeline({
+      layout: "auto", label: "composite",
+      vertex: { module: mod, entryPoint: "vs" },
+      fragment: { module: mod, entryPoint: "fs", targets: [{ format: gpu.canvasFormat }] },
+    });
+  }
+
+  private ensureTargets(w: number, h: number) {
+    if (this.size[0] === w && this.size[1] === h) return;
+    this.size = [w, h];
+    for (const t of [this.color, this.resolve, this.depth, this.emis, this.emisResolve]) t?.destroy();
+    const d = this.device;
+    this.color = d.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    this.resolve = d.createTexture({ size: [w, h], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.depth = d.createTexture({ size: [w, h], format: DEPTH_FORMAT, sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.emis = d.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    this.emisResolve = d.createTexture({ size: [w, h], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.compGroup = d.createBindGroup({
+      layout: this.compPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.frameBuf } },
+        { binding: 1, resource: this.resolve.createView() },
+        { binding: 2, resource: this.depth.createView() },
+        { binding: 3, resource: this.atmo.sky.createView() },
+        { binding: 4, resource: this.atmo.ap.createView() },
+        { binding: 5, resource: this.atmo.trans.createView() },
+        { binding: 6, resource: this.atmo.sampler },
+        { binding: 7, resource: this.atmo.apT.createView() },
+        { binding: 8, resource: this.emisResolve.createView() },
+      ],
+    });
+  }
+
+  /** Sun-aligned orthographic light frames covering three slices of the view frustum. Cascade 0 refits every
+   *  frame, cascade 1 every 2nd and cascade 2 every 4th (staggered); a stale frame stays valid because the
+   *  matrix is rebuilt for the current camera position (input is camera-relative). */
+  private lightFrames: { centre: V3; eye: V3; R: number; range: number; tx: number }[] = [];
+  private cascadeKey = "";
+  private frameNo = 0;
+  private fitFwd: V3[] = [];
+  private cascades(cam: Camera, sun: V3, splits: number[]): { vp: Float32Array[]; texel: number[]; update: boolean[] } {
+    const fwd = norm([-sun[0], -sun[1], -sun[2]]);
+    const upRef: V3 = Math.abs(fwd[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
+    const right = norm(cross(fwd, upRef));
+    const up = cross(right, fwd);
+    const tanY = Math.tan(cam.fovY / 2), tanX = tanY * cam.aspect;
+    const f = cam.forward, r = cam.right, u = cam.up;
+    const key = [...splits, ...sun, cam.fovY, cam.aspect].map((v) => v.toFixed(4)).join(",");
+    const all = key !== this.cascadeKey || this.lightFrames.length !== 3;
+    this.cascadeKey = key;
+    const n = this.frameNo++;
+    const update = [true, all || n % 2 === 0, all || n % 4 === 1];
+    let near = cam.near;
+    splits.forEach((far, k) => {
+      const old = this.lightFrames[k];
+      // also refit when the view turned or moved far enough that the stale slice may not cover the frustum
+      if (!update[k] && old) {
+        const ff = this.fitFwd[k];
+        const camW: V3 = [cam.pos[0] + f[0] * (near + far) / 2, cam.pos[1] + f[1] * (near + far) / 2, cam.pos[2] + f[2] * (near + far) / 2];
+        const moved = Math.hypot(camW[0] - old.centre[0], camW[1] - old.centre[1], camW[2] - old.centre[2]);
+        if (dot(ff, f) < 0.995 || moved > old.R * 0.08) update[k] = true;
+      }
+      if (update[k]) {
+        // bounding sphere of the frustum slice (stable radius => no shimmer)
+        const mid = (near + far) / 2;
+        const cRel: V3 = [f[0] * mid, f[1] * mid, f[2] * mid];
+        let R = 0;
+        for (const dd of [near, far]) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+          const c = [0, 1, 2].map((i) => f[i] * dd + r[i] * sx * tanX * dd + u[i] * sy * tanY * dd);
+          R = Math.max(R, Math.hypot(c[0] - cRel[0], c[1] - cRel[1], c[2] - cRel[2]));
+        }
+        R = Math.ceil(R);
+        const tx = (2 * R) / SHADOW_SIZE;
+        // snap the centre to the shadow texel grid in world space
+        const cW: V3 = [cRel[0] + cam.pos[0], cRel[1] + cam.pos[1], cRel[2] + cam.pos[2]];
+        const lx = dot(cW, right), ly = dot(cW, up);
+        const sx = Math.round(lx / tx) * tx - lx, sy = Math.round(ly / tx) * tx - ly;
+        const centre: V3 = [cW[0] + right[0] * sx + up[0] * sy, cW[1] + right[1] * sx + up[1] * sy, cW[2] + right[2] * sx + up[2] * sy];
+        const L = R + 6000; // reach casters up-sun of the slice
+        const eye: V3 = [centre[0] - fwd[0] * L, centre[1] - fwd[1] * L, centre[2] - fwd[2] * L];
+        this.lightFrames[k] = { centre, eye, R, range: L + R, tx };
+        this.fitFwd[k] = [...f] as V3;
+      }
+      near = far;
+    });
+    // light coords of p_rel: (dot(p_rel + cam - centre, right)/R, ..., dot(p_rel + cam - eye, fwd)/range)
+    const cc = cam.pos;
+    const vp = this.lightFrames.map(({ centre, eye, R, range }) => {
+      const m = new Float32Array(16);
+      const row = (axis: V3, origin: V3, sc: number, k: number) => {
+        m[0 + k] = axis[0] * sc; m[4 + k] = axis[1] * sc; m[8 + k] = axis[2] * sc;
+        m[12 + k] = (dot(cc, axis) - dot(origin, axis)) * sc;
+      };
+      row(right, centre, 1 / R, 0);
+      row(up, centre, 1 / R, 1);
+      row(fwd, eye, 1 / range, 2);
+      m[15] = 1;
+      return m;
+    });
+    return { vp, texel: this.lightFrames.map((l) => l.tx), update };
+  }
+
+  // ---- GPU timing (timestamp-query): begin/end writes on each pass, read back asynchronously
+  gpuTimes: Record<string, number> = {};
+  private tsSet?: GPUQuerySet;
+  private tsResolve?: GPUBuffer;
+  private tsRead?: GPUBuffer;
+  private tsBusy = false;
+  private tsLabels: string[] = [];
+  ts = (label: string): GPURenderPassTimestampWrites | undefined => {
+    if (!this.gpu.features.has("timestamp-query") || this.tsLabels.length >= 16) return undefined;
+    if (!this.tsSet) {
+      this.tsSet = this.device.createQuerySet({ type: "timestamp", count: 32 });
+      this.tsResolve = this.device.createBuffer({ size: 256, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      this.tsRead = this.device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    }
+    const i = this.tsLabels.length * 2;
+    this.tsLabels.push(label);
+    return { querySet: this.tsSet, beginningOfPassWriteIndex: i, endOfPassWriteIndex: i + 1 };
+  };
+  private resolveTimes(enc: GPUCommandEncoder): (() => void) | undefined {
+    const n = this.tsLabels.length * 2;
+    if (!this.tsSet || n === 0 || this.tsBusy) return;
+    enc.resolveQuerySet(this.tsSet, 0, n, this.tsResolve!, 0);
+    enc.copyBufferToBuffer(this.tsResolve!, 0, this.tsRead!, 0, n * 8);
+    const labels = [...this.tsLabels];
+    this.tsBusy = true;
+    return () => this.tsRead!.mapAsync(GPUMapMode.READ).then(() => {
+      const t = new BigUint64Array(this.tsRead!.getMappedRange().slice(0, n * 8));
+      this.tsRead!.unmap();
+      const k = 0.1;   // exponential smoothing
+      let sum = 0;
+      labels.forEach((l, j) => {
+        const ms = Math.max(0, Number(t[2 * j + 1] - t[2 * j]) / 1e6);
+        sum += ms;
+        this.gpuTimes[l] = (this.gpuTimes[l] ?? ms) * (1 - k) + ms * k;
+      });
+      this.gpuTimes.total = (this.gpuTimes.total ?? sum) * (1 - k) + sum * k;
+      this.tsBusy = false;
+    });
+  }
+
+  render(cam: Camera, s: Settings, groundZ: number, dt: number) {
+    const canvas = this.gpu.context.canvas as HTMLCanvasElement;
+    const w = s.size ? s.size[0] : Math.max(1, Math.floor(canvas.clientWidth * s.renderScale));
+    const h = s.size ? s.size[1] : Math.max(1, Math.floor(canvas.clientHeight * s.renderScale));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    this.ensureTargets(w, h);
+    this.time = this.frozenTime ?? this.time + dt;
+    cam.aspect = w / h;
+    const vp = cam.viewProj();
+    const inv = mat4.inverse(vp) as Float32Array;
+
+    // cascade splits scale with height above ground (powers of two, so they rarely change)
+    const agl = Math.max(cam.pos[2] - groundZ, 30);
+    const q = 2 ** Math.round(Math.log2(agl));
+    const splits = [Math.max(120, q * 1.5), Math.max(500, q * 5), Math.min(16000, Math.max(2500, q * 18))];
+    this.lastSplits = splits;
+    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits);
+
+    const base: FrameData = {
+      viewProj: vp, invViewProj: inv, shadowVP: svp, camPos: cam.pos, time: this.time,
+      sunDir: s.sunDir, exposure: s.exposure, camFwd: cam.forward, isShadow: false, camRight: cam.right,
+      tanHalfFovY: Math.tan(cam.fovY / 2), camUp: cam.up, aspect: cam.aspect, viewport: [w, h],
+      apMaxKm: 150, haze: s.haze, cascadeSplits: [...splits, 0],
+      cascadeTexel: [...texel, 0], treeLod: [0.05, 0.012, 0.0006, 0],
+    };
+    if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
+    this.device.queue.writeBuffer(this.frameBuf, 0, packFrame(base));
+    const fwd = norm([-s.sunDir[0], -s.sunDir[1], -s.sunDir[2]]);
+    const upRef: V3 = Math.abs(fwd[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
+    const sr = norm(cross(fwd, upRef));
+    for (let k = 0; k < 3; k++) {
+      this.device.queue.writeBuffer(this.shadowBufs[k], 0, packFrame({
+        ...base, viewProj: svp[k], isShadow: true, camFwd: fwd, camRight: sr, camUp: cross(sr, fwd),
+      }));
+    }
+    for (const o of this.offsetFrames) {
+      const cp: V3 = [cam.pos[0] - o.offset[0], cam.pos[1] - o.offset[1], cam.pos[2]];
+      this.device.queue.writeBuffer(o.bufs[0], 0, packFrame({ ...base, camPos: cp }));
+      for (let k = 0; k < 3; k++) {
+        this.device.queue.writeBuffer(o.bufs[k + 1], 0, packFrame({
+          ...base, camPos: cp, viewProj: svp[k], isShadow: true, camFwd: fwd, camRight: sr, camUp: cross(sr, fwd),
+        }));
+      }
+    }
+
+    const enc = this.device.createCommandEncoder();
+    this.tsLabels = [];
+    this.atmo.update(enc, s.haze, this.ts("atmosphere"));
+    const ctx: FrameContext = { cam, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
+      cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup };
+    for (const dr of this.drawables) dr.prepare?.(enc, ctx);
+
+    if (s.shadows) {
+      for (let k = 0; k < 3; k++) {
+        if (!update[k]) continue;
+        const pass = enc.beginRenderPass({
+          label: `shadow ${k}`, colorAttachments: [], timestampWrites: this.ts(`shadow${k}`),
+          depthStencilAttachment: {
+            view: this.shadowTex.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }),
+            depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store",
+          },
+        });
+        for (const dr of this.drawables) dr.draw(pass, this.shadowGroups[k], "shadow", k);
+        pass.end();
+      }
+    }
+    const pass = enc.beginRenderPass({
+      label: "scene", timestampWrites: this.ts("scene"),
+      colorAttachments: [{ view: this.color!.createView(), resolveTarget: this.resolve!.createView(), loadOp: "clear", storeOp: "discard", clearValue: [0, 0, 0, 1] }],
+      depthStencilAttachment: { view: this.depth!.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store" },
+    });
+    for (const dr of this.drawables) dr.draw(pass, this.mainGroup, "main", 0);
+    pass.end();
+    // emissive: additive light over the finished scene depth (cleared to black when nothing draws)
+    const ep = enc.beginRenderPass({
+      label: "emissive",
+      colorAttachments: [{ view: this.emis!.createView(), resolveTarget: this.emisResolve!.createView(), loadOp: "clear", storeOp: "discard", clearValue: [0, 0, 0, 0] }],
+      depthStencilAttachment: { view: this.depth!.createView(), depthReadOnly: true },
+    });
+    for (const dr of this.drawables) dr.drawEmissive?.(ep, this.mainGroup);
+    ep.end();
+
+    const cp = enc.beginRenderPass({
+      label: "composite", timestampWrites: this.ts("composite"),
+      colorAttachments: [{ view: this.gpu.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],
+    });
+    cp.setPipeline(this.compPipe);
+    cp.setBindGroup(0, this.compGroup!);
+    cp.draw(3);
+    cp.end();
+    const readTimes = this.resolveTimes(enc);
+    let readback: GPUBuffer | undefined;
+    const pitch = Math.ceil(w * 4 / 256) * 256;
+    if (this.captureRequest) {
+      const tex = this.gpu.context.getCurrentTexture();
+      readback = this.device.createBuffer({ size: pitch * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      enc.copyTextureToBuffer({ texture: tex }, { buffer: readback, bytesPerRow: pitch }, [w, h]);
+    }
+    this.device.queue.submit([enc.finish()]);
+    readTimes?.();
+    if (readback && this.captureRequest) {
+      const done = this.captureRequest;
+      this.captureRequest = undefined;
+      const bgra = this.gpu.canvasFormat === "bgra8unorm";
+      readback.mapAsync(GPUMapMode.READ).then(() => {
+        const src = new Uint8Array(readback!.getMappedRange());
+        const px = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) px.set(src.subarray(y * pitch, y * pitch + w * 4), y * w * 4);
+        readback!.destroy();
+        if (bgra) for (let i = 0; i < px.length; i += 4) { const t = px[i]; px[i] = px[i + 2]; px[i + 2] = t; }
+        done(new ImageData(px, w, h));
+      });
+    }
+  }
+
+  private captureRequest?: (img: ImageData) => void;
+  /** Resolves with the next rendered frame. */
+  capture(): Promise<ImageData> { return new Promise((r) => (this.captureRequest = r)); }
+}

@@ -1,0 +1,145 @@
+{
+ "shots": {
+  "commercial_150m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "commercial_eye": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "field_60m": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "field_eye": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "forest_150m": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "forest_canopy_60m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "forest_edge_8m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "forest_edge_eye": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "forest_top_1500m": {
+   "identical": false,
+   "px_diff": 0.09195,
+   "px_diff8": 0.00094,
+   "max_metric_change": 0.0006
+  },
+  "forest_top_400m": {
+   "identical": false,
+   "px_diff": 0.78318,
+   "px_diff8": 0.12891,
+   "max_metric_change": 0.0009
+  },
+  "house_150m": {
+   "identical": false,
+   "px_diff": 0.11925,
+   "px_diff8": 0.00153,
+   "max_metric_change": 0.0004
+  },
+  "house_eye": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "lot_eye": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "region_1500m": {
+   "identical": false,
+   "px_diff": 0.41134,
+   "px_diff8": 0.01957,
+   "max_metric_change": 0.0018
+  },
+  "region_5000m": {
+   "identical": false,
+   "px_diff": 0.0508,
+   "px_diff8": 0.00025,
+   "max_metric_change": 0.0
+  },
+  "road_30m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "road_eye": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "rwy_eye": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "rwy_final": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "shore_30m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "suburb_150m": {
+   "identical": true,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  },
+  "suburb_top_400m": {
+   "identical": false,
+   "px_diff": 0.38291,
+   "px_diff8": 0.00929,
+   "max_metric_change": 0.0024
+  },
+  "water_300m": {
+   "identical": false,
+   "px_diff": 0.0,
+   "px_diff8": 0.0,
+   "max_metric_change": 0.0
+  }
+ },
+ "identical": 10,
+ "of": 23,
+ "worst_metric_change": 0.0024
+}

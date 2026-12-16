@@ -1,0 +1,394 @@
+{
+  "tree_hardwood_a": {
+    "kind": "deciduous",
+    "form": "broad",
+    "height_m": 17.76185417175293,
+    "crown_radius_m": 8.041639804840088,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1037.0
+    ],
+    "crown_radii_cm": [
+      800.0,
+      800.0,
+      663.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9744,
+      2996
+    ],
+    "lods": [
+      "tree_hardwood_a_lod1.glb",
+      "tree_hardwood_a_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_b": {
+    "kind": "deciduous",
+    "form": "tall",
+    "height_m": 26.585119247436523,
+    "crown_radius_m": 5.962586879730225,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1794.0000000000002
+    ],
+    "crown_radii_cm": [
+      580.0,
+      580.0,
+      805.9999999999999
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9842,
+      3152
+    ],
+    "lods": [
+      "tree_hardwood_b_lod1.glb",
+      "tree_hardwood_b_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_c": {
+    "kind": "deciduous",
+    "form": "round",
+    "height_m": 16.004316329956055,
+    "crown_radius_m": 6.7557737827301025,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      960.0
+    ],
+    "crown_radii_cm": [
+      640.0,
+      640.0,
+      640.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9366,
+      2584
+    ],
+    "lods": [
+      "tree_hardwood_c_lod1.glb",
+      "tree_hardwood_c_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_open_a": {
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 13.395339965820312,
+    "crown_radius_m": 8.21325397491455,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      780.0
+    ],
+    "crown_radii_cm": [
+      800.0,
+      800.0,
+      520.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9228,
+      2676
+    ],
+    "lods": [
+      "tree_hardwood_open_a_lod1.glb",
+      "tree_hardwood_open_a_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_open_b": {
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 15.532733917236328,
+    "crown_radius_m": 7.217634201049805,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      900.0
+    ],
+    "crown_radii_cm": [
+      700.0,
+      700.0,
+      600.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9420,
+      2812
+    ],
+    "lods": [
+      "tree_hardwood_open_b_lod1.glb",
+      "tree_hardwood_open_b_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "shrub_a": {
+    "kind": "shrub",
+    "form": "shrub",
+    "height_m": 3.076019525527954,
+    "crown_radius_m": 2.0335543155670166,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      147.0
+    ],
+    "crown_radii_cm": [
+      160.0,
+      160.0,
+      132.99999999999997
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      1134,
+      352
+    ],
+    "lods": [
+      "shrub_a_lod1.glb",
+      "shrub_a_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "shrub_b": {
+    "kind": "shrub",
+    "form": "shrub",
+    "height_m": 4.928277969360352,
+    "crown_radius_m": 2.4939838647842407,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      247.5
+    ],
+    "crown_radii_cm": [
+      200.0,
+      200.0,
+      202.5
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      1886,
+      580
+    ],
+    "lods": [
+      "shrub_b_lod1.glb",
+      "shrub_b_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "shrub_sapling_a": {
+    "kind": "shrub",
+    "form": "sapling",
+    "height_m": 7.861115455627441,
+    "crown_radius_m": 2.898481011390686,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      386.25
+    ],
+    "crown_radii_cm": [
+      260.0,
+      260.0,
+      363.75
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      3468,
+      1182
+    ],
+    "lods": [
+      "shrub_sapling_a_lod1.glb",
+      "shrub_sapling_a_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "shrub_sapling_b": {
+    "kind": "shrub",
+    "form": "sapling",
+    "height_m": 6.9708709716796875,
+    "crown_radius_m": 3.236434578895569,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      334.75
+    ],
+    "crown_radii_cm": [
+      280.0,
+      280.0,
+      315.25
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      3484,
+      1108
+    ],
+    "lods": [
+      "shrub_sapling_b_lod1.glb",
+      "shrub_sapling_b_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_pine_a": {
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 23.48255729675293,
+    "crown_radius_m": 5.869715452194214,
+    "atlas": "leaf5_pine",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1875.0
+    ],
+    "crown_radii_cm": [
+      520.0,
+      520.0,
+      625.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      13352,
+      3088
+    ],
+    "lods": [
+      "tree_pine_a_lod1.glb",
+      "tree_pine_a_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_pine_b": {
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 26.562606811523438,
+    "crown_radius_m": 5.198107957839966,
+    "atlas": "leaf5_pine",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2106.0
+    ],
+    "crown_radii_cm": [
+      459.99999999999994,
+      459.99999999999994,
+      594.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      21264,
+      4644
+    ],
+    "lods": [
+      "tree_pine_b_lod1.glb",
+      "tree_pine_b_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_d": {
+    "kind": "deciduous",
+    "form": "broad",
+    "height_m": 21.241321563720703,
+    "crown_radius_m": 8.997642040252686,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1365.0
+    ],
+    "crown_radii_cm": [
+      850.0,
+      850.0,
+      735.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9802,
+      2882
+    ],
+    "lods": [
+      "tree_hardwood_d_lod1.glb",
+      "tree_hardwood_d_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_hardwood_e": {
+    "kind": "deciduous",
+    "form": "tall",
+    "height_m": 30.487756729125977,
+    "crown_radius_m": 5.553475379943848,
+    "atlas": "leaf5_hardwood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2220.0
+    ],
+    "crown_radii_cm": [
+      520.0,
+      520.0,
+      780.0000000000001
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      8926,
+      3126
+    ],
+    "lods": [
+      "tree_hardwood_e_lod1.glb",
+      "tree_hardwood_e_lod2.glb"
+    ],
+    "leaves": 0
+  },
+  "tree_cedar_a": {
+    "kind": "evergreen",
+    "form": "cedar",
+    "height_m": 9.343524932861328,
+    "crown_radius_m": 2.3676358461380005,
+    "atlas": "leaf5_pine",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      525.0
+    ],
+    "crown_radii_cm": [
+      210.0,
+      210.0,
+      475.0
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9616,
+      2128
+    ],
+    "lods": [
+      "tree_cedar_a_lod1.glb",
+      "tree_cedar_a_lod2.glb"
+    ],
+    "leaves": 0
+  }
+}

@@ -1,0 +1,478 @@
+// Streamed world terrain: CDLOD patches over a 655 km quadtree, heights and colour from page arrays of
+// resident tiles (tools/webtiles.py). Each patch reads its own data level and, across its morph zone, blends to
+// the next coarser data level, so neighbouring LODs and late-arriving tiles meet without cracks or pops.
+// Water (NAIP NDWI mask in colour alpha) is shaded here, at the terrain's own (hydro-flattened) height.
+// Earth curvature is applied to camera-relative positions. Prepended: frame, atmo_common, render_common.
+
+struct Inst {
+  rel: vec4f,   // node SW corner relative to the camera (m), node size (m), LOD level
+  hA: vec4f,    // fine height page: layer, column of node SW corner, row of node SW corner, samples per grid unit
+  hB: vec4f,    // coarse height page, same layout
+  cA: vec4f,    // colour page: layer, texel x of node SW corner, texel y (from the north edge), texels per grid unit
+  ex: vec4f,    // x: fade toward the coarse data while a just-arrived fine tile blends in; y: 1 if the colour page has material weights
+};
+struct WorldP {
+  dec: vec4f,                 // x: metres per height unit, y: offset units, z: earth radius m, w: grid cells per patch
+  dbg: vec4f,                 // x: 0 shaded, 1 raw colour, 2 water mask; y: number of holes
+  holes: array<vec4f, 4>,     // world rects (min x, min y, max x, max y) drawn by a detailed AOI instead
+  morph: array<vec4f, 16>,    // per LOD level: morph start, morph end (m)
+};
+
+@group(1) @binding(0) var<uniform> P: WorldP;
+@group(1) @binding(1) var<storage, read> inst: array<Inst>;
+@group(1) @binding(2) var hPages: texture_2d_array<u32>;
+@group(1) @binding(3) var cPages: texture_2d_array<f32>;
+@group(1) @binding(4) var csmp: sampler;
+@group(1) @binding(5) var mPages: texture_2d_array<f32>;   // asphalt, concrete, grass, forest floor
+
+// close-range detail (tools/ground_textures.py, CC0 photo scans) and FAA runways near the camera (tools/airfields.py)
+struct Rwy {
+  a: vec4f,   // end A (world x, y), unit direction A -> B
+  b: vec4f,   // length m, half width m, designator number at A, at B
+  c: vec4f,   // marking class at A, at B (0 basic, 1 non-precision, 2 precision), displaced threshold A, B (m)
+  d: vec4f,   // letter at A, at B (0 none, 10 L, 11 C, 12 R), 1 if concrete
+};
+struct GroundP {
+  tile: array<vec4f, 5>,      // x: tile size m, yzw: mean linear colour of the flattened detail texture
+  n: vec4f,                   // x: runways in use, y: detail strength, z: paint gain
+  rw: array<Rwy, 16>,
+};
+@group(1) @binding(6) var<uniform> G: GroundP;
+@group(1) @binding(7) var gCol: texture_2d_array<f32>;
+@group(1) @binding(8) var gNrm: texture_2d_array<f32>;
+@group(1) @binding(9) var gSmp: sampler;
+
+const HN: i32 = 259;   // height page samples per side (256 cells + apron)
+const CN: f32 = 258.0; // colour page texels per side
+
+fn hLoad(layer: i32, c: vec2i) -> f32 {
+  let v = f32(textureLoad(hPages, clamp(c, vec2i(0), vec2i(HN - 1)), layer, 0).r);
+  return (v - P.dec.y) * P.dec.x;
+}
+// page coords: x = column, y = row (rows run south)
+fn hPage(layer: i32, t: vec2f) -> f32 {
+  let i = vec2i(floor(t));
+  let f = t - floor(t);
+  return mix(mix(hLoad(layer, i), hLoad(layer, i + vec2i(1, 0)), f.x),
+             mix(hLoad(layer, i + vec2i(0, 1)), hLoad(layer, i + vec2i(1, 1)), f.x), f.y);
+}
+fn pageCoord(h: vec4f, g: vec2f) -> vec2f { return vec2f(h.y + g.x * h.w, h.z - g.y * h.w); }
+
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f,                    // absolute world position (noise, waves)
+  @location(1) rel: vec3f,                      // camera-relative, uncurved
+  @location(2) nrm: vec3f,
+  @location(3) cuv: vec2f,
+  @location(4) @interpolate(flat) clayer: i32,
+  @location(5) gridM: f32,                      // metres per grid unit (for detail fade)
+  @location(6) @interpolate(flat) hasMat: f32,
+};
+
+fn gridHeight(I: Inst, g: vec2f, k: f32) -> f32 {
+  let a = hPage(i32(I.hA.x), pageCoord(I.hA, g));
+  if (k <= 0.0) { return a; }
+  let b = hPage(i32(I.hB.x), pageCoord(I.hB, g));
+  return mix(a, b, k);
+}
+
+@vertex
+fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
+  let I = inst[ii];
+  let cells = P.dec.w;
+  let gm = I.rel.z / cells;                      // metres per grid unit
+  let m = P.morph[u32(I.rel.w)];
+  // morph factor from the unmorphed vertex distance
+  let r0 = I.rel.xy + grid * gm;
+  let z0 = hPage(i32(I.hA.x), pageCoord(I.hA, grid));
+  let d0 = length(vec3f(r0, z0 - F.camPos.z));
+  let k = max(saturate((d0 - m.x) / max(m.y - m.x, 1e-3)), I.ex.x);
+  let fr = fract(grid * 0.5) * 2.0;
+  let g = grid - fr * k;
+  let rel2 = I.rel.xy + g * gm;
+  let z = gridHeight(I, g, k);
+  // normal from neighbouring samples of the same data
+  let e = 1.0;
+  let hx = gridHeight(I, g + vec2f(e, 0.0), k) - gridHeight(I, g - vec2f(e, 0.0), k);
+  let hy = gridHeight(I, g + vec2f(0.0, e), k) - gridHeight(I, g - vec2f(0.0, e), k);
+  var o: VOut;
+  o.nrm = normalize(vec3f(-hx, -hy, 2.0 * e * gm));
+  let rel = vec3f(rel2, z - F.camPos.z);
+  // earth curvature: the surface drops d^2 / 2R below the camera's tangent plane
+  // (not in shadow passes: lookups use uncurved positions, so the map must match them)
+  let drop = select(dot(rel2, rel2) / (2.0 * P.dec.z), 0.0, F.isShadow > 0.5);
+  o.pos = F.viewProj * vec4f(rel.xy, rel.z - drop, 1.0);
+  o.rel = rel;
+  o.world = vec3f(F.camPos.xy + rel2, z);
+  o.cuv = vec2f(I.cA.y + g.x * I.cA.w, I.cA.z - g.y * I.cA.w) / CN;
+  o.clayer = i32(I.cA.x);
+  o.gridM = gm;
+  o.hasMat = I.ex.y;
+  return o;
+}
+
+// ---------------------------------------------------------------- water (port of the lake shader, open water)
+fn waves(p: vec2f, rough: f32, fw: f32) -> f32 {
+  let a = vec2f(p.x * 0.92 - p.y * 0.38, p.x * 0.38 + p.y * 0.92);
+  var s = vn(a * vec2f(0.12, 0.35)) * 0.45 * saturate(1.0 - fw / 6.0);
+  s += vn(a * vec2f(0.7, 2.0) + 3.1) * 0.3 * saturate(1.0 - fw / 1.2);
+  s += vn(a * vec2f(2.6, 6.0) + 7.7) * 0.18 * saturate(1.0 - fw / 0.35);
+  s += vn(p * 14.0 + 1.3) * 0.07 * saturate(1.0 - fw / 0.1);
+  return s * rough;
+}
+
+fn water(world: vec3f, V: vec3f, fw: f32, tint: vec3f, sh: f32) -> vec3f {
+  // wave noise needs small coordinates: wrap (the pattern has no period, but a 4 km seam far away is invisible)
+  let p = world.xy - floor(world.xy / 4096.0) * 4096.0;
+  let wa = vec2f(p.x * 0.92 - p.y * 0.38, p.x * 0.38 + p.y * 0.92);
+  let lane = smoothstep(0.38, 0.68, fbm(wa * vec2f(0.004, 0.012) + 5.0));
+  let rough = mix(0.45, 1.0, lane);
+  let e = max(0.04, fw * 0.5);
+  let h0 = waves(p, rough, fw);
+  let hx = waves(p + vec2f(e, 0.0), rough, fw);
+  let hy = waves(p + vec2f(0.0, e), rough, fw);
+  let N = normalize(vec3f(-(hx - h0) / e * 0.22, -(hy - h0) / e * 0.22, 1.0));
+  var R = reflect(-V, N);
+  let Rg = R;
+  let cosT = saturate(dot(N, V));
+  let Fr = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);
+  let blur = saturate(fw / 2.0) * (0.15 + 0.25 * rough);
+  R = normalize(vec3f(R.xy, max(R.z, 0.0) + blur));
+  let sky = skyRadiance(R);
+  let n0 = mix(900.0, 160.0, rough);
+  let n = 1.0 / (1.0 / n0 + fw * 0.004 * rough + fw * 0.0015);
+  let glint = pow(saturate(dot(Rg, F.sunDir)), n) * (n + 2.0) / (2.0 * PI) * 0.25;
+  let E = sunLight(world.z);
+  let body = tint * (1.0 - Fr);
+  let diffuse = body / PI * E * max(F.sunDir.z, 0.0) * sh + body * atmo.skyAmbient.rgb;
+  return diffuse + (sky * 0.9 + glint * E * sh) * Fr;
+}
+
+
+// ---------------------------------------------------------------- close-range ground materials
+// Generic: every material starts from the photo's own colour and only adds detail the photo cannot resolve,
+// each octave faded by the pixel footprint (oct), so from altitude the result is the photo exactly.
+fn lum3(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
+
+// Photo-scanned detail for one material: two samples at different rotations/scales, blended by low-frequency
+// noise so the 1-2 m tile never repeats visibly. Returns colour ratio (detail / its mean, 1 on average and at
+// distance through the mips), normal slope (xy) and roughness.
+struct Det { r: vec3f, s: vec2f, rough: f32 };
+fn gdet(k: i32, p: vec2f, dx: vec2f, dy: vec2f) -> Det {
+  let T = G.tile[k];
+  let t = T.x;
+  let u1 = p / t;
+  let ca = 0.8253; let sa = 0.5646;   // 34.4 degrees
+  let rot = mat2x2f(ca, sa, -sa, ca);
+  let s2 = 1.0 / (t * 0.79);
+  let u2 = rot * p * s2 + vec2f(0.37, 0.71);
+  let w = smoothstep(0.3, 0.7, vn(p / (t * 2.7) + f32(k) * 7.3));
+  let c1 = textureSampleGrad(gCol, gSmp, u1, k, dx / t, dy / t).rgb;
+  let c2 = textureSampleGrad(gCol, gSmp, u2, k, rot * dx * s2, rot * dy * s2).rgb;
+  let n1 = textureSampleGrad(gNrm, gSmp, u1, k, dx / t, dy / t);
+  let n2 = textureSampleGrad(gNrm, gSmp, u2, k, rot * dx * s2, rot * dy * s2);
+  var d: Det;
+  d.r = mix(c1, c2, w) / max(T.yzw, vec3f(1e-3));
+  // GL normal maps: green points up the image, and image rows run along +y here, so flip y
+  let s1 = vec2f(n1.r * 2.0 - 1.0, 1.0 - n1.g * 2.0);
+  let sB = vec2f(n2.r * 2.0 - 1.0, 1.0 - n2.g * 2.0);
+  let sB0 = vec2f(ca * sB.x - sa * sB.y, sa * sB.x + ca * sB.y);   // back to world axes (inverse of rot)
+  d.s = mix(s1, sB0, w);
+  d.rough = mix(n1.b, n2.b, w);
+  return d;
+}
+// apply a detail ratio with a given amount of its own colour (0 = luminance only)
+fn applyDet(base: vec3f, r: vec3f, chroma: f32, k: f32) -> vec3f {
+  let rl = dot(r, vec3f(0.3, 0.59, 0.11));
+  return base * mix(vec3f(1.0), mix(vec3f(rl), r, chroma), k);
+}
+
+struct Ground { alb: vec3f, rough: f32, s: vec2f };
+
+// o: photo albedo; m: material weights; slab: 1 where concrete fills its ~10 m neighbourhood (aprons, pads)
+fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f) -> Ground {
+  let lo = lum3(o);
+  let wo = saturate(1.0 - (m.r + m.g + m.b + m.a));
+  let tot = max(m.r + m.g + m.b + m.a + wo, 1e-3);
+  let k = G.n.y;
+  var g: Ground;
+  g.alb = vec3f(0.0); g.rough = 0.0; g.s = vec2f(0.0);
+  if (m.r > 0.01) {
+    // asphalt: the photo tone, neutralised (photo tints come from cars, paint, shade), real aggregate on top
+    let d = gdet(0, p, dx, dy);
+    // tone: measured lot (Rockville, sun) is blue-neutral (111,110,112); the NAIP tint is warm, so mostly drop it
+    var asph = mix(o, vec3f(lo), 0.85) * vec3f(0.97, 0.985, 1.02) * 0.76;
+    // mid-scale structure the photo blur removes (real lot p5/p95 64/149 at 10-40 m): seal-coat and patch
+    // repairs (darker, sharp-edged), lighter ravelled aggregate, oil drips, and polished wheel tracks
+    let patchN = fbm(p * 0.11 + 4.0);
+    let patchE = smoothstep(0.60, 0.63, patchN);                       // sharp-edged repair patches
+    asph *= mix(1.0, 0.8, patchE * oct(1.0, fw));
+    let ravel = smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0));
+    asph *= 1.0 + 0.34 * ravel * (1.0 - patchE) * oct(0.4, fw);
+    asph *= 1.0 + (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw) + (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw);
+    let oilC = floor(p / 2.6);
+    let oilP = p - (oilC + 0.5) * 2.6 - (vec2f(h21(oilC), h21(oilC + 5.3)) - 0.5) * 1.6;
+    let oil = (1.0 - smoothstep(0.15, 0.55 + 0.4 * h21(oilC + 1.7), length(oilP * vec2f(1.0, 1.6)))) * step(0.72, h21(oilC + 9.9));
+    asph *= 1.0 - 0.45 * oil * (0.6 + 0.4 * vn(p * 3.0)) * oct(0.3, fw);
+    asph = applyDet(asph, d.r, 0.3, k);
+    asph *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.02, crack(p * 0.35))) * oct(0.06, fw) * step(0.78, vn(p * 0.12));
+    g.alb += asph * m.r; g.rough += mix(0.85, d.rough, 0.6) * m.r; g.s += d.s * 0.7 * m.r;
+  }
+  if (m.g > 0.01) {
+    // concrete: slab joints (6 m on aprons and pads, 1.5 m on walks), per-slab tone, scanned surface
+    let d = gdet(1, p, dx, dy);
+    let js = mix(1.5, 6.0, slab);
+    let q = p / js;
+    let sj = abs(fract(q) - 0.5);
+    var conc = o * (1.0 + (h21(floor(q)) - 0.5) * 0.08 * oct(js, fw));
+    conc *= 1.0 + (fbm(p * 0.4) - 0.5) * 0.12 * oct(1.0, fw);
+    conc = applyDet(conc, d.r, 0.2, k);
+    let stain = smoothstep(0.62, 0.8, fbm(p * 0.09 + 21.0));
+    conc = mix(conc, conc * vec3f(0.78, 0.76, 0.72), stain * 0.6 * oct(4.0, fw));
+    conc *= 1.0 + 0.1 * (h21(floor(q) + 3.3) - 0.5) * step(0.85, h21(floor(q) + 9.1)) * oct(js, fw);
+    let joint = 1.0 - smoothstep(0.0, 0.01 + fw / js, 0.5 - max(sj.x, sj.y));
+    conc *= 1.0 - 0.22 * joint * oct(0.03, fw * 2.0);
+    g.alb += conc * m.g; g.rough += mix(0.8, d.rough, 0.5) * m.g; g.s += d.s * 0.6 * m.g;
+  }
+  if (m.b > 0.01) {
+    // grass: mowing, dry and lush patches from noise; blades and clumps from the scan
+    let d = gdet(2, p, dx, dy);
+    var gr = o;
+    let dry = smoothstep(0.55, 0.8, fbm(p * 0.07 + 3.1));
+    gr = mix(gr, lo * vec3f(1.18, 1.0, 0.55), dry * 0.25 * oct(4.0, fw));
+    let lush = smoothstep(0.58, 0.85, fbm(p * 0.16 + 7.7));
+    gr = mix(gr, gr * vec3f(0.85, 0.96, 0.8), lush * 0.4 * oct(2.0, fw));
+    gr *= 1.0 + (fbm(p * 0.5) - 0.5) * 0.18 * oct(1.5, fw);
+    gr = applyDet(gr, d.r, 0.6, k);
+    g.alb += gr * m.b; g.rough += 0.95 * m.b; g.s += d.s * 1.0 * m.b;
+  }
+  if (m.a > 0.01) {
+    // under canopy: from above the photo is the canopy itself; only very close does litter show through
+    let d = gdet(3, p, dx, dy);
+    var ff = o * (1.0 + (fbm(p * 0.45) - 0.5) * 0.35 * oct(3.0, fw));
+    ff = applyDet(ff, d.r, 0.35, k * oct(0.4, fw));
+    g.alb += ff * m.a; g.rough += 0.97 * m.a; g.s += d.s * 0.8 * oct(0.4, fw) * m.a;
+  }
+  if (wo > 0.01) {
+    // other (bare soil, sand, sparse cover)
+    let d = gdet(4, p, dx, dy);
+    let ot = applyDet(o * (1.0 + (fbm(p * 1.2) - 0.5) * 0.14 * oct(0.5, fw)), d.r, 0.4, k);
+    g.alb += ot * wo; g.rough += 0.9 * wo; g.s += d.s * 0.8 * wo;
+  }
+  g.alb /= tot; g.rough /= tot; g.s /= tot;
+  return g;
+}
+
+// ---------------------------------------------------------------- runway markings (FAA AC 150/5340-1)
+// Numerals and letters as stroke polylines in a unit box (x right, y away from the threshold).
+var<private> SEG: array<vec4f, 49> = array<vec4f, 49>(
+  vec4f(0,0,1,0), vec4f(1,0,1,1), vec4f(1,1,0,1), vec4f(0,1,0,0),                       // 0
+  vec4f(0.55,0,0.55,1), vec4f(0.55,1,0.2,0.8),                                           // 1
+  vec4f(0,1,1,1), vec4f(1,1,1,0.6), vec4f(1,0.6,0,0), vec4f(0,0,1,0),                    // 2
+  vec4f(0,1,1,1), vec4f(1,1,1,0), vec4f(1,0,0,0), vec4f(0.3,0.5,1,0.5),                  // 3
+  vec4f(0,1,0,0.35), vec4f(0,0.35,1,0.35), vec4f(0.75,0.7,0.75,0),                       // 4
+  vec4f(1,1,0,1), vec4f(0,1,0,0.55), vec4f(0,0.55,1,0.55), vec4f(1,0.55,1,0), vec4f(1,0,0,0),   // 5
+  vec4f(1,1,0,1), vec4f(0,1,0,0), vec4f(0,0,1,0), vec4f(1,0,1,0.55), vec4f(1,0.55,0,0.55),     // 6
+  vec4f(0,1,1,1), vec4f(1,1,0.35,0),                                                     // 7
+  vec4f(0,0,1,0), vec4f(1,0,1,1), vec4f(1,1,0,1), vec4f(0,1,0,0), vec4f(0,0.5,1,0.5),    // 8
+  vec4f(1,0.45,0,0.45), vec4f(0,0.45,0,1), vec4f(0,1,1,1), vec4f(1,1,1,0), vec4f(1,0,0,0),     // 9
+  vec4f(0,1,0,0), vec4f(0,0,1,0),                                                        // L
+  vec4f(1,1,0,1), vec4f(0,1,0,0), vec4f(0,0,1,0),                                        // C
+  vec4f(0,0,0,1), vec4f(0,1,1,1), vec4f(1,1,1,0.5), vec4f(1,0.5,0,0.5), vec4f(0.35,0.5,1,0)    // R
+);
+var<private> GLY: array<vec2u, 13> = array<vec2u, 13>(
+  vec2u(0,4), vec2u(4,2), vec2u(6,4), vec2u(10,4), vec2u(14,3), vec2u(17,5), vec2u(22,5), vec2u(27,2),
+  vec2u(29,5), vec2u(34,5), vec2u(39,2), vec2u(41,3), vec2u(44,5));
+
+const GW: f32 = 4.6;    // glyph path box (m): outer size with the stroke is ~20 ft x 60 ft
+const GH: f32 = 16.6;
+const GS: f32 = 0.76;   // half stroke
+
+fn segD(q: vec2f, s: vec4f) -> f32 {
+  let a = s.xy * vec2f(GW, GH);
+  let b = s.zw * vec2f(GW, GH);
+  let ab = b - a;
+  let t = saturate(dot(q - a, ab) / max(dot(ab, ab), 1e-6));
+  return length(q - a - ab * t);
+}
+// coverage of glyph g with its box's lower-left corner at the origin
+fn glyph(g: u32, q: vec2f, fw: f32) -> f32 {
+  if (q.x < -2.0 || q.x > GW + 2.0 || q.y < -2.0 || q.y > GH + 2.0) { return 0.0; }
+  let r = GLY[g];
+  var d = 1e9;
+  for (var k = r.x; k < r.x + r.y; k++) { d = min(d, segD(q, SEG[k])); }
+  return saturate((GS - d) / fw + 0.5);
+}
+fn band(x: f32, c: f32, h: f32, fw: f32) -> f32 { return saturate((h - abs(x - c)) / fw + 0.5); }
+fn box2(u: f32, v: f32, u0: f32, u1: f32, v0: f32, v1: f32, fw: f32) -> f32 {
+  return band(u, (u0 + u1) * 0.5, (u1 - u0) * 0.5, fw) * band(v, (v0 + v1) * 0.5, (v1 - v0) * 0.5, fw);
+}
+
+// markings for the landing end at u = 0 (u along the runway, v to the landing pilot's right)
+struct EndPaint { paint: f32, clStart: f32 };
+fn endPaint(u: f32, v: f32, L: f32, hw: f32, num: f32, letter: f32, cls: f32, disp: f32, fw: f32) -> EndPaint {
+  var e: EndPaint;
+  var p = 0.0;
+  let W = hw * 2.0;
+  let u0 = disp;
+  // displaced threshold bar (10 ft) across the runway
+  if (disp > 1.0) { p = max(p, box2(u, v, u0 - 3.0, u0, -hw, hw, fw)); }
+  var un = u0 + 6.0;
+  if (cls > 0.5) {
+    // threshold stripes: 150 ft long, 5.75 ft wide, 5.75 ft apart, 11.5 ft gap on the centreline
+    let wft = W / 0.3048;
+    let n = select(select(select(select(4.0, 6.0, wft >= 75.0), 8.0, wft >= 100.0), 12.0, wft >= 150.0), 16.0, wft >= 200.0);
+    let av = abs(v) - 1.75;
+    let k = floor(av / 3.5);
+    let inStripe = band(av - k * 3.5, 0.875, 0.875, fw) * step(0.0, av) * step(k, n * 0.5 - 1.0);
+    p = max(p, inStripe * band(u, u0 + 6.0 + 22.86, 22.86, fw));
+    un = u0 + 6.0 + 45.72 + 6.1;
+  }
+  // designation: letter nearest the threshold, then the number
+  var uNum = un;
+  if (letter > 0.5) {
+    p = max(p, glyph(u32(letter), vec2f(v + GW * 0.5, u - un), fw));
+    uNum = un + GH + 2.0 * GS + 6.1;
+  }
+  let tens = floor(num / 10.0);
+  let ones = num - tens * 10.0;
+  if (tens > 0.5) {
+    p = max(p, glyph(u32(tens), vec2f(v + GW + 2.3 + GS, u - uNum), fw));
+    p = max(p, glyph(u32(ones), vec2f(v - 2.3 - GS, u - uNum), fw));
+  } else {
+    p = max(p, glyph(u32(ones), vec2f(v + GW * 0.5, u - uNum), fw));
+  }
+  e.clStart = uNum + GH + 12.2;
+  // aiming point (1,020 ft) and touchdown zone stripes, inner edges 72 ft apart
+  if (cls > 0.5 && L > 1280.0) {
+    let inner = min(10.97, hw * 0.36);
+    let aw = min(9.14, hw * 0.3);
+    p = max(p, box2(u, abs(v), u0 + 310.9, u0 + 356.6, inner, inner + aw, fw));
+  }
+  if (cls > 1.5) {
+    let inner = min(10.97, hw * 0.36);
+    // (distance ft, stripes per side)
+    var tz = array<vec2f, 5>(vec2f(500.0, 3.0), vec2f(1500.0, 2.0), vec2f(2000.0, 2.0), vec2f(2500.0, 1.0), vec2f(3000.0, 1.0));
+    for (var j = 0; j < 5; j++) {
+      let s0 = u0 + tz[j].x * 0.3048;
+      if (s0 + 22.86 > L * 0.5) { break; }
+      let av = abs(v) - inner;
+      let kk = floor(av / 3.35);
+      let st = band(av - kk * 3.35, 0.915, 0.915, fw) * step(0.0, av) * step(kk, tz[j].y - 1.0);
+      p = max(p, st * band(u, s0 + 11.43, 11.43, fw));
+    }
+  }
+  e.paint = p;
+  return e;
+}
+
+struct RwyHit { inside: f32, paint: f32, rubber: f32, concrete: f32 };
+fn runways(pw: vec2f, fw: f32) -> RwyHit {
+  var h: RwyHit;
+  for (var i = 0u; i < u32(G.n.x); i++) {
+    let R = G.rw[i];
+    let d = pw - R.a.xy;
+    let u = dot(d, R.a.zw);
+    let v = dot(d, vec2f(R.a.w, -R.a.z));   // right of a pilot landing at A
+    let L = R.b.x; let hw = R.b.y;
+    if (u < -5.0 || u > L + 5.0 || abs(v) > hw + 5.0) { continue; }
+    let ins = band(u, L * 0.5, L * 0.5, fw) * band(v, 0.0, hw, fw);
+    h.inside = max(h.inside, ins);
+    h.concrete = R.d.z;
+    let eA = endPaint(u, v, L, hw, R.b.z, R.d.x, R.c.x, R.c.z, fw);
+    let eB = endPaint(L - u, -v, L, hw, R.b.w, R.d.y, R.c.y, R.c.w, fw);
+    var p = max(eA.paint, eB.paint);
+    // centreline: 120 ft stripes, 80 ft gaps; 36 in wide on precision runways, 18 in otherwise
+    let cw = select(select(0.15, 0.23, max(R.c.x, R.c.y) > 0.5), 0.46, max(R.c.x, R.c.y) > 1.5);
+    if (u > eA.clStart && u < L - eB.clStart) {
+      let ph = (u - eA.clStart) % 60.96;
+      p = max(p, band(v, 0.0, cw, fw) * band(ph, 18.29, 18.29, fw));
+    }
+    // side stripes on marked runways (3 ft)
+    if (max(R.c.x, R.c.y) > 0.5) { p = max(p, band(abs(v), hw - 0.6, 0.46, fw) * band(u, L * 0.5, L * 0.5, fw)); }
+    h.paint = max(h.paint, p * ins);
+    // tyre rubber: touchdown 100-900 m past each threshold, streaky along the runway, worst near the centreline
+    let tdA = smoothstep(60.0, 220.0, u - R.c.z) * (1.0 - smoothstep(500.0, 950.0, u - R.c.z));
+    let tdB = smoothstep(60.0, 220.0, L - u - R.c.w) * (1.0 - smoothstep(500.0, 950.0, L - u - R.c.w));
+    let across = exp(-pow(v / (hw * 0.3), 2.0));
+    let streak = smoothstep(0.25, 0.85, vn(vec2f(u * 0.02, v * 1.3)) * 0.6 + vn(vec2f(u * 0.15, v * 4.0)) * 0.4);
+    h.rubber = max(h.rubber, max(tdA, tdB) * across * mix(0.35, 1.0, streak) * ins);
+  }
+  return h;
+}
+
+struct FOut { @location(0) c: vec4f };
+
+@fragment
+fn fs(i: VOut) -> FOut {
+  let c = textureSample(cPages, csmp, i.cuv, i.clayer);
+  for (var h = 0u; h < u32(P.dbg.y); h++) {
+    let r = P.holes[h];
+    if (all(i.world.xy > r.xy) && all(i.world.xy < r.zw)) { discard; }
+  }
+  let V = normalize(-i.rel);
+  let fw = max(length(fwidth(i.world.xy)), 1e-4);
+  var n = normalize(i.nrm);
+  // tiles are haze-corrected at bake time (dark-object subtraction), so the imagery is used as reflectance
+  var alb = max(c.rgb, vec3f(0.0)) * P.dbg.z;
+  let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
+  let mw = textureSample(mPages, csmp, i.cuv, i.clayer);
+  // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
+  // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
+  let tx = 1.0 / CN;
+  let mpu = length(fwidth(i.world.xy)) / max(length(fwidth(i.cuv)), 1e-9);   // metres per page uv
+  let lc = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 1.0).rgb));
+  let lx = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv + vec2f(tx * 2.0, 0.0), i.clayer, 1.0).rgb));
+  let ly = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv - vec2f(0.0, tx * 2.0), i.clayer, 1.0).rgb));
+  let dm0 = tx * 2.0 * mpu;                   // sample spacing in metres (page v runs south)
+  let dm = select(0.6, dm0, dm0 == dm0 && dm0 > 0.01 && dm0 < 1e4);   // derivative ratio can be 0/0 on degenerate quads
+  let slab = smoothstep(0.55, 0.8, textureSampleLevel(mPages, csmp, i.cuv, i.clayer, 4.0).g);
+  let pfw = footprint(i.world.xy);
+  var rough = 0.9;
+  let rw = runways(i.world.xy, pfw);
+  if (i.hasMat > 0.5 || rw.inside > 0.0) {
+    // where photo texels are magnified (texel > ~2 px), keep only its low-frequency colour (~5 m average) and
+    // let the material supply the detail: blotches (cars, stains, shadows) don't smear across the view.
+    // On runways the photo's own (blurred) paint is replaced by the drawn markings at every range.
+    let texm = dm * 0.5;
+    var mwr = mw;
+    if (i.hasMat < 0.5) { mwr = vec4f(0.0); }
+    let rmat = select(vec4f(1.0, 0.0, 0.0, 0.0), vec4f(0.0, 1.0, 0.0, 0.0), rw.concrete > 0.5);
+    mwr = mix(mwr, rmat, rw.inside);
+    let mag = max(saturate((0.3 / pfw - 2.0) / 4.0) * saturate(mwr.r + mwr.g + mwr.b), rw.inside);
+    let oLow = max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(1.6 / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z;
+    alb = mix(alb, oLow, mag);
+    let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
+    n = normalize(n + vec3f(-g.s * 0.35, 0.0));
+    // crown relief: ~3 m of height across the canopy's luminance range, only where texels resolve crowns
+    let crown = mwr.a * P.dbg.w * saturate((3.0 - dm) / 2.0);
+    n = normalize(n + vec3f(-(lx - lc) / dm, -(ly - lc) / dm, 0.0) * 12.0 * crown);
+    alb = g.alb;
+    rough = g.rough;
+    // runway rubber and paint (retroreflective white, worn and partly rubbered over in the touchdown zones)
+    alb = mix(alb, alb * 0.38 + vec3f(0.012), rw.rubber * 0.85);
+    let wear = 0.82 + 0.18 * vn(i.world.xy * 0.7);
+    let paintAlb = vec3f(0.62, 0.62, 0.6) * wear * G.n.z * (1.0 - 0.6 * rw.rubber);
+    alb = mix(alb, paintAlb, rw.paint);
+    rough = mix(rough, 0.7, rw.paint);
+  } else {
+    // no material data: generic fine detail where the imagery runs out of pixels
+    let d = (vn(i.world.xy * 0.9) - 0.5) * 0.18 + (vn(i.world.xy * 3.7 + 7.0) - 0.5) * 0.1;
+    alb *= 1.0 + d * oct(0.6, fw);
+  }
+  let sh = shadowAt(i.world, n);
+  let land = shade(alb, n, V, i.world, rough, 0.03, sh);
+  var col = land;
+  let wmask = smoothstep(0.35, 0.75, c.a);
+  if (wmask > 0.0) {
+    // water body colour: a dark, slightly green estuary tone, lifted by the imagery where it exists
+    let tint = mix(vec3f(0.035, 0.06, 0.07), alb * 0.55, 0.35 * step(0.02, lum));
+    col = mix(land, water(i.world, V, fw, tint, sh), wmask);
+  }
+  var o: FOut;
+  o.c = vec4f(col, 1.0);
+  if (P.dbg.x > 0.5) { o.c = vec4f(c.rgb * 0.08, 1.0); }
+  if (P.dbg.x > 1.5) { o.c = vec4f(vec3f(c.a) * 0.08, 1.0); }
+  if (P.dbg.x > 2.5) { o.c = vec4f((mw.r * vec3f(0.3, 0.3, 0.33) + mw.g * vec3f(0.9, 0.9, 0.85) + mw.b * vec3f(0.5, 0.8, 0.3) + mw.a * vec3f(0.05, 0.3, 0.08)) * 0.08 * i.hasMat, 1.0); }
+  return o;
+}

@@ -1,0 +1,1234 @@
+{
+ "world": "knhk",
+ "set": "region",
+ "size": [
+  1280,
+  800
+ ],
+ "visible": "visible",
+ "focused": false,
+ "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/19.9903.1 Chrome/156.0.8078.129 Safari/537.36",
+ "captured": "2026-12-15T02:51:51.207Z",
+ "frames": 300,
+ "shots": {
+  "region_1500m": {
+   "complete": true,
+   "agl": 1500,
+   "frame_ms": {
+    "p50": 50,
+    "p95": 67.2,
+    "max": 116.5
+   },
+   "fps": 20,
+   "cpu_ms": {
+    "mean": 1.56,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.73,
+    "treeCull": 1.92,
+    "shadow0": 5.1,
+    "shadow1": 3.15,
+    "shadow2": 2.95,
+    "scene": 42.3,
+    "composite": 39.16,
+    "total": 93.3
+   },
+   "world": {
+    "nodes": 51,
+    "tris": 294912,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 644,
+    "stalls": 1608
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 82,
+    "buildings": 7309,
+    "tris": 206304,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 104.16
+   },
+   "js_heap_mb": 39.97
+  },
+  "region_5000m": {
+   "complete": true,
+   "agl": 5000,
+   "frame_ms": {
+    "p50": 49.2,
+    "p95": 51,
+    "max": 101
+   },
+   "fps": 20.33,
+   "cpu_ms": {
+    "mean": 1.21,
+    "p95": 1.8
+   },
+   "gpu_ms": {
+    "atmosphere": 0.77,
+    "treeCull": 1.81,
+    "shadow0": 0.69,
+    "shadow1": 1.63,
+    "shadow2": 0.86,
+    "scene": 36.75,
+    "composite": 35.87,
+    "total": 77.99
+   },
+   "world": {
+    "nodes": 31,
+    "tris": 198656,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 644,
+    "stalls": 1608
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 55,
+    "buildings": 2388,
+    "tris": 128172,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 95.93
+   },
+   "js_heap_mb": 40.68
+  },
+  "forest_top_400m": {
+   "complete": true,
+   "agl": 400,
+   "frame_ms": {
+    "p50": 66.6,
+    "p95": 67.6,
+    "max": 133.8
+   },
+   "fps": 15.02,
+   "cpu_ms": {
+    "mean": 1.31,
+    "p95": 2
+   },
+   "gpu_ms": {
+    "atmosphere": 0.83,
+    "treeCull": 2.03,
+    "shadow0": 7.22,
+    "shadow1": 3.52,
+    "shadow2": 3.18,
+    "scene": 52.98,
+    "composite": 5.86,
+    "total": 73.99
+   },
+   "world": {
+    "nodes": 4,
+    "tris": 32768,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 647,
+    "stalls": 1608
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 54,
+    "buildings": 5722,
+    "tris": 154443,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 98.88
+   },
+   "js_heap_mb": 30.25
+  },
+  "forest_top_1500m": {
+   "complete": true,
+   "agl": 1500,
+   "frame_ms": {
+    "p50": 33.2,
+    "p95": 34.2,
+    "max": 50
+   },
+   "fps": 30.12,
+   "cpu_ms": {
+    "mean": 1.1,
+    "p95": 1.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.75,
+    "treeCull": 2,
+    "shadow0": 3.41,
+    "shadow1": 1.99,
+    "shadow2": 2.55,
+    "scene": 21.06,
+    "composite": 19.99,
+    "total": 50.7
+   },
+   "world": {
+    "nodes": 2,
+    "tris": 16384,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 647,
+    "stalls": 1608
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 51,
+    "buildings": 4660,
+    "tris": 138063,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 97.16
+   },
+   "js_heap_mb": 44.23
+  },
+  "forest_150m": {
+   "complete": true,
+   "agl": 150,
+   "frame_ms": {
+    "p50": 82.8,
+    "p95": 149.9,
+    "max": 183.1
+   },
+   "fps": 12.08,
+   "cpu_ms": {
+    "mean": 1.57,
+    "p95": 2.4
+   },
+   "gpu_ms": {
+    "atmosphere": 0.66,
+    "treeCull": 2.18,
+    "shadow0": 5.48,
+    "shadow1": 4.25,
+    "shadow2": 3.25,
+    "scene": 65.82,
+    "composite": 5.91,
+    "total": 85.42
+   },
+   "world": {
+    "nodes": 69,
+    "tris": 380928,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 653,
+    "stalls": 1608
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 62,
+    "buildings": 6195,
+    "tris": 165667,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 100.03
+   },
+   "js_heap_mb": 42.9
+  },
+  "forest_canopy_60m": {
+   "complete": true,
+   "agl": 60,
+   "frame_ms": {
+    "p50": 83.4,
+    "p95": 183.3,
+    "max": 200.2
+   },
+   "fps": 11.99,
+   "cpu_ms": {
+    "mean": 1.68,
+    "p95": 2.6
+   },
+   "gpu_ms": {
+    "atmosphere": 0.74,
+    "treeCull": 2.12,
+    "shadow0": 6.51,
+    "shadow1": 7.22,
+    "shadow2": 4.18,
+    "scene": 80.32,
+    "composite": 5.06,
+    "total": 101.78
+   },
+   "world": {
+    "nodes": 80,
+    "tris": 434176,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 665,
+    "stalls": 1614
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 60,
+    "buildings": 5871,
+    "tris": 156265,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 99.07
+   },
+   "js_heap_mb": 33.6
+  },
+  "forest_edge_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.3,
+    "p95": 50,
+    "max": 68
+   },
+   "fps": 30.03,
+   "cpu_ms": {
+    "mean": 1.52,
+    "p95": 2.3
+   },
+   "gpu_ms": {
+    "atmosphere": 0.76,
+    "treeCull": 2.25,
+    "shadow0": 3.11,
+    "shadow1": 2.97,
+    "shadow2": 2.43,
+    "scene": 26.36,
+    "composite": 19.86,
+    "total": 56.25
+   },
+   "world": {
+    "nodes": 95,
+    "tris": 489472,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 690,
+    "stalls": 1699
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 48,
+    "buildings": 5004,
+    "tris": 142820,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 97.65
+   },
+   "js_heap_mb": 48.39
+  },
+  "forest_edge_8m": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 16.7,
+    "p95": 18.6,
+    "max": 18.8
+   },
+   "fps": 59.88,
+   "cpu_ms": {
+    "mean": 1.02,
+    "p95": 1.4
+   },
+   "gpu_ms": {
+    "atmosphere": 0.49,
+    "treeCull": 1.13,
+    "shadow0": 2.84,
+    "shadow1": 2.63,
+    "shadow2": 1.97,
+    "scene": 8.13,
+    "composite": 5.86,
+    "total": 21.72
+   },
+   "world": {
+    "nodes": 5,
+    "tris": 40960,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 690,
+    "stalls": 1699
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 48,
+    "buildings": 5004,
+    "tris": 142820,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 97.65
+   },
+   "js_heap_mb": 34.95
+  },
+  "field_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.1,
+    "p95": 35.3,
+    "max": 68.5
+   },
+   "fps": 30.21,
+   "cpu_ms": {
+    "mean": 1.67,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.72,
+    "treeCull": 2.62,
+    "shadow0": 1.02,
+    "shadow1": 1.22,
+    "shadow2": 1.84,
+    "scene": 23.49,
+    "composite": 21.99,
+    "total": 53.48
+   },
+   "world": {
+    "nodes": 95,
+    "tris": 501760,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 709,
+    "stalls": 1769
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 68,
+    "buildings": 8097,
+    "tris": 217116,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 105.29
+   },
+   "js_heap_mb": 30.91
+  },
+  "field_60m": {
+   "complete": true,
+   "agl": 60,
+   "frame_ms": {
+    "p50": 50,
+    "p95": 67.3,
+    "max": 116.6
+   },
+   "fps": 20,
+   "cpu_ms": {
+    "mean": 1.8,
+    "p95": 2.6
+   },
+   "gpu_ms": {
+    "atmosphere": 0.82,
+    "treeCull": 2.2,
+    "shadow0": 0.91,
+    "shadow1": 0.97,
+    "shadow2": 1.66,
+    "scene": 44.14,
+    "composite": 42.77,
+    "total": 93.85
+   },
+   "world": {
+    "nodes": 79,
+    "tris": 425984,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 718,
+    "stalls": 1776
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 68,
+    "buildings": 8220,
+    "tris": 221075,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 105.69
+   },
+   "js_heap_mb": 43.42
+  },
+  "road_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.3,
+    "p95": 35.2,
+    "max": 68.3
+   },
+   "fps": 30.03,
+   "cpu_ms": {
+    "mean": 1.71,
+    "p95": 2.4
+   },
+   "gpu_ms": {
+    "atmosphere": 0.7,
+    "treeCull": 2.1,
+    "shadow0": 1.07,
+    "shadow1": 1.16,
+    "shadow2": 1.56,
+    "scene": 23.95,
+    "composite": 22.51,
+    "total": 53.42
+   },
+   "world": {
+    "nodes": 110,
+    "tris": 520192,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 738,
+    "stalls": 1800
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 69,
+    "buildings": 8345,
+    "tris": 229260,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 106.51
+   },
+   "js_heap_mb": 30.86
+  },
+  "road_30m": {
+   "complete": true,
+   "agl": 30,
+   "frame_ms": {
+    "p50": 49.9,
+    "p95": 52,
+    "max": 116
+   },
+   "fps": 20.04,
+   "cpu_ms": {
+    "mean": 1.83,
+    "p95": 2.7
+   },
+   "gpu_ms": {
+    "atmosphere": 0.75,
+    "treeCull": 1.95,
+    "shadow0": 1,
+    "shadow1": 1.12,
+    "shadow2": 1.47,
+    "scene": 39.38,
+    "composite": 37.89,
+    "total": 83.82
+   },
+   "world": {
+    "nodes": 106,
+    "tris": 530432,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 741,
+    "stalls": 1800
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 69,
+    "buildings": 8345,
+    "tris": 229260,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 106.51
+   },
+   "js_heap_mb": 31.33
+  },
+  "lot_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.1,
+    "p95": 35.3,
+    "max": 67.6
+   },
+   "fps": 30.21,
+   "cpu_ms": {
+    "mean": 1.49,
+    "p95": 2.2
+   },
+   "gpu_ms": {
+    "atmosphere": 0.75,
+    "treeCull": 2.24,
+    "shadow0": 0.88,
+    "shadow1": 0.93,
+    "shadow2": 1.61,
+    "scene": 21.99,
+    "composite": 20.59,
+    "total": 49.45
+   },
+   "world": {
+    "nodes": 86,
+    "tris": 471040,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 758,
+    "stalls": 1814
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 63,
+    "buildings": 7430,
+    "tris": 203243,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 103.85
+   },
+   "js_heap_mb": 28.19
+  },
+  "house_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.4,
+    "p95": 51.1,
+    "max": 85.2
+   },
+   "fps": 29.94,
+   "cpu_ms": {
+    "mean": 1.82,
+    "p95": 2.7
+   },
+   "gpu_ms": {
+    "atmosphere": 0.66,
+    "treeCull": 2.27,
+    "shadow0": 1.64,
+    "shadow1": 2.09,
+    "shadow2": 1.58,
+    "scene": 28.63,
+    "composite": 23.54,
+    "total": 60.45
+   },
+   "world": {
+    "nodes": 94,
+    "tris": 512000,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 773,
+    "stalls": 1862
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 77,
+    "buildings": 8945,
+    "tris": 260542,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 109.64
+   },
+   "js_heap_mb": 49.73
+  },
+  "house_150m": {
+   "complete": true,
+   "agl": 150,
+   "frame_ms": {
+    "p50": 33.9,
+    "p95": 51.5,
+    "max": 85.1
+   },
+   "fps": 29.5,
+   "cpu_ms": {
+    "mean": 1.6,
+    "p95": 2.4
+   },
+   "gpu_ms": {
+    "atmosphere": 0.74,
+    "treeCull": 2.17,
+    "shadow0": 0.78,
+    "shadow1": 1.44,
+    "shadow2": 1.36,
+    "scene": 33.32,
+    "composite": 31.95,
+    "total": 72.07
+   },
+   "world": {
+    "nodes": 15,
+    "tris": 86016,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 773,
+    "stalls": 1862
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 76,
+    "buildings": 8663,
+    "tris": 249130,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 108.49
+   },
+   "js_heap_mb": 34.94
+  },
+  "commercial_eye": {
+   "complete": true,
+   "agl": 1.7,
+   "frame_ms": {
+    "p50": 33.3,
+    "p95": 49.8,
+    "max": 68.6
+   },
+   "fps": 30.03,
+   "cpu_ms": {
+    "mean": 1.73,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.76,
+    "treeCull": 2.02,
+    "shadow0": 2.73,
+    "shadow1": 3.02,
+    "shadow2": 1.5,
+    "scene": 24.69,
+    "composite": 22.53,
+    "total": 56.72
+   },
+   "world": {
+    "nodes": 85,
+    "tris": 475136,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 793,
+    "stalls": 1907
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 80,
+    "buildings": 8706,
+    "tris": 241891,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 107.79
+   },
+   "js_heap_mb": 50.16
+  },
+  "commercial_150m": {
+   "complete": true,
+   "agl": 150,
+   "frame_ms": {
+    "p50": 48.6,
+    "p95": 51.9,
+    "max": 100.9
+   },
+   "fps": 20.58,
+   "cpu_ms": {
+    "mean": 1.64,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.71,
+    "treeCull": 2.04,
+    "shadow0": 1.04,
+    "shadow1": 2.18,
+    "shadow2": 1.54,
+    "scene": 36.84,
+    "composite": 34.01,
+    "total": 78.13
+   },
+   "world": {
+    "nodes": 23,
+    "tris": 133120,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 796,
+    "stalls": 1909
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 80,
+    "buildings": 8598,
+    "tris": 236894,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 107.29
+   },
+   "js_heap_mb": 30.54
+  },
+  "shore_30m": {
+   "complete": true,
+   "agl": 30,
+   "frame_ms": {
+    "p50": 50,
+    "p95": 67.7,
+    "max": 100.8
+   },
+   "fps": 20,
+   "cpu_ms": {
+    "mean": 1.71,
+    "p95": 2.6
+   },
+   "gpu_ms": {
+    "atmosphere": 0.77,
+    "treeCull": 1.97,
+    "shadow0": 3.88,
+    "shadow1": 2.64,
+    "shadow2": 2.64,
+    "scene": 41.4,
+    "composite": 37.19,
+    "total": 89.21
+   },
+   "world": {
+    "nodes": 86,
+    "tris": 483328,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 825,
+    "stalls": 1998
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 58,
+    "buildings": 7195,
+    "tris": 198289,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 103.33
+   },
+   "js_heap_mb": 28.88
+  },
+  "water_300m": {
+   "complete": true,
+   "agl": 300,
+   "frame_ms": {
+    "p50": 50.1,
+    "p95": 68.6,
+    "max": 133.8
+   },
+   "fps": 19.96,
+   "cpu_ms": {
+    "mean": 1.64,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.87,
+    "treeCull": 2.31,
+    "shadow0": 0.92,
+    "shadow1": 1.74,
+    "shadow2": 1.88,
+    "scene": 45.45,
+    "composite": 44.14,
+    "total": 97.18
+   },
+   "world": {
+    "nodes": 71,
+    "tris": 348160,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 826,
+    "stalls": 1998
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 61,
+    "buildings": 7162,
+    "tris": 201789,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 103.68
+   },
+   "js_heap_mb": 45.45
+  },
+  "rwy_eye": {
+   "complete": true,
+   "agl": 2.5,
+   "frame_ms": {
+    "p50": 32.5,
+    "p95": 35.3,
+    "max": 66.7
+   },
+   "fps": 30.77,
+   "cpu_ms": {
+    "mean": 1.63,
+    "p95": 2.4
+   },
+   "gpu_ms": {
+    "atmosphere": 0.72,
+    "treeCull": 2.02,
+    "shadow0": 0.91,
+    "shadow1": 1.05,
+    "shadow2": 1.68,
+    "scene": 23.01,
+    "composite": 21.4,
+    "total": 51.02
+   },
+   "world": {
+    "nodes": 88,
+    "tris": 468992,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 843,
+    "stalls": 2057
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 69,
+    "buildings": 7942,
+    "tris": 215949,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 105.16
+   },
+   "js_heap_mb": 46.34
+  },
+  "rwy_final": {
+   "complete": true,
+   "agl": 110,
+   "frame_ms": {
+    "p50": 66.7,
+    "p95": 132.1,
+    "max": 151.9
+   },
+   "fps": 14.99,
+   "cpu_ms": {
+    "mean": 1.85,
+    "p95": 3
+   },
+   "gpu_ms": {
+    "atmosphere": 0.76,
+    "treeCull": 2.2,
+    "shadow0": 7.35,
+    "shadow1": 7.6,
+    "shadow2": 4.62,
+    "scene": 57.28,
+    "composite": 2.46,
+    "total": 78.03
+   },
+   "world": {
+    "nodes": 72,
+    "tris": 399360,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 851,
+    "stalls": 2071
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 81,
+    "buildings": 8260,
+    "tris": 226126,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 106.2
+   },
+   "js_heap_mb": 35.08
+  },
+  "suburb_top_400m": {
+   "complete": true,
+   "agl": 400,
+   "frame_ms": {
+    "p50": 33.3,
+    "p95": 35.3,
+    "max": 67.9
+   },
+   "fps": 30.03,
+   "cpu_ms": {
+    "mean": 1.3,
+    "p95": 2
+   },
+   "gpu_ms": {
+    "atmosphere": 1,
+    "treeCull": 2.02,
+    "shadow0": 4.05,
+    "shadow1": 2.82,
+    "shadow2": 3.26,
+    "scene": 24.24,
+    "composite": 23.02,
+    "total": 58.2
+   },
+   "world": {
+    "nodes": 2,
+    "tris": 16384,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 857,
+    "stalls": 2079
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 64,
+    "buildings": 6470,
+    "tris": 181413,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 101.61
+   },
+   "js_heap_mb": 43.02
+  },
+  "suburb_150m": {
+   "complete": true,
+   "agl": 150,
+   "frame_ms": {
+    "p50": 50.2,
+    "p95": 68.6,
+    "max": 132.9
+   },
+   "fps": 19.92,
+   "cpu_ms": {
+    "mean": 1.65,
+    "p95": 2.5
+   },
+   "gpu_ms": {
+    "atmosphere": 0.68,
+    "treeCull": 2.08,
+    "shadow0": 1.94,
+    "shadow1": 2.39,
+    "shadow2": 2.16,
+    "scene": 47.98,
+    "composite": 46.14,
+    "total": 102.55
+   },
+   "world": {
+    "nodes": 52,
+    "tris": 296960,
+    "hPages": 116,
+    "cPages": 255,
+    "inflight": 0,
+    "queued": 0,
+    "loaded": 865,
+    "stalls": 2081
+   },
+   "scatter": {
+    "tiles": 125,
+    "trees": 260961,
+    "pending": 0,
+    "missing": 0,
+    "starved": 0
+   },
+   "buildings": {
+    "tiles": 66,
+    "buildings": 6553,
+    "tris": 183015,
+    "pending": 0,
+    "missing": 0
+   },
+   "gpu_mb": {
+    "textures": 644.51,
+    "buffers": 101.78
+   },
+   "js_heap_mb": 45.54
+  }
+ }
+}

@@ -1,0 +1,175 @@
+"""Lidar for the whole world, tile by tile: USGS 3DEP point clouds (public domain, streamed from the public
+Entwine Point Tiles) rasterised per level-9 world tile (1280 m) into
+
+    cache/<world>/lidar/<i>_<j>_ndsm.tif   max height above ground of every return (buildings + trees), 1 m
+    cache/<world>/lidar/<i>_<j>_chm.tif    the same for vegetation only (ground, buildings, water removed), 1 m
+
+These feed tools/buildings_tiles.py (building detection) and the canopy heights of the forest scatter.
+Only this step touches the network. Resumable: finished tiles are skipped. Tiles that are all water (no land
+in the world's material tiles) are skipped too.
+
+    tools/.venv/bin/python tools/lidar_tiles.py knhk [--only i_j,...] [--jobs 3] [--limit N]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import requests
+
+sys.path.insert(0, str(Path(__file__).parent))
+from webtiles import ROOT, ROOT_DIR, cache_dir, world  # noqa: E402
+
+L = 9                         # world quadtree level of a lidar tile (1280 m)
+RES = 1.0
+BUF = 20.0                    # metres of overlap, so crowns and roofs on a tile edge are whole
+EPT_INDEX = "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson"
+EPT_URL = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/{dataset}/ept.json"
+# Vegetation for the CHM: not ground (2), building (6), water (9), bridge deck (17); noise (7, 18) is dropped first.
+CANOPY = "Classification != 2 && Classification != 6 && Classification != 9 && Classification != 17"
+
+
+def ept_index(w: dict):
+    import shapely
+    from shapely.geometry import shape
+    p = cache_dir(w) / "lidar" / "usgs_ept_resources.geojson"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        p.write_bytes(requests.get(EPT_INDEX, timeout=120).content)
+    out = []
+    for f in json.loads(p.read_text())["features"]:
+        name = f["properties"]["name"]
+        years = [int(y) for y in re.findall(r"(?<!\d)(20\d\d|19\d\d)(?!\d)", name)]
+        out.append((shape(f["geometry"]), max(years) if years else 0, name))
+    return out, shapely
+
+
+def land_tiles(w: dict) -> set[str]:
+    """Level-9 tiles with at least 1 % land, from the water mask (alpha) of the level-10 colour tiles."""
+    from PIL import Image
+    cache = cache_dir(w) / "lidar" / "land_tiles.json"
+    if cache.exists():
+        return set(json.loads(cache.read_text()))
+    import region
+    idx = region.index(region.load(w["name"]))
+    out = set()
+    for k in idx.get("mask", {}).get("10", {}):
+        im = np.asarray(Image.open(region.region_dir(w["name"]) / "c" / "10" / f"{k}.webp"))
+        if im.shape[2] < 4 or (im[..., 3] < 128).mean() > 0.01:   # no alpha: the encoder dropped an all-land mask
+            i, j = map(int, k.split("_"))
+            out.add(f"{i // 2}_{j // 2}")
+    cache.write_text(json.dumps(sorted(out)))
+    return out
+
+
+def tile_bounds(w: dict, i: int, j: int) -> tuple[float, float, float, float]:
+    """(minx, miny, maxx, maxy) in the world CRS (UTM)."""
+    S = ROOT / 2 ** L
+    cx, cy = w["centre"]
+    x0, y0 = cx - ROOT / 2 + i * S, cy - ROOT / 2 + j * S
+    return x0, y0, x0 + S, y0 + S
+
+
+def choose(index, shapely, w, b) -> str | None:
+    from pyproj import Transformer
+    t = Transformer.from_crs(w["epsg"], 4326, always_xy=True)
+    xs, ys = t.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
+    box = shapely.box(min(xs), min(ys), max(xs), max(ys))
+    best = None
+    for g, year, name in index:
+        if not g.intersects(box):
+            continue
+        cover = g.intersection(box).area / box.area
+        key = (cover > 0.98, year, cover)
+        if best is None or key > best[0]:
+            best = (key, name)
+    return best[1] if best else None
+
+
+def run_tile(w: dict, i: int, j: int, dataset: str, out: Path) -> float:
+    from pyproj import Transformer
+    b = tile_bounds(w, i, j)
+    to3857 = Transformer.from_crs(w["epsg"], 3857, always_xy=True)
+    xs, ys = to3857.transform([b[0] - BUF, b[2] + BUF, b[0] - BUF, b[2] + BUF], [b[1] - BUF, b[1] - BUF, b[3] + BUF, b[3] + BUF])
+    n = int(round((b[2] - b[0]) / RES))
+    grid = {"dimension": "HeightAboveGround", "output_type": "max", "resolution": RES, "radius": RES,
+            "origin_x": b[0], "origin_y": b[1], "width": n, "height": n, "nodata": -9999, "data_type": "float32",
+            "override_srs": f"EPSG:{w['epsg']}", "gdalopts": "COMPRESS=DEFLATE,PREDICTOR=3,TILED=YES"}
+    nd, ch = out / f"{i}_{j}_ndsm.tif", out / f"{i}_{j}_chm.tif"
+    pipe = [
+        {"type": "readers.ept", "filename": EPT_URL.format(dataset=dataset),
+         "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6},
+        {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},
+        {"type": "filters.reprojection", "out_srs": f"EPSG:{w['epsg']}"},
+        {"type": "filters.hag_nn"},
+        {"type": "filters.range", "limits": "HeightAboveGround[-1:80]"},
+        {"type": "writers.gdal", "filename": str(nd) + ".part", **grid},
+        {"type": "filters.expression", "expression": CANOPY},
+        {"type": "writers.gdal", "filename": str(ch) + ".part", **grid},
+    ]
+    t = time.time()
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(pipe, f)
+    r = subprocess.run(["pdal", "pipeline", f.name], capture_output=True, text=True)
+    Path(f.name).unlink()
+    if r.returncode:
+        raise RuntimeError(r.stderr[-800:])
+    Path(str(ch) + ".part").rename(ch)
+    Path(str(nd) + ".part").rename(nd)   # ndsm last: its presence marks the tile done
+    return time.time() - t
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("world")
+    ap.add_argument("--only")
+    ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--limit", type=int, default=0)
+    a = ap.parse_args()
+    w = world(a.world)
+    out = cache_dir(w) / "lidar"
+    out.mkdir(parents=True, exist_ok=True)
+    index, shapely = ept_index(w)
+    keys = a.only.split(",") if a.only else sorted(land_tiles(w))
+    cx, cy = w["centre"]
+    S = ROOT / 2 ** L
+    # nearest the world centre first: the area around the airfield is usable early
+    keys.sort(key=lambda k: np.hypot(*(np.array(list(map(int, k.split("_")))) * S + S / 2 - ROOT / 2)))
+    todo = [k for k in keys if not (out / f"{k}_ndsm.tif").exists()]
+    if a.limit:
+        todo = todo[: a.limit]
+    print(f"lidar: {len(keys)} land tiles, {len(todo)} to stream ({a.jobs} at a time)", flush=True)
+    t0, done = time.time(), 0
+    log = out / "tiles.json"
+    meta = json.loads(log.read_text()) if log.exists() else {}
+
+    def one(k):
+        i, j = map(int, k.split("_"))
+        ds = choose(index, shapely, w, tile_bounds(w, i, j))
+        if not ds:
+            return k, None, 0.0, "no EPT coverage"
+        try:
+            return k, ds, run_tile(w, i, j, ds, out), None
+        except Exception as e:  # noqa: BLE001
+            return k, ds, 0.0, str(e)
+
+    with ThreadPoolExecutor(a.jobs) as ex:
+        for k, ds, dt, err in ex.map(one, todo):
+            done += 1
+            meta[k] = {"dataset": ds, "seconds": round(dt), **({"error": err} if err else {})}
+            log.write_text(json.dumps(meta, indent=0))
+            el = time.time() - t0
+            print(f"  {done}/{len(todo)} {k} {ds or ''} {dt:.0f}s {('ERROR ' + err[:200]) if err else ''} "
+                  f"(elapsed {el / 60:.0f} min, eta {el / done * (len(todo) - done) / 60:.0f} min)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

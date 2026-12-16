@@ -1,0 +1,60 @@
+node_modules/
+dist/
+public/data/
+.DS_Store
+renders/
+cache
+public/world
+cache_fetch.log
+
+# Blender pipeline intermediates (rebuild: sh tools/blender/skin/build.sh)
+/blender/build/
+blender/rest/
+blender/*.blend1
+
+# Blender caches and dated snapshots (GB-scale volumes; regenerable or local-only backups)
+blender/cage/
+blender/backup/
+__pycache__/
+*.pyc
+
+# reference photos: measured locally, never committed (GOALS.md)
+reference/regions/photos/
+
+# build-tool Python environment (sh tools/setup.sh)
+tools/.venv/
+
+# baked regions (tools/region.py); rebuildable from cache/ and the build tools
+/regions/
+
+# The jet exterior model lives in its own repo, github.com/jtracy00/f18: its Blender master and refs,
+# the skin pipeline and the fitting/audit tools. This repo keeps only what the sim runs:
+# public/aircraft/f18.jet and src/aircraft/.
+/blender/
+JET_REFINEMENTS.md
+tools/blender/*
+!tools/blender/tree_review.py
+tools/cage/
+tools/gearfit/
+tools/loft/
+tools/nosefit/
+tools/panels/
+tools/photomatch/
+tools/refs/
+tools/aftsections.py
+tools/audit.ts
+tools/fairness.ts
+tools/gear_envelope.ts
+tools/loftcompare.py
+tools/loftfit.py
+tools/loftsheet.py
+tools/overlay3v.py
+tools/profiles3v.py
+tools/silhouette.ts
+tools/slice.ts
+tools/topcontour.py
+tools/deck_gap.sh
+tools/deck_slope.sh
+
+# supplied for private reference only; not redistributable (see reference/cockpit_images/ledger.csv)
+reference/cockpit_images/user_supplied/

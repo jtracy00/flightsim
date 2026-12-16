@@ -1,0 +1,292 @@
+// Buildings (FACADE_HLSL port) and fitted road ribbons (ROAD_HLSL port) from terrapipe.
+// Prepended: frame, atmo_common, render_common.
+
+struct MeshP { tone: vec4f, lift: vec4f };
+@group(1) @binding(0) var<uniform> MP: MeshP;
+
+struct VI { @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @location(3) col: vec4f };
+struct VO {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f,
+  @location(1) nrm: vec3f,
+  @location(2) uv: vec2f,
+  @location(3) col: vec4f,
+};
+
+@vertex fn vs(v: VI) -> VO {
+  var o: VO;
+  let world = v.pos + vec3f(0.0, 0.0, MP.lift.x);
+  o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
+  o.world = world;
+  o.nrm = v.nrm;
+  o.uv = v.uv;
+  o.col = v.col;
+  return o;
+}
+
+fn hs(q: vec2f, a: vec2f) -> f32 { return fract(sin(dot(q, a)) * 43758.5453); }
+
+struct Surf { col: vec3f, rough: f32, spec: f32 };
+
+fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f) -> Surf {
+  let t4 = VC.a * 255.0 / 64.0 + 0.002;
+  let typ = floor(t4);
+  let vr = fract(t4) * 4.0;
+  let style = floor(vr + 0.002);
+  let rnd = fract(vr);
+  var base = pow(saturate(VC.rgb), vec3f(2.2));
+  // weathered paint/masonry rarely exceeds ~0.5 albedo; palette whites (0.67) read as blown-out slabs
+  let bl = dot(base, vec3f(0.2126, 0.7152, 0.0722));
+  if (floor(VC.a * 255.0 / 64.0 + 0.002) < 2.5 && bl > 0.5) { base *= 0.5 / bl; }
+  let f = fract(UV);
+  let cell = floor(UV);
+  let w = max(wUV, vec2f(1e-4)) * 0.75;
+  let fade = saturate(1.0 - (depthCm - 6000.0) / 25000.0);
+  let rw = hs(cell + rnd * 31.7, vec2f(127.1, 311.7));
+  let np = UV * 0.7 + rnd * 13.0;
+  let ni = floor(np);
+  var nf = fract(np);
+  nf = nf * nf * (3.0 - 2.0 * nf);
+  let k = vec2f(12.9898, 78.233);
+  let vnoise = mix(mix(hs(ni, k), hs(ni + vec2f(1.0, 0.0), k), nf.x), mix(hs(ni + vec2f(0.0, 1.0), k), hs(ni + vec2f(1.0, 1.0), k), nf.x), nf.y);
+
+  var s: Surf;
+  s.rough = 0.85; s.spec = 0.35;
+  var col = base;
+  let isRoof = typ > 2.5;
+  let isPlain = typ > 1.5 && !isRoof;
+  let isHouse = typ < 0.5 || (isPlain && style < 0.5);
+  // warm brownish walls are brick: real Mid-Atlantic face brick is a fairly saturated red-brown
+  // (sRGB ~150,75,60, Parkland MS reference), not the dull palette browns
+  let brick = (VC.r > VC.g * 1.08 && VC.g > VC.b * 1.05 && typ < 2.5) || (VC.r > VC.g * 1.22 && VC.r > VC.b * 1.3);
+
+  if (isRoof) {
+    if (style < 0.5 && Nz < 0.97) {
+      let course = fract(UV.y * 16.0);
+      let tab = fract(UV.x * 3.0 + floor(UV.y * 16.0) * 0.5);
+      let shl = (1.0 - smoothstep(0.0, 0.12 + w.y * 16.0, course)) * 0.35
+              + (1.0 - smoothstep(0.0, 0.04 + w.x * 3.0, tab)) * 0.15 * (1.0 - smoothstep(0.0, 0.5, course));
+      col *= mix(1.0, (1.0 - shl) * (0.9 + 0.2 * vnoise), fade);
+    } else {
+      let seam = 1.0 - smoothstep(0.0, 0.03 + w.x * 1.3, fract(UV.x * 1.3));
+      col *= mix(1.0, 1.0 - 0.12 * seam, fade) * (0.84 + 0.16 * vnoise);
+    }
+    s.col = col; s.rough = 0.8; s.spec = 0.3;
+    return s;
+  }
+  var wallc = base;
+  let textured = !(isPlain && style > 2.5);
+  if (textured) {
+    if (brick) {
+      let by = UV.y * 40.0;
+      let row = floor(by);
+      let bx = UV.x * 16.0 + 0.5 * (row - 2.0 * floor(row / 2.0));
+      let hb = hs(vec2f(floor(bx), row), vec2f(41.3, 289.1));
+      let mortar = max(1.0 - smoothstep(0.0, 0.14 + w.y * 40.0, fract(by)), 1.0 - smoothstep(0.0, 0.06 + w.x * 16.0, fract(bx)));
+      let redBrick = vec3f(0.29, 0.075, 0.05) * (0.8 + 0.4 * fract(rnd * 5.3));
+      let b = mix(base, redBrick, 0.75) * (0.86 + 0.28 * hb);
+      let bc = mix(b, vec3f(0.3, 0.28, 0.26), mortar * 0.75);
+      wallc = mix(mix(base, redBrick, 0.75) * 0.97, bc, fade);
+    } else if (isHouse) {
+      let sd = fract(UV.y * 18.0);
+      let lap = 0.82 + 0.18 * smoothstep(0.0, 0.25 + w.y * 18.0, sd);
+      wallc = base * mix(0.95, lap, fade);
+    } else {
+      // Commercial / industrial walls: concrete masonry (0.4 x 0.2 m block coursing) or precast panels
+      // (joints every bay and floor), per building. UVs are in bays (3.2 m) x floors (3.1 m).
+      let jx = 1.0 - smoothstep(0.0, 0.012 + w.x, min(f.x, 1.0 - f.x));
+      let jy = 1.0 - smoothstep(0.0, 0.02 + w.y, f.y);
+      let panel = 1.0 - 0.1 * max(jx, jy);
+      let blk = vec2f(UV.x * 8.0, UV.y * 15.5);
+      let brow = floor(blk.y);
+      let bxx = blk.x + 0.5 * (brow - 2.0 * floor(brow / 2.0));
+      let mor = max(1.0 - smoothstep(0.0, 0.07 + w.y * 15.5, fract(blk.y)),
+                    1.0 - smoothstep(0.0, 0.035 + w.x * 8.0, fract(bxx)));
+      let hb2 = hs(vec2f(floor(bxx), brow) + rnd * 17.0, vec2f(41.3, 289.1));
+      let near = saturate(1.0 - (depthCm - 2500.0) / 7000.0);
+      let cmu = mix(1.0, (0.94 + 0.09 * hb2) * (1.0 - 0.16 * mor), near);
+      let isCmu = fract(rnd * 3.7) < 0.6;
+      wallc = base * select(mix(1.0, panel, fade), cmu, isCmu) * (0.94 + 0.08 * vnoise);
+    }
+    // Weathering: rain streaks running down from the roof edge and a darker splash zone at the base.
+    let streak = vn(vec2f(UV.x * 22.0 + rnd * 31.0, UV.y * 0.35));
+    let streak2 = vn(vec2f(UV.x * 60.0 + rnd * 7.0, UV.y * 0.8));
+    wallc *= 1.0 - 0.13 * smoothstep(0.5, 0.95, streak) * (0.6 + 0.4 * streak2);
+    wallc *= mix(0.82, 1.0, smoothstep(0.0, 0.16, UV.y));
+    if (!isHouse && !isPlain) {
+      // downspouts every ~6 bays (~19 m): a 12 cm pipe, a shade darker, with a cylinder-ish shading ramp
+      let dsx = abs(fract(UV.x / 6.0 + rnd * 0.37) - 0.5) * 6.0 * 3.2;   // metres from the pipe axis
+      let pipe = 1.0 - smoothstep(0.06, 0.06 + w.x * 3.2 * 1.5, dsx);
+      let ramp = 0.8 + 0.25 * saturate(1.0 - dsx / 0.06);
+      wallc = mix(wallc, base * 0.78 * ramp, pipe * saturate(1.0 - (depthCm - 3000.0) / 12000.0));
+    }
+    wallc *= mix(0.86, 1.0, saturate(UV.y * 1.5)) * (0.95 + 0.07 * vnoise);
+    if (UV.y < 0.12) { wallc = select(wallc * 0.72, vec3f(0.22, 0.21, 0.19), isHouse); }
+  }
+  col = wallc;
+  if (isPlain) {
+    // parapets (commercial-textured plain walls): a metal coping cap along the top
+    if (style > 0.5 && style < 1.5 && Nz < 0.5) {
+      let cap = smoothstep(0.86 - w.y, 0.86 + w.y, fract(UV.y)) * step(UV.y, 1.001);
+      col = mix(col, select(vec3f(0.45, 0.46, 0.47), vec3f(0.08, 0.08, 0.085), rnd > 0.5), cap);
+      s.col = col; s.rough = mix(0.85, 0.4, cap); s.spec = mix(0.35, 0.7, cap); return s;
+    }
+    s.col = col; s.rough = 0.85; s.spec = 0.35; return s;
+  }
+
+  // windows
+  var x0 = 0.0; var x1 = 0.0; var y0 = 0.0; var y1 = 0.0; var nm = 1.0;
+  var frameC = vec3f(0.7, 0.7, 0.67);
+  if (isHouse) {
+    x0 = 0.34; x1 = 0.66; y0 = 0.3; y1 = 0.76;
+    if (rw < 0.2) { x0 = 1.0; x1 = 1.0; }
+  } else {
+    frameC = select(vec3f(0.5, 0.51, 0.52), vec3f(0.07, 0.065, 0.06), rnd < 0.5);
+    if (style < 0.5) { x0 = 0.0; x1 = 1.0; y0 = 0.4; y1 = 0.8; nm = 3.0; }
+    else if (style < 1.5) { x0 = 0.22; x1 = 0.78; y0 = 0.32; y1 = 0.8; nm = 2.0; }
+    else if (style < 2.5) { x0 = 0.06; x1 = 0.94; y0 = 0.12; y1 = 0.92; nm = 2.0; }
+    else if (rnd < 0.3) {   // retail strip: storefront glazing on ground-floor bays
+      if (UV.y < 1.0 && rw < 0.75) { x0 = 0.03; x1 = 0.97; y0 = 0.06; y1 = 0.82; nm = 3.0; }
+      else { x0 = 1.0; x1 = 1.0; y0 = 0.0; y1 = 0.0; }
+    } else {                // warehouse / industrial: mostly blank, sparse doors and roll-up loading doors
+      x0 = 1.0; x1 = 1.0; y0 = 0.0; y1 = 0.0;
+      if (UV.y < 1.4) {
+        var dx0 = 1.0; var dx1 = 1.0; var dy1 = 0.0; var dc = vec3f(0.0);
+        var roll = false;
+        if (rw < 0.07) { dx0 = 0.4; dx1 = 0.68; dy1 = 0.7; dc = select(vec3f(0.42, 0.42, 0.4), vec3f(0.16, 0.2, 0.26), rnd > 0.65); }
+        else if (rw > 0.9) { dx0 = 0.1; dx1 = 0.9; dy1 = 1.3; dc = vec3f(0.55, 0.56, 0.55); roll = true; }
+        let dX = smoothstep(dx0 - w.x, dx0 + w.x, f.x) * (1.0 - smoothstep(dx1 - w.x, dx1 + w.x, f.x));
+        let dY = 1.0 - smoothstep(dy1 - w.y, dy1 + w.y, UV.y);
+        var dcol = pow(dc, vec3f(2.2));
+        if (roll) { dcol *= 0.85 + 0.15 * smoothstep(0.3, 0.7, fract(UV.y * 22.0)); }   // corrugated slats
+        let fr2 = 0.03;
+        let oX = smoothstep(dx0 - fr2 - w.x, dx0 - fr2 + w.x, f.x) * (1.0 - smoothstep(dx1 + fr2 - w.x, dx1 + fr2 + w.x, f.x));
+        let oY = 1.0 - smoothstep(dy1 + fr2 * 1.5 - w.y, dy1 + fr2 * 1.5 + w.y, UV.y);
+        col = mix(col, col * 0.55, saturate(oX * oY - dX * dY));
+        col = mix(col, dcol, dX * dY);
+      }
+      s.col = col; s.rough = 0.85; s.spec = 0.35;
+      return s;
+    }
+  }
+  let inX = smoothstep(x0 - w.x, x0 + w.x, f.x) * (1.0 - smoothstep(x1 - w.x, x1 + w.x, f.x));
+  let inY = smoothstep(y0 - w.y, y0 + w.y, f.y) * (1.0 - smoothstep(y1 - w.y, y1 + w.y, f.y));
+  let win = inX * inY;
+  let fr = select(0.018, 0.045, isHouse);
+  let oX = smoothstep(x0 - fr - w.x, x0 - fr + w.x, f.x) * (1.0 - smoothstep(x1 + fr - w.x, x1 + fr + w.x, f.x));
+  let oY = smoothstep(y0 - fr * 1.6 - w.y, y0 - fr * 1.6 + w.y, f.y) * (1.0 - smoothstep(y1 + fr - w.y, y1 + fr + w.y, f.y));
+  let frm = saturate(oX * oY - win);
+  var sill = 0.0;
+  if (isHouse) {
+    let sx = smoothstep(x0 - 0.07 - w.x, x0 - 0.07 + w.x, f.x) * (1.0 - smoothstep(x1 + 0.07 - w.x, x1 + 0.07 + w.x, f.x));
+    let sy = smoothstep(y0 - 0.085 - w.y, y0 - 0.085 + w.y, f.y) * (1.0 - smoothstep(y0 - 0.06 - w.y, y0 - 0.06 + w.y, f.y));
+    sill = sx * sy;
+    if (rnd > 0.55 && x1 < 1.0) {
+      let shX = max(smoothstep(x0 - 0.17, x0 - 0.16, f.x) * (1.0 - smoothstep(x0 - 0.07, x0 - 0.06, f.x)),
+                    smoothstep(x1 + 0.06, x1 + 0.07, f.x) * (1.0 - smoothstep(x1 + 0.16, x1 + 0.17, f.x)));
+      let shc = select(vec3f(0.06, 0.07, 0.12), vec3f(0.08, 0.1, 0.07), rnd > 0.8);
+      col = mix(col, shc, shX * inY * fade);
+    }
+  }
+  let mx = fract((f.x - x0) / max(x1 - x0, 1e-3) * nm);
+  var mull = (1.0 - smoothstep(0.0, 0.03 + w.x * nm * 2.0, min(mx, 1.0 - mx))) * win;
+  if (isHouse) {
+    let my = abs((f.y - y0) / max(y1 - y0, 1e-3) - 0.5);
+    mull = max(mull, (1.0 - smoothstep(0.0, 0.02 + w.y * 2.0, my)) * win);
+  }
+  let inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
+  var skyR = vec3f(0.36, 0.42, 0.5);
+  if (!isHouse) { skyR = select(vec3f(0.3, 0.34, 0.36), vec3f(0.24, 0.3, 0.36), rnd < 0.5); }
+  let refl = saturate(0.22 + 0.7 * Fres * Fres + 0.15 * fract(rw * 9.1));
+  var glass = mix(inside, skyR, refl);
+  let relY = (f.y - y0) / max(y1 - y0, 1e-3);
+  let blindLvl = fract(rw * 5.3);
+  if (rw > 0.45 && relY > 1.0 - blindLvl) { glass = mix(glass, vec3f(0.62, 0.6, 0.55), 0.55); }
+  col = mix(col, frameC, frm);
+  col = mix(col, vec3f(0.62, 0.61, 0.58), sill * 0.8);
+  col = mix(col, glass, win);
+  col = mix(col, frameC, mull);
+  if (!isHouse && f.y < y0 && inX > 0.5) { col *= 1.0 - 0.08 * rw * (1.0 - f.y / max(y0, 1e-3)) * fade; }
+  let gl = win * (1.0 - mull);
+  s.col = col;
+  s.rough = mix(0.85, 0.06, gl);
+  s.spec = mix(0.35, 0.9, gl);
+  return s;
+}
+
+@fragment fn fsBuilding(i: VO, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
+  let wUV = fwidth(i.uv);
+  var n = normalize(i.nrm);
+  if (!ff) { n = -n; }
+  let V = normalize(F.camPos - i.world);
+  let dist = length(F.camPos - i.world);
+  let fres = 1.0 - saturate(dot(n, V));
+  let s = facade(i.uv, i.col, dist * 100.0, fres, n.z, wUV);
+  let sh = shadowAt(i.world, n);
+  // Walls see half the ground: sunlit ground (albedo ~0.18) bounces E*sin(sun)*0.18 back up, and half the
+  // sky dome. Real shaded facades sit at ~25-35% of their sunlit side; without this they go near-black.
+  let vert = saturate(1.0 - abs(n.z));
+  let Ew = sunLight(i.world.z);
+  let bounce = s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
+             + s.col * atmo.skyAmbient.rgb * 0.5 * vert;
+  return vec4f(shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) + bounce, 1.0);
+}
+
+// ---- roads: UV x = metres left of the centerline, y = metres along. VC: r paint, g half-width/12.75,
+// b 1 one-way / 0 two-way / 0.5 junction, a lanes/8.
+fn lnb(x: f32, c0: f32, h: f32, fu: f32) -> f32 {
+  return saturate((min(x + fu * 0.5, c0 + h) - max(x - fu * 0.5, c0 - h)) / fu);
+}
+
+@fragment fn fsRoad(i: VO) -> @location(0) vec4f {
+  let p = i.world.xy;
+  let fw = footprint(p);
+  let u = i.uv.x;
+  let v = i.uv.y;
+  let fu = max(fwidth(u), 1e-4);
+  let fv = max(fwidth(v), 1e-4);
+  let VC = i.col;
+  let paint = VC.r;
+  let hw = VC.g * 12.75;
+  let kind = VC.b;
+  let lanes = max(round(VC.a * 8.0), 1.0);
+  let junction = abs(kind - 0.5) < 0.2;
+  let oneWay = kind > 0.75;
+  var c = asphalt(p, MP.tone.rgb, fw, 0.0);
+  c *= 1.0 + (vn(p * 0.5) - 0.5) * 0.08 * oct(1.5, fw);
+  var yel = 0.0;
+  var wht = 0.0;
+  if (!junction) {
+    let lw0 = select(hw / lanes, (2.0 * hw) / lanes, oneWay);
+    let x = select(abs(u), u + hw, oneWay);
+    let inL = fract(x / lw0);
+    let wheel = exp(-pow((abs(inL - 0.5) - 0.24) / 0.08, 2.0));
+    c *= 1.0 - 0.07 * wheel * oct(1.0, fw);
+    c *= 1.0 + 0.10 * smoothstep(0.9, 0.0, hw - abs(u)) * oct(0.5, fw);
+    let ph = fract(v / 12.0);
+    let dash = saturate((min(ph + fv / 24.0, 0.25) - max(ph - fv / 24.0, 0.0)) / max(fv / 12.0, 1e-4));
+    if (oneWay) {
+      yel = lnb(u, hw - 0.3, 0.06, fu);
+      wht = lnb(u, -(hw - 0.3), 0.06, fu);
+      let lw = (2.0 * hw - 0.6) / lanes;
+      for (var k = 1.0; k < 4.0; k += 1.0) {
+        if (k < lanes) { wht = max(wht, lnb(u, hw - 0.3 - k * lw, 0.06, fu) * dash); }
+      }
+    } else {
+      if (hw >= 2.9) { yel = max(lnb(u, 0.12, 0.05, fu), lnb(u, -0.12, 0.05, fu)); }
+      if (hw >= 3.6) { wht = max(lnb(u, hw - 0.3, 0.06, fu), lnb(u, -(hw - 0.3), 0.06, fu)); }
+      let lw = (hw - 0.3) / lanes;
+      for (var k = 1.0; k < 4.0; k += 1.0) {
+        if (k < lanes) { wht = max(wht, max(lnb(u, k * lw, 0.06, fu), lnb(u, -k * lw, 0.06, fu)) * dash); }
+      }
+    }
+  }
+  let wear = (0.72 + 0.28 * fbm(p * 0.7)) * paint;
+  c = mix(c, vec3f(0.42, 0.30, 0.05), yel * wear);
+  c = mix(c, vec3f(0.62, 0.62, 0.60), wht * wear);
+  let rough = mix(0.88, 0.6, max(yel, wht) * wear);
+  let n = normalize(i.nrm);
+  let V = normalize(F.camPos - i.world);
+  let sh = shadowAt(i.world, n);
+  return vec4f(shade(c, n, V, i.world, rough, 0.028, sh), 1.0);
+}

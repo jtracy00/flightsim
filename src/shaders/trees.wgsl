@@ -1,0 +1,263 @@
+// Procedural lidar trees: mesh LODs near, octahedral impostors far, plus the impostor bake.
+// Prepended: frame, atmo_common, render_common.
+
+struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z
+struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: impostor brightness
+
+@group(1) @binding(0) var<storage, read> inst: array<vec4f>;
+@group(1) @binding(1) var<storage, read> visible: array<u32>;
+@group(1) @binding(2) var<storage, read> vars: array<VarInfo>;
+@group(1) @binding(3) var texA: texture_2d_array<f32>;   // mesh: leaf atlas (layer = atlas); impostor: albedo frames (layer = variant)
+@group(1) @binding(4) var texB: texture_2d_array<f32>;   // impostor: normal frames
+@group(1) @binding(5) var smp: sampler;
+@group(2) @binding(0) var<uniform> D: Draw;
+
+const IMP_N: f32 = 8.0;   // impostor frames per side
+const LEAF_GAIN: f32 = 1.6;   // in-engine canopy shading compensation (render-from-above vs ortho canopy)
+
+fn rotZ(p: vec3f, a: f32) -> vec3f {
+  let c = cos(a); let s = sin(a);
+  return vec3f(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
+}
+
+// leaf colour: per-tree tint (species x form x NAIP brightness), per-tree hue variation, crown depth
+fn crownAO(local: vec3f, vi: VarInfo) -> f32 {
+  let d = saturate(length((local - vi.crown.xyz) / vi.radii.xyz));
+  return mix(0.38, 1.0, pow(d, 1.6));
+}
+fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.82, 0.9, 0.78), vec3f(1.12, 1.1, 0.92), rnd); }
+
+fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32) -> vec3f {
+  let E = sunLight(world.z);
+  let L = F.sunDir;
+  var n = n0;
+  if (dot(n, V) < 0.0) { n = -n; }
+  let ndl = dot(n, L);
+  // wrap a little: leaf cards are not a smooth surface
+  let diff = saturate((ndl + 0.25) / 1.25);
+  // light through the leaf: UE two-sided foliage transmits whenever the sun is behind the leaf
+  let trans = saturate(-ndl) * (0.6 + 0.4 * pow(saturate(dot(-V, L)), 2.0));
+  let sss = base * vec3f(0.85, 1.05, 0.7) * 1.6;
+  let h = normalize(L + V);
+  // Leaf cuticle: a waxy dielectric (F0 ~0.04, roughness ~0.45). Its sun glint and the sky it mirrors
+  // are what make sunlit foliage read blue-green and silvery rather than flat yellow-green.
+  let nv = saturate(dot(n, V));
+  let fres = 0.04 + 0.16 * pow(1.0 - nv, 5.0);   // rough cuticle: Fresnel rise is damped
+  let ndh = saturate(dot(n, h));
+  let spec = fres * pow(ndh, 10.0) * 0.5 * saturate(ndl);
+  let skySpec = fres * 0.15 * ambientFor(reflect(-V, n));
+  let direct = (base * diff + sss * trans) / PI + vec3f(spec);
+  // Canopy multiple scattering: sunlight transmitted and reflected between leaves fills the crown's
+  // shadowed interior with green light (real crowns' shadows are much lighter than a single bounce).
+  let bounce = base * vec3f(0.8, 1.0, 0.8) * E * 0.18;
+  return direct * E * shadow + base * ambientFor(n) * 1.1 + bounce + skySpec;
+}
+
+// ---------------------------------------------------------------- mesh LODs
+struct MVO {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f,
+  @location(1) nrm: vec3f,
+  @location(2) uv: vec2f,
+  @location(3) tint: vec3f,
+  @location(4) ao: f32,
+  @location(5) @interpolate(flat) atlas: u32,
+};
+
+@vertex fn vsMesh(@location(0) p: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @builtin(instance_index) ii: u32) -> MVO {
+  let idx = visible[D.base + ii];
+  let a = inst[idx * 3u];
+  let b = inst[idx * 3u + 1u];
+  let c = inst[idx * 3u + 2u];
+  let vi = vars[D.variant];
+  let local = p * vec3f(b.x, b.x, b.y);
+  let world = a.xyz + rotZ(local, a.w);
+  var o: MVO;
+  o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
+  o.world = world;
+  o.nrm = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
+  o.uv = uv;
+  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN;
+  o.ao = crownAO(p, vi);
+  o.atlas = u32(vi.info.y);
+  return o;
+}
+
+struct FOut { @location(0) c: vec4f };
+
+// Leaf/bark normal map (DirectX convention) applied with a screen-space cotangent frame (no vertex tangents).
+fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
+  var nm = textureSample(texB, smp, uv, layer).xyz * 2.0 - 1.0;
+  nm.y = -nm.y;
+  nm = vec3f(nm.xy * select(2.0, 1.0, uv.x > 0.5), nm.z);   // foliage: exaggerate pucker so leaves facet
+  let dp1 = dpdx(world); let dp2 = dpdy(world);
+  let du1 = dpdx(uv); let du2 = dpdy(uv);
+  let p2 = cross(dp2, N); let p1 = cross(N, dp1);
+  let T = p2 * du1.x + p1 * du2.x;
+  let B = p2 * du1.y + p1 * du2.y;
+  let im = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+  let n = T * im * nm.x + B * im * nm.y + N * max(nm.z, 0.2);
+  return select(N, normalize(n), dot(n, n) > 1e-8);
+}
+
+@fragment fn fsMesh(i: MVO) -> FOut {
+  let nmap = atlasNormal(normalize(i.nrm), i.world, i.uv, i.atlas);
+  let t = textureSample(texA, smp, i.uv, i.atlas);
+  // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
+  let bark = i.uv.x > 0.5;
+  var tc = t.rgb;
+  if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85; }   // bark: greyer, real trunks are muted
+  let base = tc * select(i.tint, vec3f(1.0), bark) * i.ao;
+  let V = normalize(F.camPos - i.world);
+  let sh = shadowAt(i.world, normalize(i.nrm));
+  var o: FOut;
+  // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
+  // screen-door veil), softened only across the edge pixel
+  let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
+  o.c = vec4f(foliage(base, nmap, V, i.world, sh), ac);
+  return o;
+}
+@fragment fn fsMeshShadow(i: MVO) {
+  if (textureSample(texA, smp, i.uv, i.atlas).a < 0.45) { discard; }
+}
+
+// ---------------------------------------------------------------- impostors
+fn hemiOctEncode(d: vec3f) -> vec2f {
+  let p = d.xy / (abs(d.x) + abs(d.y) + d.z);
+  return vec2f(p.x + p.y, p.x - p.y);
+}
+fn hemiOctDecode(e: vec2f) -> vec3f {
+  let t = vec2f(e.x + e.y, e.x - e.y) * 0.5;
+  return normalize(vec3f(t, 1.0 - abs(t.x) - abs(t.y)));
+}
+fn billboardBasis(d: vec3f) -> mat2x3f {   // (right, up) for a viewer in direction d from the tree
+  var r = vec3f(1.0, 0.0, 0.0);
+  if (abs(d.z) < 0.999) { r = normalize(cross(vec3f(0.0, 0.0, 1.0), d)); }
+  return mat2x3f(r, cross(d, r));
+}
+
+struct IVO {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f,
+  @location(1) quv: vec2f,
+  @location(2) tint: vec3f,
+  @location(3) @interpolate(flat) frames: vec4u,     // 4 nearest frame indices (x + y * N)
+  @location(4) fw: vec4f,                            // their bilinear weights
+  @location(5) @interpolate(flat) yaw_var: vec2f,
+  @location(6) @interpolate(flat) variant: u32,
+};
+
+@vertex fn vsImp(@builtin(vertex_index) vi_: u32, @builtin(instance_index) ii: u32) -> IVO {
+  let idx = visible[D.base + ii];
+  let a = inst[idx * 3u];
+  let b = inst[idx * 3u + 1u];
+  let c = inst[idx * 3u + 2u];
+  let vi = vars[u32(b.z)];   // one draw holds every variant's impostors
+  let centre = vec3f(a.xy, a.z + vi.info.x * b.y);
+  var view = normalize(F.camPos - centre);
+  if (F.isShadow > 0.5) { view = F.sunDir; }
+  // tree-local view direction (undo yaw, undo anisotropic scale), upper hemisphere only
+  var lv = rotZ(view, -a.w);
+  lv = normalize(vec3f(lv.xy / b.x, max(lv.z, 0.0) / b.y));
+  lv = normalize(vec3f(lv.xy, max(lv.z, 0.02)));
+  let g = (hemiOctEncode(lv) * 0.5 + 0.5) * (IMP_N - 1.0);
+  let g0 = clamp(floor(g), vec2f(0.0), vec2f(IMP_N - 2.0));
+  let f = saturate(g - g0);
+  let base = u32(g0.x) + u32(g0.y) * u32(IMP_N);
+  var corner = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  let q = corner[vi_];
+  let bb = billboardBasis(view);
+  let R = vi.crown.w;
+  let up = bb[1];
+  let sUp = mix(b.x, b.y, abs(up.z));
+  let world = centre + bb[0] * q.x * R * b.x + up * q.y * R * sUp;
+  var o: IVO;
+  o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
+  o.world = world;
+  o.quv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * D.gain;
+  o.frames = vec4u(base, base + 1u, base + u32(IMP_N), base + u32(IMP_N) + 1u);
+  o.fw = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  o.yaw_var = vec2f(a.w, b.w);
+  o.variant = u32(b.z);
+  return o;
+}
+
+fn frameUV(fi: u32, quv: vec2f) -> vec2f {
+  let fx = f32(fi % u32(IMP_N));
+  let fy = f32(fi / u32(IMP_N));
+  // inset half a texel-ish so neighbouring frames don't bleed at lower mips
+  return (vec2f(fx, fy) + clamp(quv, vec2f(0.01), vec2f(0.99))) / IMP_N;
+}
+
+@fragment fn fsImp(i: IVO) -> FOut {
+  var alb = vec4f(0.0);
+  var nrm = vec3f(0.0);
+  var leafy = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let uv = frameUV(i.frames[k], i.quv);
+    let ak = textureSample(texA, smp, uv, i.variant);
+    alb += ak * i.fw[k];
+    let nk = textureSample(texB, smp, uv, i.variant);
+    nrm += (nk.xyz * 2.0 - 1.0) * (i.fw[k] * ak.a);
+    leafy += nk.a * i.fw[k] * ak.a;
+  }
+  leafy = leafy / max(alb.a, 1e-3);
+  let depthT = saturate(leafy * 2.0 - 1.0);   // crown depth term of the foliage under this texel
+  leafy = saturate(leafy * 2.0);
+  let a = saturate((alb.a - 0.42) / max(fwidth(alb.a), 1e-4) + 0.5);   // crisp clumps with real holes, no veil
+  let base = alb.rgb / max(alb.a, 1e-3) * mix(vec3f(0.85), i.tint, leafy);
+  var n = rotZ(normalize(nrm + vec3f(0.0, 0.0, 1e-3)), i.yaw_var.x);
+  let V = normalize(F.camPos - i.world);
+  // a billboard can't self-shadow through the shadow map: occlude sunlight deep inside the crown instead
+  let sh = shadowAt(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
+  var o: FOut;
+  o.c = vec4f(foliage(base, n, V, i.world, sh), a);
+  return o;
+}
+@fragment fn fsImpShadow(i: IVO) {
+  // one frame is enough for a silhouette seen from the sun (the heaviest-weighted of the four)
+  var k = 0u;
+  for (var j = 1u; j < 4u; j++) { if (i.fw[j] > i.fw[k]) { k = j; } }
+  if (textureSampleLevel(texA, smp, frameUV(i.frames[k], i.quv), i.variant, 1.0).a < 0.45) { discard; }
+}
+
+// ---------------------------------------------------------------- impostor bake (once at load)
+struct Bake { dir: vec4f, centreR: vec4f, variant: vec4u };
+@group(3) @binding(0) var<uniform> BK: Bake;
+
+struct BVO {
+  @builtin(position) pos: vec4f,
+  @location(0) nrm: vec3f,
+  @location(1) uv: vec2f,
+  @location(2) ao: f32,
+  @location(3) @interpolate(flat) atlas: u32,
+};
+@vertex fn vsBake(@location(0) p: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f) -> BVO {
+  let d = BK.dir.xyz;
+  let bb = billboardBasis(d);
+  let q = p - BK.centreR.xyz;
+  let R = BK.centreR.w;
+  var o: BVO;
+  o.pos = vec4f(dot(q, bb[0]) / R, dot(q, bb[1]) / R, 0.5 - dot(q, d) / (2.0 * R), 1.0);
+  o.nrm = nrm;
+  o.uv = uv;
+  let vi = vars[BK.variant.x];
+  o.ao = crownAO(p, vi);
+  o.atlas = BK.variant.y;
+  return o;
+}
+struct BOut { @location(0) alb: vec4f, @location(1) nrm: vec4f };
+@fragment fn fsBake(i: BVO, @builtin(front_facing) ff: bool) -> BOut {
+  let t = textureSample(texA, smp, i.uv, i.atlas);
+  if (t.a < 0.45) { discard; }
+  var n = normalize(i.nrm);
+  if (dot(n, BK.dir.xyz) < 0.0) { n = -n; }   // leaf cards face the viewer
+  var o: BOut;
+  var tc = t.rgb;
+  if (i.uv.x > 0.5) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85 / 0.85; }
+  o.alb = vec4f(tc * i.ao, 1.0);
+  // a: bark 0; foliage 0.5 + 0.5 * crown depth term (1 = outer shell, lower = deep inside the crown)
+  o.nrm = vec4f(n * 0.5 + 0.5, select(0.5 + 0.5 * saturate((i.ao - 0.38) / 0.62), 0.0, i.uv.x > 0.5));
+  return o;
+}

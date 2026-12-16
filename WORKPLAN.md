@@ -1,0 +1,657 @@
+# Work plan: any-region photoreal terrain, real trees, portable app, visuals/physics split
+
+Written 2026-12-14. Companion to GOALS.md (method, quality bar) and PLAN.md (original platform plan).
+Where this file conflicts with PLAN.md on terrain coverage, this file wins: the product is now a
+**region** (any US location, area up to 100 sq mi) baked at full source resolution, not a 650 km world
+with low-res rings around one hero airfield.
+
+Every work item below has the same three parts:
+- **Do**: what gets built or changed.
+- **Validate**: how we check it (a script, a render, a measurement), so anyone can re-run it.
+- **Done when**: pass/fail criteria. A number where one can be measured; a side-by-side with a real photo
+  where the quality bar is visual (GOALS.md: "can't tell it apart from the photo at that range").
+
+Items marked **(gate)** block the next phase.
+
+---
+
+## Contents
+0. Measurement harness and baseline
+1. Portable, self-contained toolchain
+2. Region builder: data
+3. Terrain rendering at full resolution
+4. Trees placed from lidar
+5. Realistic tree assets built in Blender
+6. Ground, roads and buildings up close
+7. Acceptance across biomes and conditions
+8. Packaging and machine-to-machine
+9. Visuals/physics split (design now, build later)
+10. Order, effort and risks
+
+---
+
+## Fixed definitions
+
+- **Region**: a circle of radius r around (lat, lon), area <= 100 sq mi, so r <= 5.64 mi (9.08 km).
+  Baked as the bounding square plus a 1 km skirt, so a 100 sq mi region is about a 20 x 20 km square
+  (about 400 km² of data).
+- **Surroundings**: everything outside the region, out to the visible horizon (about 150 km from 10 km
+  altitude). Coarse data only (10 m elevation, 10–20 m imagery), so the world doesn't end at the edge.
+- **Test regions** (acceptance suite, chosen to cover different cases):
+  | Id | Place | Why |
+  |---|---|---|
+  | R1 | NAS Patuxent River, MD (KNHK) | coast, eastern forest, base, existing references |
+  | R2 | a Front Range site near Boulder, CO | mountains, conifers, steep 1 m DEM |
+  | R3 | a central Iowa farm county | fields, shelterbelts, flat, sparse trees |
+  | R4 | Luke AFB / west Phoenix, AZ | desert, urban grid, palms, little lidar canopy |
+  | R5 | a dense downtown (e.g. Baltimore) | tall buildings, street canyons |
+- **Reference machine**: the 8 GB M1 MacBook Air (GOALS.md). All performance targets are measured there,
+  with the window in front (background tabs throttle).
+- **Licences**: public domain (USGS, USDA, FAA, Census, EPA) or CC0 (ambientCG, Poly Haven) only.
+  CC BY, ODbL (OpenStreetMap) and commercial sources stay out unless you decide otherwise.
+  Every downloaded source goes into the region manifest with URL, date and licence.
+
+---
+
+## Phase 0: Measurement harness and baseline (gate)
+
+Status 2026-12-14: Phase 0 done (0.3 for R1 only; R2 references after the R2 choice). Baseline: `baselines/2026-12-14_knhk/`.
+
+Without numbers, "looks better" can't be checked. This phase makes every later criterion measurable.
+
+### 0.1 Region-relative shot list
+- **Do**: move `SHOTS` out of `src/world_main.ts` into a shot spec that is defined relative to the
+  region rather than hard-coded KNHK coordinates. Each shot is a camera height above ground (2 m, 8 m,
+  60 m, 150 m, 300 m, 1500 m, 5000 m), a pitch, a target type (forest, field, road, building, water,
+  runway) and a time of day. The builder (2.10) picks targets of each type in each region from its own
+  masks.
+- **Validate**: `sim.sheet("baseline")` runs the same list in R1 and in a second baked region with no code
+  changes.
+- **Done when**: one call produces a full contact sheet for any baked region, and two runs give the same
+  measurements (fixed sun, size and animation time; streaming fully settled before each capture).
+  *Revised 2026-12-14:* "pixel-identical" was too strict: dense-tree views differ by sub-pixel leaf sparkle
+  between runs (tree draw order), so the test is metric repeatability: every metric of 0.2 within 0.5%
+  between two runs, and pixel-identical for shots without dense trees.
+- **Status (2026-12-14): built.** `tools/shots.py <world> [--set --centre --radius] --review` picks targets
+  (forest interior and edge, field, road, lot, house, commercial, shore, runway, suburb) from the world's own
+  masks, lidar and building records and writes 23 cameras to `reference/regions/shots/<region>/<set>.json`
+  plus `renders/targets_<set>.jpg` to check the picks on the imagery. In the sim: `?shots=<set>` or
+  `sim.useShots(set)`, then `sim.sheet(tag)` writes `renders/<tag>/<shot>.png`, `renders/<tag>/shots.json`
+  and a half-size grid `renders/sheet_<tag>.png`. Two KNHK areas (`region` at the base, `north` around
+  Solomons) found all 10 target types, all correct on the imagery, with no code changes between them.
+  Repeatability: 10–15 of 23 shots pixel-identical between runs, the rest within 0.24% on every metric.
+  The second-*world* test waits for Phase 2 (only knhk is baked).
+  Findings on the way (they matter for Phases 2 and 4):
+  - the imagery material mask calls rough grass and crop fields "forest" and dark ponds "asphalt"; the NDWI
+    water mask misses dark ponds;
+  - the 2014 lidar leaves buildings unclassified, so its "canopy" height includes roofs (a hangar reads 17 m);
+  - the CHM's no-data means "no vegetation", not "no lidar": lidar coverage has to come from the nDSM;
+  - open water has no lidar returns, a better water test than the imagery.
+  The picker therefore uses lidar height x green imagery for forest and no-returns for water.
+
+### 0.2 Image metrics tool
+- **Do**: `tools/metrics.py render.png photo.png --crop ...` reports:
+  luminance p5/p50/p95, R/G and B/G ratios, a radially averaged power spectrum (texture energy by
+  feature size in metres, using the shot's ground sample distance), edge density, and for top-down
+  forest crops the gap fraction and crown-size distribution (watershed on luminance).
+- **Validate**: run it on two photos of the same scene (different exposures) and on photo vs a blurred
+  copy of the photo.
+- **Done when**: same-scene photos agree within 5% on all ratios; the blurred copy is clearly flagged
+  (high-frequency energy down > 50%). *Revised 2026-12-14 (see status):* same-material numbers (`--class`)
+  of two same-scene photos agree within 5% on B/G and contrast; R/G is allowed the measured ~10%, and a
+  render counts as off only when it falls outside the spread of its reference photos.
+- **Status (2026-12-14): built** as `tools/metrics.py` (`stats`, `compare`, `ortho`, `nadir`, `repeat`).
+  On a 0.31 m NAIP forest patch: a 15% brighter copy changes only luma (R/G, B/G, spectrum, edges, forest
+  texture identical); a 3 px blur drops fine detail by 99% and edges by 92%.
+  Two-photo test (2026-12-14), two pairs taken seconds apart: whole-frame numbers fail (auto-exposure moved
+  median luma 63%; clouds and the wing in frame moved R/G, B/G 7–9%). Added `--class veg|ground`, which
+  measures one material only (foliage; or ground without sky, cloud, airframe): B/G within 1.6% and 3.8%,
+  contrast within 7.7% and 1.5%, but R/G still 9% and 11%, which is real (one frame sunlit leaves, the other
+  shade; phone white balance). So the tolerance is the spread between references, and every shot type gets
+  2+ photos: `metrics.py refs renders/<tag> reference/regions/R1_photo_map.json` marks each number ok / LOW /
+  HIGH against the photos' range widened by half its width (5% when there is one photo). Crown segmentation by luma watershed was tried and dropped (it splits 0.3 m
+  NAIP crowns into 1.5 m leaf clumps at every setting); canopy texture is described by gap fraction,
+  autocorrelation half-length, ACF ripple ("polka dots") and dominant feature size instead.
+
+### 0.3 Reference photo set per test region
+- **Do**: for each region and shot type, collect 3–5 public-domain or CC photos (viewed and measured only,
+  not shipped; GOALS.md rule). Record source, view height and angle in `reference/regions/<id>.md`.
+  The NAIP orthophoto itself is the reference for top-down shots.
+- **Done when**: every shot in 0.1 has at least one reference in R1 and R2; the rest before Phase 7.
+- **Status (2026-12-14): done for R1.** Top-down shots use the baked NAIP of the same footprint
+  automatically (`metrics.py nadir`; alignment checked by overlay). 26 photos (Wikimedia Commons: 7 public
+  domain, 1 CC0, 18 CC BY/BY-SA; 9 of them in St. Mary's or Calvert County) in the git-ignored
+  `reference/regions/photos/`, licences in `reference/regions/photos_ledger.json` (tracked: metadata only);
+  `reference/regions/R1_photo_map.json` (tracked, names only) maps 19 of 23 shots to 1–5 photos, and the 3
+  top-down shots use NAIP. Missing: field_60m (no leaf-on low oblique over a field found), and second photos
+  for house_eye, rwy_eye and rwy_final (their verdicts rest on one photo; the runway photos are asphalt
+  GA strips, KNHK is concrete). R2 not started (needs the R2 choice, Phase 1).
+
+### 0.4 Performance capture
+- **Do**: `sim.perf(shot)` logs GPU ms per pass (terrain, trees, impostors, shadows, buildings, composite),
+  CPU ms, resident tiles, GPU memory estimate, and JS heap, averaged over 300 frames.
+- **Done when**: two runs agree within 5%.
+- **Done when** *(revised 2026-12-14)*: frame interval p50 matches per shot (vsync steps aside) and GPU ms
+  summed over the sheet agree within 5%; CPU ms and JS heap are reported but too noisy to gate on.
+- **Status (2026-12-14): done.** `sim.perf(tag)` writes `renders/<tag>/perf.json` (frame interval p50/p95,
+  CPU ms, GPU ms per pass, streamed counts, GPU MB from a wrapper on texture/buffer creation, JS heap). Two
+  runs with the page visible (`baselines/2026-12-14_knhk/perf_a.json`, `perf_b.json`): identical content
+  and GPU MB; frame p50 equal on 22/23 shots (one flips a vsync step); GPU ms 2.0% apart for the median shot,
+  2.6% summed; CPU ms median 4% (1–2 ms values); JS heap 40 vs 19 MB (GC timing, not comparable). Per-pass
+  GPU timestamps on Apple overlap, so use them relative to each other, not as a frame cost. Baseline speed:
+  12 fps at 60–150 m over forest, 20 fps at 1500 m, 30 fps at eye level (Phase 3 targets: 45 and 60).
+
+### 0.5 Baseline
+- **Do**: capture R1 today: sheet, metrics against references, perf. Save under `baselines/` (tracked;
+  `renders/` is git-ignored).
+- **Done when**: committed numbers exist for every later "better than" claim.
+- **Status (2026-12-14): done for images**, in `baselines/2026-12-14_knhk/` (README has the table). Perf
+  numbers wait for 0.4. Headline: over forest at 400 m the render is 45% brighter, much greener (R/G 0.65 vs
+  0.87), has 2.5x the gaps, and its texture is dominated by 13.6 m round crowns where the photo's is 2 m.
+
+---
+
+## Phase 1: Portable, self-contained toolchain (gate)
+
+Before this phase the tools ran on `~/Documents/UE/pipeline/.venv` and read inputs from `~/Documents/UE/data`
+(0.3 m inset, FAA CSV, hero AOI builds via `prep_web.py`). This phase removes every outside path.
+
+### 1.1 Project Python environment
+- **Do**: `tools/requirements.txt` with pinned versions (numpy, rasterio, pyproj, pdal or laspy, Pillow,
+  scipy, scikit-image, requests), and `tools/setup.sh` that creates `tools/.venv` (uv or venv). All tool
+  docstrings use `tools/.venv/bin/python`.
+- **Validate**: fresh clone into an empty folder, run `tools/setup.sh`, then `tools/.venv/bin/python -I -c
+  "import rasterio, pyproj, pdal"`.
+- **Done when**: works on a clean clone; `grep -rn "Documents/UE" tools src` finds nothing.
+- **Status (2026-12-15): done.** `tools/requirements.txt` pins the eight packages the tools import (numpy,
+  scipy, pillow, rasterio, pyproj, shapely, requests, trimesh; scikit-image and laspy aren't used). Lidar uses
+  the PDAL *CLI* (`pdal pipeline`), not the Python binding, so `setup.sh` checks for `pdal` on the PATH and
+  for Blender (needed only for asset work). `sh tools/setup.sh` creates `tools/.venv` with uv if installed,
+  else `python3.15 -m venv` + pip; `--check` only verifies. Clean-copy test: every non-ignored file copied
+  into an empty folder, setup ran in 17 s (uv) and 36 s (pip, uv hidden from the PATH), all imports and
+  `region.py` work. The two UE-only inputs were copied into the project's source cache with their hashes
+  checked: `cache/sources/naip/knhk_hero_0.3m.tif` (+ its DOQQ catalog) and
+  `cache/sources/faa/26_Nov_2026_APT_CSV.zip`. Every tool docstring now says `tools/.venv/bin/python`.
+  `grep` still finds `Documents/UE` in `prep_web.py` and `compare.py` only: they exist to read UE builds and
+  go with the AOIs (1.2).
+
+### 1.2 Retire the UE-built hero AOIs
+- **Do**: `knhk_hero`, `lexpark_2km`, `guntersville_island` (public/data, 322 MB) come from the UE
+  pipeline. Their content (lidar trees, buildings, roads) gets rebuilt by the region builder (Phases 2
+  and 4), then they're deleted along with `prep_web.py` and `compare.py`'s UE paths.
+- **Validate**: R1 sheet with the old AOIs off vs on, before deletion.
+- **Done when**: the region-built R1 is equal or better on every hero shot (metrics from 0.2), and nothing
+  in `src` loads `/data/<aoi>`.
+- **Status (2026-12-15): validated, not done; waits for Phase 4 (as planned).** What changed now:
+  - The region carries its own content in the hero square too: `buildings_tiles.py` no longer skips the
+    AOI rectangle (24 hero tiles rebuilt), and the runtime hides region buildings and forest only under an
+    AOI that is actually loaded. So `?region=knhk&aois=` shows the region alone, `?aois=knhk_hero` (the
+    default) shows today's look.
+  - Shared assets no longer live under `/data/` (moved to `public/assets/`, 1.3), so the only `/data/`
+    loads left in `src` are the AOI itself (`world_main.ts`, behind `aois`) and the old AOI viewer
+    (`main.ts`, only with `?aoi=<name>`; a bare URL now opens `?region=knhk`).
+  - Capture fix found on the way: a shot could pass the streaming check and still be grabbed before the
+    forest was drawn (house_150m had tree shadows without trees). `sheet` now captures until two frames
+    0.5 s apart agree (`stableCapture`).
+  Validation (`baselines/2026-12-15_knhk_aoi_off/`): the AOI-off sheet, scored against the reference
+  photos per material, is worse on 7 hero shots (all forest shots, road_eye, water_300m, rwy_eye), better
+  on 3 (shore_30m, rwy_final, region_1500m), the same on 3. Top-down at 400 m the scatter is far too dark
+  (luma p50 51 with a black floor, p5 9.5) with evenly spaced round crowns. The AOI's lidar-placed trees
+  are better than the scatter from the air; Phase 4 (trees from lidar) has to beat them. So the AOIs,
+  `prep_web.py` and `compare.py` stay until then; deletion needs your OK anyway (322 MB, not in git).
+  With the AOI on, the migrated region renders as the Phase 0 baseline: 12 of 23 shots pixel-identical,
+  worst metric change 1.3% (field_eye, horizon leaf sparkle: 0.14% of pixels).
+
+### 1.3 Region folder format
+- **Do**: one folder per region, everything the runtime needs and nothing else:
+  ```
+  regions/<slug>/
+    manifest.json   format version, centre, radius, CRS, bounds, level range, per-layer stats,
+                    sources (URL, acquisition date, licence), build tool version, sha256 per file
+    h/ c/ m/ v/     height, colour, material, vegetation tiles (as today)
+    t/              trees per tile (Phase 4)
+    b/              buildings per tile
+    roads/          road vectors per tile (Phase 6)
+    airfield.json
+    surround/       coarse horizon data
+  ```
+  Shared assets (tree library, ground textures) live in `public/assets/` with their own version.
+- **Validate**: `tools/region.py verify <slug>` checks hashes, that every indexed tile exists, and that
+  the manifest's format version matches the runtime's.
+- **Done when**: the runtime loads `?region=<slug>` purely from the manifest; corrupt or missing files are
+  reported by `verify`, not discovered as black tiles in flight.
+- **Status (2026-12-15): done.** `tools/region.py` (library + CLI: `info`, `seal`, `verify`, `migrate`,
+  `seal-assets`). Decisions:
+  - Regions live in `regions/<slug>/` at the project root (git-ignored), not under `public/`, so a `vite
+    build` never copies gigabytes into `dist/`; the dev server serves them at `/regions/` (vite.config.ts).
+  - The manifest holds the grid, every layer's tile index (the old `world.json`, `index.json`,
+    `v/veg.json` and `b/index.json` are folded in and gone), per-layer stats (files, bytes, finest level and
+    its extent), sources with URL, date and licence, build info (tools git revision) and the hash of
+    `files.sha256`. Per-file hashes sit in `files.sha256` next to it (51k lines; `shasum -a 256 -c` reads
+    it), not inside the manifest the runtime downloads.
+  - `seal` refuses a folder with files no layer indexes or indexed files that are missing, so "nothing
+    else" is enforced. Build tools write their layer through `region.update_layer` and leave the manifest
+    unsealed; the runtime warns on an unsealed manifest, `verify` fails it.
+  - Shot lists are harness inputs, not region data: `reference/regions/shots/<slug>/<set>.json` (tracked),
+    served in dev at `/__shots/`.
+  - Shared assets moved to `public/assets/{trees,ground}` with `assets.json` (version 1, sha256 per file);
+    `verify` checks them too.
+  - The runtime's format version is `REGION_FORMAT` in `src/region.ts`; `verify` reads it from there.
+  Migration: `public/world/knhk` moved (no copy) to `regions/knhk`: 50,904 files, 860 MB, sealed in 3 s,
+  verify 3 s. Tests: a corrupted tile, a deleted tile and a stray file are each reported by `verify`
+  (and pass again once restored); re-running `shots.py`, `airfields.py` and `veg_tiles.py` against the
+  region reproduces every file byte for byte, and a full terrain re-bake from the cache
+  (`webtiles.py knhk tiles --as=knhkbake`, 18.5 min) gives the same 47,794 height/colour/mask tiles and
+  indexes, byte for byte (it also caught a crash in the new manifest write, now fixed); the sim loads `?region=knhk` with no console errors and no
+  failed requests, and the AOI-on sheet matches the Phase 0 baseline (after the capture fix in 1.2).
+  `?world=knhk` still works as an alias. Not done here: `t/`, `roads/`, `surround/` (Phases 2, 4, 6).
+
+### 1.4 Offline at runtime
+- **Validate**: `read_network_requests` during a 5-minute flight; and a run with Wi-Fi off.
+- **Done when**: every request goes to the local server; nothing fails with the network off.
+- **Status (2026-12-15): done except the Wi-Fi-off run, which needs you.** Enforced, not just checked:
+  `index.html` has a Content-Security-Policy that only allows this origin (plus the dev server's
+  websocket), so the browser refuses any outside fetch, image, font, script or worker; `main.ts` records
+  every refusal and every resource from another host in `window.__offline = {blocked, foreign}` and logs
+  it. Tested: a deliberate `fetch("https://example.com/")` was refused and recorded. Flight: from a bare
+  URL (now the KNHK region with the AOI), a 25 km low pass at 150 m AGL corner to corner, then a pass at
+  1,500 m, 19 minutes in all: about 3,200 requests, every one to `localhost:5173`, none failed,
+  `__offline` empty. A Wi-Fi-off run wasn't done: switching the network off is a system setting and would
+  have cut this session. To do it: turn Wi-Fi off, reload `http://localhost:5173/`, fly, and check
+  `__offline` in the console (empty) and that no tile is missing.
+
+---
+
+## Phase 2: Region builder: data
+
+One command: `tools/.venv/bin/python tools/region.py build --name pax --lat 38.286 --lon -76.412
+--radius-mi 5.6`. Stages are **plan → fetch → bake → verify**, each resumable. Downloads are cached by
+source tile in a shared cache (`cache/sources/`), so a second region that overlaps the first reuses them.
+
+### 2.1 Plan stage: data discovery
+- **Do**: before downloading anything, query what exists for the region and print a plan:
+  newest NAIP year and its resolution (0.3 or 0.6 m), 3DEP DEM resolution (1 m, else 1/3 arc-second),
+  3DEP lidar projects (EPT) covering it with years and point density, FAA airports, EPA Level III/IV
+  ecoregion (picks the tree species palette), estimated download size, disk size and build time.
+  Pick the UTM zone from the longitude (NAD83(2011)); refuse regions whose box straddles a zone edge
+  until 2.9 handles it.
+- **Validate**: run `plan` for R1–R5.
+- **Done when**: each plan matches a manual check on the USGS/USDA viewers (years, resolutions, lidar
+  coverage) and takes under 30 s.
+
+### 2.2 Imagery at native resolution everywhere in the region
+- **Do**: fetch NAIP at its native resolution over the whole region (not 2.5 m). Evaluate two sources and
+  keep the faster reliable one: the USGS TNM ImageServer (current, request-size limited) and NAIP
+  cloud-optimised GeoTIFFs (free STAC catalogues). Keep NIR (needed for the masks). Mosaic
+  quarter-quads, balance colour across seamlines (NAIP strips are flown on different days), dehaze as
+  today.
+- **Validate**: (a) ground sample distance of the baked finest level vs the source;
+  (b) colour difference across every seamline: mean ΔE2000 in a 50 m band on each side;
+  (c) visual: 1500 m and 300 m top-down shots over the worst seam.
+- **Done when**: finest colour level is the source resolution (L13 = 0.31 m when NAIP is 0.3 m, L12 =
+  0.625 m when 0.6 m) across 100% of the region; seam ΔE < 3; no visible seams at 300 m.
+
+### 2.3 Elevation
+- **Do**: 3DEP 1 m DEM over the region (fallback 1/3 arc-second where 1 m is missing, recorded in the
+  manifest); bathymetry clamped as today; height tiles down to 1 m spacing.
+- **Validate**: (a) compare baked heights against 20 NGS survey benchmarks (public) in each region;
+  (b) hillshade the baked tiles and diff against a hillshade of the source DEM; (c) 2 m and 8 m shots on
+  a hillside and a road cut.
+- **Done when**: benchmark error < 0.5 m RMS where 1 m DEM exists; no tile-edge cracks or steps in the
+  hillshade; roads don't climb over culverts that aren't there.
+
+### 2.4 Lidar products
+- **Do**: from the newest 3DEP EPT covering the region: CHM and nDSM at 0.5 m (1 m if density < 4 pts/m²),
+  plus per-tree point statistics kept for Phase 4 (height percentiles per 1 m cell, to estimate crown
+  base). Record the acquisition year. Parallelise across all cores. Projected: KNHK took 105 min for
+  1,600 km² with 4 jobs, so about 25 min for a 400 km² region.
+- **Validate**: CHM vs a hand check of 30 trees (lidar tree tops vs shadow length in NAIP at known sun
+  angle); nDSM building heights vs 20 buildings of known height (public records, or counted floors ×
+  3.2 m).
+- **Done when**: tree-height error < 1.5 m RMS, building-height error < 1 m RMS; regions without lidar are
+  flagged in the plan and fall back (4.6).
+
+### 2.5 Masks at native resolution
+- **Do**: water, material (asphalt/concrete/grass/soil/forest) and vegetation masks from NAIP at its
+  native resolution (today: 2.5 m), lidar-assisted where lidar exists (low + flat + dark = asphalt,
+  tall + green = canopy, low + green = grass).
+- **Validate**: confusion matrix against 300 hand-labelled points per region (labelled from the 0.3 m photo).
+- **Done when**: overall accuracy >= 90%, water >= 97%, asphalt vs concrete >= 85%.
+
+### 2.6 Roads (vectors)
+- **Do**: Census TIGER/Line roads (public domain): centrelines with road class; widths from class,
+  refined against the asphalt mask. Used for markings (Phase 6), the building filter and keeping trees
+  off roads.
+- **Validate**: overlay on NAIP for 5 sample areas per region; measure centreline offset.
+- **Done when**: median offset < 2 m, 95th percentile < 5 m; widths within 1 m on 90% of sampled segments.
+
+### 2.7 Buildings
+- **Do**: the existing lidar detector, run on native-resolution NDVI (today 2.5 m) and the TIGER road
+  filter; footprints regularised to right angles. Flag regions whose lidar is old (newer houses will be
+  missing) in the manifest.
+- **Validate**: precision/recall against 200 hand-traced footprints per region; IoU per matched building.
+- **Done when**: precision >= 0.9, recall >= 0.85 (for buildings that exist in the lidar year), median IoU
+  >= 0.75; no buildings on roads or in water.
+
+### 2.8 Airfields
+- **Do**: fetch the current FAA NASR APT cycle at build time (no path to `~/Documents/UE`).
+- **Done when**: every public paved runway in the region and surroundings is drawn with correct ends and
+  width (spot-check 5 against the FAA diagram).
+
+### 2.9 Surroundings
+- **Do**: coarse height (10 m, then 30 m, then 90 m) and imagery (10 m, then 30 m) out to ~150 km, blended
+  into the region over the 1 km skirt. Handle UTM zone edges here (the surroundings can be large).
+- **Validate**: 1500 m and 5000 m shots looking out of the region; a flight across the region boundary.
+- **Done when**: no visible line at the region edge from 1500 m; no height step > 0.5 m at the boundary;
+  surroundings add < 300 MB.
+
+### 2.10 Build, cache and verify (gate)
+- **Do**: `region.py build` runs all stages, resumes after interruption, writes the manifest, picks the
+  shot targets for 0.1, then runs `verify`.
+- **Validate**: build R1 and R2 cold; kill the build mid-stage and resume; build an overlapping region.
+- **Done when**:
+  - cold build of a 100 sq mi region < 2 h on the reference machine (lidar dominates), warm rebuild
+    (cache hit) < 10 min;
+  - region folder < 2.5 GB at 0.3 m imagery, < 1 GB at 0.6 m;
+  - a resumed build produces byte-identical output to an uninterrupted one;
+  - the overlapping region downloads only the non-overlapping part.
+
+---
+
+## Phase 3: Terrain rendering at full resolution
+
+### 3.1 Uniform levels across the region
+- **Do**: drop the ring/hero distinction in the runtime. Every point of the region streams to its finest
+  level; the surroundings to theirs. Screen-space error drives level choice (texel ≈ pixel).
+- **Validate**: debug overlay coloured by level and by texels per pixel, at 60 m, 300 m, 1500 m.
+- **Done when**: everywhere in the region, texels per pixel <= 1.5 down to the source limit; no
+  region of 2.5 m imagery at low altitude.
+
+### 3.2 Memory and streaming budget
+- **Do**: LRU tile cache with a GPU budget; prefetch along the velocity vector; decode in workers.
+  Evaluate GPU-compressed textures (BC7/ASTC via KTX2) vs WebP for memory and decode time.
+- **Validate**: 10-minute scripted flight at 150 m AGL and 500 kt across the region; log stalls,
+  resident memory and tile misses.
+- **Done when**: GPU memory < 1.5 GB, no frame > 50 ms from streaming, < 1% of frames show a coarser
+  level than wanted at 150 m AGL; first frame < 5 s after load on a warm disk.
+
+### 3.3 Level transitions and the eye-level seam
+- **Do**: fix GOALS.md open item 1 (patches differing in material weights); geomorph height between
+  levels; blend colour levels over a distance band instead of switching.
+- **Validate**: frame-difference video of a slow descent and a slow pan; 2 m and 8 m shots straddling
+  tile edges.
+- **Done when**: no pop larger than ΔE 2 between consecutive frames; no visible tile edge at eye level.
+
+### 3.4 Close-range detail retuned for a sharper base
+- **Do**: retune the detail-texture blend (ambientCG sets) so it only adds detail below the photo's
+  resolution (now 0.3 m, not 2.5 m) and keeps the photo's colour.
+- **Validate**: power spectrum (0.2) of 8 m and 60 m shots vs reference photos at the same distance.
+- **Done when**: texture energy at 0.1–2 m feature sizes within 30% of the photos; median luminance within
+  10%; asphalt p5/p95 spread within 20% of the measured lot (GOALS.md anchors: 64/113/149).
+
+### 3.5 Performance
+- **Done when** (reference machine, 1440p window): >= 60 fps at 1500 m, >= 45 fps at 60–300 m over dense
+  forest with trees on, terrain pass < 4 ms.
+
+---
+
+## Phase 4: Trees placed from lidar
+
+### 4.1 Individual tree detection
+- **Do**: from the CHM: smooth, find local maxima with a height-dependent window (larger window for
+  taller trees), grow crowns by marker-controlled watershed. Per tree: position, height, crown radius
+  (and asymmetry: radius in 4 directions), crown base from the point height percentiles (2.4).
+  Compact binary per tile in `regions/<slug>/t/`.
+- **Validate**: hand-label tree tops in 3 patches per region (dense forest, open woodland, suburb; about
+  200 trees each) from the 0.3 m photo and lidar.
+- **Done when**: F1 >= 0.8 for canopy-dominant trees in open and suburban patches, >= 0.7 in dense
+  forest; height error < 1.5 m RMS; crown-radius error < 25%.
+
+### 4.2 Canopy check against the lidar
+- **Do**: rasterise the placed trees (their meshes' heights) to a synthetic CHM.
+- **Validate**: compare with the real CHM.
+- **Done when**: canopy cover within 5 percentage points; height RMSE < 2.5 m over forest; gap locations
+  correlate (r >= 0.7 at 5 m cells).
+
+### 4.3 Species and form
+- **Do**: assign each tree a species from the region's ecoregion palette using: conifer vs broadleaf
+  (crown shape from lidar, NIR texture from NAIP), crown colour, height, and position (forest interior,
+  edge, open-grown, wet ground near water). Forest-grown trees get a high crown base and narrow crowns,
+  open-grown trees low and wide (from 4.1's measurements, not a rule of thumb).
+- **Validate**: hand-label 300 trees per region as conifer/broadleaf (and species where the photo allows).
+- **Done when**: conifer/broadleaf accuracy >= 90%; species mix in the scene matches the USFS Forest
+  Inventory & Analysis (public) proportions for that county within 15 points for the top 4 species.
+
+### 4.4 Understory and forest edges
+- **Do**: shrubs and saplings where the CHM is 0.5–4 m; forest edges filled with foliage to the ground
+  (edges get light, so real edges are walls of leaves, not trunks).
+- **Validate**: 2 m and 8 m shots at forest edges vs reference photos.
+- **Done when**: at an edge viewed from 50 m, foliage covers >= 80% of the height band 0–5 m (real edges);
+  no "rows of bare poles".
+
+### 4.5 Keep trees where trees are
+- **Do**: exclude building footprints, road corridors (2.6), water and runways.
+- **Done when**: zero trees on roofs, roads or water in a full-region scan.
+
+### 4.6 No-lidar fallback
+- **Do**: where there's no lidar (or it's very old), the current scatter (`src/scatter.ts`), with heights
+  and crown sizes drawn from the ecoregion and canopy-colour statistics.
+- **Done when**: R4 (sparse lidar canopy) and an artificially lidar-less copy of R1 build and render with
+  no holes; the R1 copy's canopy cover is within 10 points of the lidar version.
+
+### 4.7 Top-down realism (gate for Phase 5 sign-off)
+- **Validate**: 400 m and 1500 m top-down shots vs NAIP at the same scale, with 0.2 metrics; plus a blind
+  A/B: you see unlabelled pairs (render vs photo crop) and pick the photo.
+- **Done when**: gap fraction within 5 points, crown-size distribution median within 20%, R/G within 0.05
+  of the photo; you pick the photo no better than 70% of the time at 1500 m. ("Polka dots" gone.)
+
+---
+
+## Phase 5: Realistic tree assets built in Blender
+
+Replaces `tools/make_trees.py` (formula-drawn leaves and bark, one atlas, lollipop forms).
+
+### 5.1 Sources and ledger
+- **Do**: CC0 photo-scanned bark and leaf/needle textures (ambientCG, Poly Haven) and CC0 reference tree
+  models for comparison only; leaf reflectance spectra from the USGS Spectral Library (public domain) to
+  set physically plausible albedo. Ledger in `tools/blender/trees/SOURCES.md`.
+- **Done when**: every texture in the build traces to a CC0/PD source in the ledger.
+
+### 5.2 Species list
+- **Do**: start with the R1 (eastern) palette, then add per biome as Phase 7 needs them:
+  - Eastern: loblolly pine, Virginia pine, white oak, southern red oak, tulip poplar, red maple, sweetgum,
+    American beech, eastern red cedar, black gum.
+  - Later: ponderosa pine, Douglas fir, Engelmann spruce, aspen (R2); cottonwood, bur oak, windbreak
+    cedar/spruce (R3); palo verde, mesquite, date and fan palms, desert shrubs (R4); street trees (R5).
+  Each species: 4–6 individuals × 3 ages, forest-grown and open-grown forms.
+- **Validate**: for each species, 3 reference photos (side view, open-grown and forest-grown) and botanical
+  form descriptions (USFS Silvics Manual, public domain).
+
+### 5.3 Generator in Blender
+- **Do**: `blender -b -P tools/blender/trees/build.py --species white_oak` builds the trees from a species
+  parameter file: trunk lean and sweep, branch angles by order, crown shape ratio, apical dominance,
+  dead/broken limbs, gaps from shading, twig density; leaves as real geometry from scanned leaf textures,
+  grouped into shoots. Deterministic by seed.
+- **Validate**: Blender review sheet per species (`renders/trees/<species>_{side,top,close}.png`) next to
+  its reference photos, same view angle, matched sun.
+- **Done when**, per species:
+  - crown width/height and crown-base ratios within 10% of the reference photos' mean;
+  - silhouette gap fraction (sky through the crown, side view) within 10 points of the photos;
+  - no visible repetition between individuals of the same species (blind: you can't find twins in a
+    sheet of 12);
+  - you accept it on the review sheet.
+
+### 5.4 Materials
+- **Do**: leaves: albedo, normal, roughness, translucency (backlit leaves glow yellow-green), two-sided.
+  Bark: albedo, normal, roughness, ambient occlusion. Albedo set from spectra (5.1), not by eye.
+- **Validate**: backlit and front-lit renders vs backlit/front-lit photos (0.2 colour stats).
+- **Done when**: front-lit crown median luminance within 10% and R/G within 0.05 of the measured photos
+  (GOALS.md anchor: R/G 0.82, B/G 0.51); backlit crowns show visible translucency.
+
+### 5.5 LOD chain, baked in Blender
+- **Do**:
+  | LOD | Use | Content | Budget |
+  |---|---|---|---|
+  | 0 | < 40 m | full leaves and twigs | 60–150k tris |
+  | 1 | 40–150 m | leaf clusters as small cards | 8–15k tris |
+  | 2 | 150–600 m | crown as ~30–60 volume cards | 1–2k tris |
+  | 3 | > 600 m | octahedral impostor: albedo, normal, depth, translucency, AO; rendered in Cycles | 2 tris |
+  Exported as glTF + impostor atlases + `trees.json` into `public/assets/trees/`.
+- **Validate**: render each LOD at its switch distance from 8 directions; diff neighbours.
+- **Done when**: at each switch distance, silhouette IoU >= 0.9 and mean ΔE < 3 between neighbouring
+  LODs; total library < 300 MB on disk.
+
+### 5.6 Runtime tree shading
+- **Do**: translucency and two-sided lighting, crown self-shadowing (impostor depth), dithered LOD
+  cross-fade, gentle wind sway (trunk, branch, leaf flutter, scaled by height), per-tree colour variation
+  from the photo's crown colour (as today).
+- **Validate**: in-sim shots `tree_8m`, `tree_20m`, `tree_40m`, `canopy_300m`, `forest_edge_50m`, front-lit
+  and backlit, vs references; LOD transition video.
+- **Done when**:
+  - colour stats within the 5.4 tolerances in-sim (not just in Blender);
+  - no LOD pop visible in the slow fly-by video (frame ΔE < 2);
+  - blind A/B at 40 m and 150 m: you pick the photo no better than 75% of the time;
+  - trees cost < 6 ms GPU at 60 m AGL over dense forest on the reference machine.
+
+---
+
+## Phase 6: Ground, roads and buildings up close
+
+These carry over the open items from GOALS.md.
+
+### 6.1 Road and parking markings
+- **Do**: markings from TIGER road class (centre lines, edge lines) and detected parking stalls; car
+  shadows in the photo replaced (removed from the photo, optionally 3D cars).
+- **Validate**: 8 m and 30 m shots on a road and a lot vs reference photos.
+- **Done when**: markings sit on the asphalt (offset < 0.5 m from the photo's lines where visible); no
+  smeared car shadows at < 30 m.
+
+### 6.2 Buildings
+- **Do**: wall/roof style from region (ecoregion + density), photo roof colour on the 3D roof, the photo's
+  own roof removed under and beside 3D buildings, wall bases not buried.
+- **Validate**: `bldg_25m`, `bldg_60m`, `lex_350m` vs references.
+- **Done when**: no doubled roofs (photo roof beside 3D roof) in a 1 km² scan; facade luminance within 15%
+  of references.
+
+### 6.3 Water
+- **Done when**: shoreline matches the water mask within 2 m; reflections and colour within 15% of
+  reference photos at 300 m.
+
+---
+
+## Phase 7: Acceptance across biomes and conditions
+
+### 7.1 Build and fly R2–R5
+- **Do**: build each region with no code changes beyond adding species to the library and ecoregion
+  palettes. Any per-site tweak is a bug (GOALS.md: generic, data-driven).
+- **Done when**: each region passes the Phase 2–6 criteria with its own references.
+
+### 7.2 Conditions
+- **Do**: dawn/dusk, overcast, and leaf-off season (deciduous species get a leaf-off LOD set); night
+  lights later.
+- **Done when**: each condition has a reference-matched sheet in R1.
+
+### 7.3 Final sign-off
+- **Done when**: you fly each region for 10 minutes and the honest list of "still wrong" is short enough
+  that you accept it.
+
+---
+
+## Phase 8: Packaging and machine-to-machine
+
+### 8.1 App bundle
+- **Do**: `npm run package -- --regions pax,boulder` writes a folder: built app (`dist/`), the chosen
+  regions, shared assets and the prebuilt `simhost` helper for each OS (PLAN.md §1: serves files, disk
+  writes, UDP bridge, opens Chrome/Edge in app mode). The only requirement on the target machine is a
+  WebGPU browser. Check the helper's size (target: a few MB) and that it needs no installed runtime.
+- **Validate**: copy the folder to a second Mac (or a fresh user account) with no Node, Python or
+  repo, with Wi-Fi off; double-click.
+- **Done when**: the sim runs within 30 s of the double-click; `verify` passes on the copy.
+
+### 8.2 Region exchange
+- **Do**: `region.py export <slug>` → one zip; `import` unpacks and verifies it.
+- **Done when**: a region built on one machine loads on another; a corrupted zip is rejected with a clear
+  message.
+
+---
+
+## Phase 9: Visuals/physics split (design now, build later)
+
+Goal: a pure visual app that loads any model and is driven by an external stream of position and
+attitude. The F/A-18 flight model becomes just one source.
+
+### 9.1 Interfaces (design doc only, now)
+- **Do**: write `docs/pose_interface.md`:
+  - `PoseSource`: per tick, time, position (lat/lon/alt or region-local metres), attitude quaternion,
+    optional velocity and angular rate (for interpolation), and an open `channels` map (gear, flaps,
+    control surfaces, lights, afterburner) the model's manifest knows how to animate.
+  - Sources: the built-in F18 sim, a replay file (CSV/JSON), and a network bridge: browsers can't open
+    UDP, so `simhost` (PLAN.md §1) receives UDP from another sim and forwards it over a WebSocket.
+  - `VisualModel`: glTF plus a manifest that maps channels to node rotations/translations/visibility,
+    with the eye point for cockpit view.
+- **Done when**: you agree with the doc.
+
+### 9.2 Don't make it worse in the meantime
+- **Do**: no new imports from `src/sim` into rendering modules (`renderer.ts`, `terrain.ts`, `trees.ts`,
+  `world*.ts`, `scatter*.ts`, `buildings*.ts`). `src/flight.ts` is today's coupling point (it creates
+  `F18`, `Aircraft`, `Cockpit`, `Hud`, audio).
+- **Validate**: a dependency check script (`tools/deps.ts`) that fails if a rendering module imports
+  `src/sim/*`.
+- **Done when**: the check runs in `npm run typecheck`.
+
+### 9.3 Build (later)
+- **Done when**: the app flies a recorded CSV with the F/A-18 model and the internal sim disabled; loads a
+  different CC0 glTF aircraft via its manifest and drives it the same way; pose-to-pixel latency < 1
+  frame plus network.
+
+---
+
+## Phase 10: Order, effort and risks
+
+### Order
+```
+0 Harness ─┬─> 1 Portable ─> 2 Region builder ─┬─> 3 Terrain full-res ─┐
+           │                                   └─> 4 Trees from lidar ─┼─> 6 Ground/bldgs ─> 7 Biomes ─> 8 Package
+           └─> 5.1–5.3 Blender trees (can start right away, in parallel) ┘
+9.1–9.2 any time (small); 9.3 after 8.
+```
+
+### Milestones
+| M | Contents | You'll be able to |
+|---|---|---|
+| M1 | 0, 1 | measure every claim; build the toolchain on a clean machine |
+| M2 | 2, 3 (R1 only) | build any US region and fly it with sharp imagery and 1 m terrain |
+| M3 | 4, 5 (eastern species) | see real-placed, realistic trees in R1 |
+| M4 | 6, 7 | fly five different biomes |
+| M5 | 8, 9.1–9.2 | copy a zip to another machine and fly |
+
+### Rough effort (working sessions like today's)
+| Phase | Sessions |
+|---|---|
+| 0 | 1–2 |
+| 1 | 1–2 |
+| 2 | 4–6 |
+| 3 | 2–4 |
+| 4 | 3–4 |
+| 5 | 6–10 (the hardest to get to photo level) |
+| 6 | 3–5 |
+| 7 | 4–6 |
+| 8 | 1–2 |
+| 9 | 1 now, 3–4 later |
+
+### Risks
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Lidar is old or missing in places (R1 is 2014) | new buildings missing; tree fallback | flag in plan stage; fallback 4.6; newest project per tile |
+| NAIP mixes years/seasons across strips | colour seams | seam balancing (2.2) with a hard ΔE criterion |
+| 8 GB Air memory with 0.3 m everywhere | stalls or crashes | GPU budget + compressed textures (3.2); 0.6 m option |
+| Photo-level trees up close | the most iteration-heavy part | per-species review sheets and blind A/B; ship LOD1+ first, LOD0 last |
+| Download servers slow or rate-limited | long cold builds | shared source cache; alternative NAIP source (2.2) |
+| Licence creep (CC BY/ODbL data looks tempting) | can't ship freely | PD/CC0 only unless you decide otherwise, per source |
+| UTM zone edges | distorted or rejected regions | refuse at first, handle in 2.9 |
+
+### Decisions needed from you
+1. Imagery resolution default: 0.3 m where available (~2.5 GB per region) or 0.6 m (~1 GB)?
+2. Surroundings out to ~150 km: OK at ~300 MB per region?
+3. Test regions R2–R5: keep the suggestions or pick your own?
+4. Any non-PD data allowed (e.g. CC BY canopy-height maps for no-lidar areas)? Default: no.

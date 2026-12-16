@@ -1,0 +1,609 @@
+// World mode (?world=knhk): the streamed Phase 1 world around NAS Patuxent River. Everything loads from
+// local files under /regions/<slug>/ (baked offline by the tools, described by its manifest.json; tools/region.py);
+// nothing is fetched from the internet.
+import { Camera, V3, norm } from "./camera";
+import { GPU } from "./gpu";
+import { Renderer, Settings } from "./renderer";
+import { World } from "./world";
+import { StaticMesh } from "./meshes";
+import { Terrain, frustumPlanes } from "./terrain";
+import { Water } from "./water";
+import { Trees } from "./trees";
+import { Scatter, treeVariants } from "./scatter";
+import { BuildingTiles } from "./buildings";
+import type { Meta } from "./meta";
+import { setupFlight } from "./flight";
+
+// world frame: metres from the KNHK reference point, x east, y north
+const PRESETS: Record<string, { pos: V3; target: V3; fov: number }> = {
+  overhead: { pos: [-2500, -9000, 2200], target: [0, 0, 0], fov: 70 },
+  lexpark: { pos: [-3000, -4200, 450], target: [-3400, -2000, 20], fov: 70 },
+  bay_low: { pos: [9000, -4000, 120], target: [16000, 6000, 40], fov: 75 },
+  river_mouth: { pos: [-6000, -2000, 700], target: [-16000, -9000, 0], fov: 75 },
+  cruise: { pos: [0, -25000, 6000], target: [0, 20000, 0], fov: 75 },
+  high: { pos: [0, -40000, 12000], target: [0, 60000, 0], fov: 75 },
+};
+
+/** One camera of a look-dev shot list. x, y in world metres; z is height above ground (at and look). */
+export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string }
+/** A shot list written by tools/shots.py (reference/regions/shots/<region>/<set>.json), or the built-in legacy list. */
+export interface ShotSet {
+  version: number; world?: string; set: string; centre?: [number, number];
+  /** fixed conditions for repeatable sheets: sun (degrees), exposure by height, buffer size, animation time */
+  sun?: { az: number; el: number }; exposure?: { ground: number; air: number; split_m: number };
+  size?: [number, number]; time?: number;
+  shots: Record<string, Shot>;
+}
+
+/** Rough GPU memory in use: wraps the device's texture/buffer creation and counts bytes until destroy. */
+function trackGpuBytes(device: GPUDevice) {
+  const BPP: Record<string, number> = {
+    r8unorm: 1, rg8unorm: 2, r16uint: 2, r16float: 2, rg16float: 4, r32float: 4, r32uint: 4, rgba8unorm: 4, "rgba8unorm-srgb": 4,
+    bgra8unorm: 4, "bgra8unorm-srgb": 4, rgb10a2unorm: 4, rg11b10ufloat: 4, rgba16float: 8, rg32float: 8, rgba32float: 16,
+    depth16unorm: 2, depth24plus: 4, "depth24plus-stencil8": 4, depth32float: 4, "depth32float-stencil8": 5,
+  };
+  const t = { textures: 0, buffers: 0 };
+  const ct = device.createTexture.bind(device), cb = device.createBuffer.bind(device);
+  device.createTexture = (d: GPUTextureDescriptor) => {
+    const tex = ct(d);
+    const sz = d.size as number[] | GPUExtent3DDict;
+    const [w, h, l] = Array.isArray(sz) ? [sz[0], sz[1] ?? 1, sz[2] ?? 1] : [sz.width, sz.height ?? 1, sz.depthOrArrayLayers ?? 1];
+    let b = 0;
+    for (let m = 0; m < (d.mipLevelCount ?? 1); m++) b += Math.max(1, w >> m) * Math.max(1, h >> m) * (d.dimension === "3d" ? Math.max(1, l >> m) : l);
+    b *= (BPP[d.format] ?? 1) * (d.sampleCount ?? 1);
+    t.textures += b;
+    const destroy = tex.destroy.bind(tex);
+    let gone = false;
+    tex.destroy = () => { if (!gone) { gone = true; t.textures -= b; } destroy(); };
+    return tex;
+  };
+  device.createBuffer = (d: GPUBufferDescriptor) => {
+    const buf = cb(d);
+    t.buffers += d.size;
+    const destroy = buf.destroy.bind(buf);
+    let gone = false;
+    buf.destroy = () => { if (!gone) { gone = true; t.buffers -= d.size; } destroy(); };
+    return buf;
+  };
+  return t;
+}
+
+/** Hero AOIs loaded when ?aois= isn't given. */
+const AOIS_DEFAULT = "knhk_hero";
+
+export async function worldMain(gpu: GPU, name: string, params: URLSearchParams) {
+  const canvas = document.getElementById("c") as HTMLCanvasElement;
+  const status = document.getElementById("status")!;
+  const gpuBytes = trackGpuBytes(gpu.device);
+  const renderer = new Renderer(gpu);
+  const cam = new Camera();
+  cam.attach(canvas);
+  cam.speed = 250;
+  // sun: ?sunaz= (deg from north, clockwise) and ?sunel= (deg above the horizon); the sun panel moves it live
+  const sunAz = Number(params.get("sunaz") ?? 205) * Math.PI / 180, sunEl = Number(params.get("sunel") ?? 34) * Math.PI / 180;
+  const settings: Settings = {
+    // no auto-exposure yet: 6 suits altitude, the ground-level look checks used 10
+    exposure: Number(params.get("exposure") ?? 6),
+    haze: Number(params.get("haze") ?? 8),
+    sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
+    shadows: params.get("shadows") !== "0",
+    renderScale: Number(params.get("scale") ?? 1),
+  };
+  status.textContent = "loading world…";
+  const world = new World(gpu.device, name);
+  await world.load(renderer.frameLayout);
+  renderer.drawables.push(world);
+
+  // hero content: AOI builds from the retired UE pipeline (?aois=knhk_hero), placed by their UTM corner. Off by
+  // default since 2026-12-15 (WORKPLAN 1.2): the region carries its own buildings and forest everywhere.
+  const trees: Trees[] = [], buildings: StaticMesh[] = [], terrains: Terrain[] = [];
+  // one tree library for every AOI and the scatter (src/scatter.ts): meshes and impostors built once
+  const library = await treeVariants();
+  const holes: number[][] = [];
+  const heroRects: number[][] = [];
+  for (const aoi of (params.get("aois") ?? AOIS_DEFAULT).split(",").filter(Boolean)) {
+    const base = `/data/${aoi}`;
+    const meta: Meta = await (await fetch(`${base}/meta.json`)).json();
+    const off: [number, number] = [meta.bounds.minx - world.meta.centre_utm[0], meta.bounds.maxy - world.meta.centre_utm[1]];
+    status.textContent = `loading ${aoi}…`;
+    heroRects.push([off[0], off[1] - meta.size_m[1], off[0] + meta.size_m[0], off[1]]);
+    if (params.get("aoiterrain") === "1") {   // off by default: the world now carries 0.3 m imagery and materials itself
+      // the AOI's own terrain (0.3 m ortho, material masks, runways) replaces the world surface inside its rect
+      const frame = renderer.offsetFrame(off);
+      const t = new Terrain(gpu.device, meta);
+      await t.load(base, renderer.frameLayout);
+      renderer.drawables.push({
+        prepare: (_enc, ctx) => t.select([ctx.cam.pos[0] - off[0], ctx.cam.pos[1] - off[1], ctx.cam.pos[2]], frustumPlanes(ctx.viewProj)),
+        draw: (pass, _g, mode, k) => t.draw(pass, mode === "shadow" ? frame.shadow[k] : frame.main, mode === "shadow"),
+      });
+      if (meta.water_level_m != null) {
+        const wtr = new Water(gpu.device, meta, renderer.frameLayout, Math.max(...meta.size_m) / 2);
+        renderer.drawables.push({ draw: (pass, _g, mode) => wtr.draw(pass, frame.main, mode) });
+      }
+      terrains.push(t);
+      const inset = 1.0;
+      holes.push([off[0] + inset, off[1] - meta.size_m[1] + inset, off[0] + meta.size_m[0] - inset, off[1] - inset]);
+      world.setHoles(holes);
+    }
+    if (meta.has["buildings.glb"]) {
+      const b = new StaticMesh(gpu.device, "building");
+      b.offset = off;
+      await b.load(`${base}/buildings.glb`, renderer.frameLayout, meta.tones.road);
+      renderer.drawables.push(b);
+      buildings.push(b);
+    }
+    if (meta.has["roads.glb"]) {
+      const r = new StaticMesh(gpu.device, "road");
+      r.offset = off;
+      await r.load(`${base}/roads.glb`, renderer.frameLayout, meta.tones.road);
+      renderer.drawables.push(r);
+    }
+    if (params.get("trees") !== "0") {
+      const t = new Trees(gpu.device, meta, { variants: library, share: trees[0] });
+      t.offset = off;
+      await t.load(base, renderer.frameLayout, renderer.mainGroup);
+      renderer.drawables.push(t);
+      trees.push(t);
+    }
+  }
+
+  // buildings everywhere else: lidar-detected records (tools/buildings_tiles.py) built in a worker
+  let bldgTiles: BuildingTiles | undefined;
+  if (params.get("bldg") !== "0") {
+    try {
+      const bt = new BuildingTiles(gpu.device, world);
+      await bt.load(renderer.frameLayout, [0.123, 0.138, 0.119], heroRects);
+      renderer.drawables.push(bt);
+      bldgTiles = bt;
+    } catch (e) { console.warn("building tiles", e); }
+  }
+
+  // forest everywhere else: grown around the camera from the world's vegetation tiles (tools/veg_tiles.py)
+  let scatter: Scatter | undefined;
+  if (params.get("scatter") !== "0" && params.get("trees") !== "0") {
+    status.textContent = "loading forest…";
+    try {
+      const sc = new Scatter(gpu.device, world);
+      const share = trees[0];
+      await sc.load(library, heroRects, renderer.frameLayout, renderer.mainGroup, share);
+      renderer.drawables.push(sc);
+      scatter = sc;
+    } catch (e) { console.warn("scatter", e); }
+  }
+
+  let hfov = 75;
+  const setPreset = (p: string) => {
+    const q = PRESETS[p];
+    if (!q) return false;
+    cam.lookAt(q.pos, q.target);
+    hfov = q.fov;
+    return true;
+  };
+  const presetsEl = document.getElementById("presets")!;
+  for (const n of Object.keys(PRESETS)) {
+    const b = document.createElement("button");
+    b.textContent = n;
+    b.onclick = () => setPreset(n);
+    presetsEl.appendChild(b);
+  }
+  setPreset(params.get("preset") ?? "overhead");
+
+  // flight mode: ?fly=runway | air | approach
+  const flyStart = params.get("fly");
+  const flight = flyStart != null ? await setupFlight(renderer, cam, canvas, { start: flyStart || "runway", groundAt: (x, y) => groundAt(x, y), pit: params.get("pit") !== "0" }) : undefined;
+  if (flight) { cam.lockPointer = false; hfov = 75; document.getElementById("hud")!.style.display = params.get("panel") === "1" ? "" : "none"; }
+  // jet surface check: ?zebra=1 (stripe density ?zebra=1&zn=16, mode ?zm=0..4: reflection elev/azimuth, isophotes fore-aft/lateral/vertical); Z toggles it in flight
+  if (flight) {
+    const z = flight.ac.zebra;
+    z[0] = params.get("zebra") === "1" ? 1 : 0; z[1] = Number(params.get("zn") ?? 12); z[2] = Number(params.get("zm") ?? 0);
+    window.addEventListener("keydown", (e) => { if (e.code === "KeyZ" && !e.repeat) z[0] = z[0] ? 0 : 1; });
+  }
+
+  // frame-time log for hitch checks
+  const frameMs: number[] = [];
+  let path: ((t: number) => void) | undefined, pathT = 0;
+  /** Fly a straight line at `speed` m/s (default 250 m/s, ~485 kt) for `seconds`; returns hitch stats. */
+  const flythrough = async (from: V3, to: V3, speed = 250, alt?: number) => {
+    const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const secs = d / speed;
+    const stalls0 = world.stalls;
+    frameMs.length = 0;
+    pathT = 0;
+    await new Promise<void>((done) => {
+      path = (t) => {
+        const f = Math.min(1, t / secs);
+        const x = from[0] + (to[0] - from[0]) * f, y = from[1] + (to[1] - from[1]) * f;
+        const z = alt != null ? world.heightAt(x, y) + alt : from[2] + (to[2] - from[2]) * f;
+        cam.lookAt([x, y, z], [x + (to[0] - from[0]) / d * 1000, y + (to[1] - from[1]) / d * 1000, z - 60]);
+        if (f >= 1) { path = undefined; done(); }
+      };
+    });
+    const s = [...frameMs].sort((a, b) => a - b);
+    const q = (p: number) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+    return { seconds: secs.toFixed(1), frames: s.length, p50: q(0.5).toFixed(1), p95: q(0.95).toFixed(1), p99: q(0.99).toFixed(1),
+      max: s[s.length - 1].toFixed(1), over50ms: s.filter((v) => v > 50).length, coarseFallbacks: world.stalls - stalls0, ...world.stats };
+  };
+
+  // save a frame to renders/<name>.png through the dev server (reference comparisons)
+  const save = async (name: string) => {
+    const img = await renderer.capture();
+    const c = new OffscreenCanvas(img.width, img.height);
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    const blob = await c.convertToBlob({ type: "image/png" });
+    await fetch(`/__save?name=${encodeURIComponent(name)}.png`, { method: "POST", body: blob });
+    return `${name}.png ${img.width}x${img.height}`;
+  };
+  /** Mean sRGB colour of a 9x9 patch at fractional screen positions. */
+  const probe = async (pts: Record<string, [number, number]>) => {
+    const img = await renderer.capture();
+    const out: Record<string, number[]> = {};
+    for (const [k, [fx, fy]] of Object.entries(pts)) {
+      const x = Math.floor(fx * img.width), y = Math.floor(fy * img.height);
+      const a = [0, 0, 0];
+      for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) {
+        const o = ((y + j) * img.width + x + i) * 4;
+        for (let c = 0; c < 3; c++) a[c] += img.data[o + c] / 81;
+      }
+      out[k] = a.map(Math.round);
+    }
+    return out;
+  };
+  // look-dev shot list (world metres from KNHK; z is height above ground): one call -> one contact sheet.
+  // Hand-placed for KNHK; region-relative sets come from tools/shots.py (see useShots below).
+  const LEGACY: Record<string, Shot> = {
+    apron_45m: { at: [-1450, 150, 45], look: [-1330, 410, 0] },
+    base_130m: { at: [-1700, -300, 130], look: [-1200, 400, 0] },
+    forest_edge_25m: { at: [-1500, -80, 25], look: [-1250, -30, 5] },
+    shore_30m: { at: [-1000, 1700, 30], look: [-1000, 2200, 0] },
+    street_3m: { at: [-1520, 330, 3], look: [-1480, 420, 2], fov: 70 },
+    overhead_400m: { at: [-1200, -600, 400], look: [-1200, -300, 0] },
+    tree_20m: { at: [-1045, 421, 1.7], look: [-1045, 441, 5], fov: 60 },
+    tree_8m: { at: [-1052, 435, 1.7], look: [-1045, 441, 4], fov: 60 },
+    tree_40m: { at: [-1045, 400, 1.7], look: [-1045, 441, 6], fov: 40 },
+    bldg_60m: { at: [-1278, -125, 1.7], look: [-1278, -58, 5], fov: 60 },
+    bldg_25m: { at: [-1305, -88, 1.7], look: [-1278, -58, 4], fov: 70 },
+    brick_40m: { at: [-1300, 40, 1.7], look: [-1278, -25, 5], fov: 60 },
+    bldg_apron: { at: [-1380, 250, 6], look: [-1330, 410, 6], fov: 60 },
+    canopy_300m: { at: [-1300, -200, 300], look: [-1300, -100, 0], fov: 40 },
+    // runway 06 at KNHK (FAA end A at -877, -996; heading 049 true)
+    rwy06_eye: { at: [-900, -1015, 2.5], look: [-571, -739, 1.5], fov: 70 },
+    rwy06_final: { at: [-2409, -2280, 110], look: [-647, -803, 0], fov: 60 },
+    rwy_tdz_20m: { at: [-648, -725, 20], look: [-509, -688, 0], fov: 70 },
+    rwy_x_300m: { at: [-1500, 300, 300], look: [0, 0, 0], fov: 60 },
+  };
+  let shots: ShotSet = { version: 1, set: "legacy", shots: LEGACY };
+  const SHOTS = () => shots.shots;
+  /** Switch the shot list: a set written by tools/shots.py (reference/regions/shots/<region>/<set>.json), or "legacy". */
+  const useShots = async (set: string) => {
+    if (set === "legacy") { shots = { version: 1, set: "legacy", shots: LEGACY }; return Object.keys(LEGACY); }
+    const r = await fetch(`/__shots/${encodeURIComponent(name)}/${encodeURIComponent(set)}.json`);
+    if (!r.ok) throw new Error(`no shot set ${set} (run tools/shots.py ${name} --set ${set})`);
+    const s = await r.json() as ShotSet;
+    if (s.version !== 1) throw new Error(`shot set ${set}: version ${s.version}, expected 1`);
+    shots = s;
+    return Object.keys(s.shots);
+  };
+  if (params.get("shots")) await useShots(params.get("shots")!).catch((e) => console.warn(e));
+  else await useShots("region").catch(() => {});
+
+  /** Everything streamed for the current camera is resident: world tiles, forest and building tiles.
+   *  Returns false if it timed out (the capture still happens, but is flagged). */
+  const settle = async (maxMs = 20000) => {
+    const t0 = performance.now();
+    let calm = 0;
+    while (performance.now() - t0 < maxMs) {
+      await new Promise((r) => setTimeout(r, 100));
+      const busy = world.stats.inflight + world.stats.queued + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
+        (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0);
+      calm = busy === 0 ? calm + 1 : 0;
+      if (calm >= 5) { await new Promise((r) => setTimeout(r, 300)); return true; }
+    }
+    return false;
+  };
+  /** Fixed conditions from the shot set (sun, size, frozen time); returns a function that restores the live ones. */
+  const fixConditions = () => {
+    const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime };
+    if (shots.sun) {
+      const a = shots.sun.az * Math.PI / 180, e = shots.sun.el * Math.PI / 180;
+      settings.sunDir = [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
+    }
+    if (shots.size) settings.size = shots.size;
+    renderer.frozenTime = shots.time ?? 0;
+    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; hfov = keep.hfov; renderer.frozenTime = keep.time; };
+  };
+  /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
+  const placeShot = async (q: Shot) => {
+    const gz = (x: number, y: number) => groundAt(x, y);
+    const place = () => cam.lookAt([q.at[0], q.at[1], gz(q.at[0], q.at[1]) + q.at[2]], [q.look[0], q.look[1], gz(q.look[0], q.look[1]) + q.look[2]]);
+    hfov = q.fov ?? 75;
+    if (shots.exposure) settings.exposure = q.exposure ?? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air);
+    else if (q.exposure != null) settings.exposure = q.exposure;
+    // ground height comes from the finest resident tile: re-place until it stops changing (finer tiles arrive)
+    let complete = false;
+    for (let k = 0, z0 = NaN; k < 6; k++) {
+      place(); complete = await settle();
+      const z = gz(q.at[0], q.at[1]);
+      if (Math.abs(z - z0) < 0.05) break;
+      z0 = z;
+    }
+    // Forest tiles take slots in arrival order while the camera is still moving onto finer ground, and tree
+    // instance order (hence draw order between overlapping leaves) follows the slots. Regrow from the final
+    // camera so slots fill in pure distance order: the capture no longer depends on timing or earlier shots.
+    if (scatter) { scatter.reset(); complete = await settle(); }
+    return { complete, pos: [...cam.pos] as V3, yaw: cam.yaw, pitch: cam.pitch, hfov, exposure: settings.exposure,
+      groundAt: gz(q.at[0], q.at[1]), lookGround: gz(q.look[0], q.look[1]) };
+  };
+  /** Capture until two frames 0.5 s apart agree (< 0.2% of pixels differ by more than 8/255). Streaming stats can
+   *  read "done" a few frames before everything is drawn (seen 2026-12-15: forest shadows without their trees),
+   *  so one frame isn't proof. Gives up after 8 tries and returns the last frame with a warning. */
+  const stableCapture = async () => {
+    let a = await renderer.capture();
+    for (let k = 0; k < 8; k++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const b = await renderer.capture();
+      let n = 0, m = 0;
+      for (let p = 0; p < a.data.length; p += 16) {
+        m++;
+        if (Math.abs(a.data[p] - b.data[p]) > 8 || Math.abs(a.data[p + 1] - b.data[p + 1]) > 8 || Math.abs(a.data[p + 2] - b.data[p + 2]) > 8) n++;
+      }
+      if (n / m < 0.002) return b;
+      a = b;
+    }
+    console.warn("stableCapture: frames still changing after 8 tries");
+    return a;
+  };
+  const pngBlob = async (img: ImageData) => {
+    const c = new OffscreenCanvas(img.width, img.height);
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    return c.convertToBlob({ type: "image/png" });
+  };
+  const post = (path: string, body: Blob | string) => fetch(`/__save?name=${encodeURIComponent(path)}`, { method: "POST", body });
+  /** Capture every shot of the current set: renders/<tag>/<shot>.png each, renders/<tag>/shots.json (cameras and
+   *  conditions, for tools/metrics.py) and one labelled grid, renders/sheet_<tag>.png. */
+  const sheet = async (tag = "dev", names = Object.keys(SHOTS())) => {
+    const cols = 3, rows = Math.ceil(names.length / cols);
+    let out: OffscreenCanvas | undefined, g: OffscreenCanvasRenderingContext2D | undefined;
+    const restore = fixConditions();
+    const record: Record<string, unknown> = {};
+    try {
+      for (let n = 0; n < names.length; n++) {
+        const q = SHOTS()[names[n]];
+        if (!q) throw new Error(`no shot ${names[n]} in set ${shots.set}`);
+        const cam0 = await placeShot(q);
+        const img = await stableCapture();
+        record[names[n]] = { ...q, ...cam0, size: [img.width, img.height] };
+        if (!cam0.complete) console.warn(`sheet ${tag}: ${names[n]} captured before streaming finished`);
+        await post(`${tag}/${names[n]}.png`, await pngBlob(img));
+        // the grid is a half-size overview (full-size shots are saved above): a full-size 3x8 grid of 1280x800
+        // frames is ~100 MB of canvas and ran the GPU process out of memory on the 8 GB machine
+        const tw = img.width >> 1, th = img.height >> 1;
+        if (!out) { out = new OffscreenCanvas(tw * cols, th * rows); g = out.getContext("2d")!; }
+        const bmp = await createImageBitmap(img);
+        const x = (n % cols) * tw, y = Math.floor(n / cols) * th;
+        g!.drawImage(bmp, x, y, tw, th);
+        bmp.close();
+        g!.font = "14px monospace"; g!.fillStyle = "#000a"; g!.fillRect(x, y, 170, 20); g!.fillStyle = "#fff"; g!.fillText(names[n], x + 4, y + 15);
+      }
+    } finally { restore(); }
+    const meta = { world: name, set: shots.set, sun: shots.sun, size: shots.size, time: shots.time ?? 0, centre: shots.centre,
+      captured: new Date().toISOString(), shots: record };
+    await post(`${tag}/shots.json`, JSON.stringify(meta, null, 1));
+    await post(`sheet_${tag}.png`, await out!.convertToBlob({ type: "image/png" }));
+    return `renders/sheet_${tag}.png`;
+  };
+  /** Per-shot performance: frame interval, CPU time, GPU ms per pass, streamed content and memory, averaged over
+   *  `frames` frames after streaming settles. Saved to renders/<tag>/perf.json. Only meaningful with the window in
+   *  front (a hidden page throttles requestAnimationFrame). */
+  const perf = async (tag = "perf", names = Object.keys(SHOTS()), frames = 300) => {
+    const restore = fixConditions();
+    const outp: Record<string, unknown> = {};
+    try {
+      for (const n of names) {
+        const q = SHOTS()[n];
+        if (!q) throw new Error(`no shot ${n} in set ${shots.set}`);
+        const cam0 = await placeShot(q);
+        frameMs.length = 0; cpuMs.length = 0;
+        const gpuSum: Record<string, number> = {};
+        let gpuN = 0;
+        let hiddenFrames = 0;
+        while (frameMs.length < frames) {
+          // a hidden page throttles animation frames: the numbers would be meaningless, so stop and say so
+          if (document.visibilityState !== "visible") throw new Error(`perf ${tag}: page hidden during ${n}; keep the window in front`);
+          if (!document.hasFocus()) hiddenFrames++;
+          await new Promise((r) => requestAnimationFrame(() => r(0)));
+          for (const [k, v] of Object.entries(renderer.gpuTimes)) gpuSum[k] = (gpuSum[k] ?? 0) + v;
+          gpuN++;
+        }
+        const pct = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+        const r1 = (v: number) => Math.round(v * 100) / 100;
+        const mem = (performance as any).memory;
+        outp[n] = {
+          complete: cam0.complete, agl: r1(cam0.pos[2] - cam0.groundAt), unfocused_frames: hiddenFrames,
+          frame_ms: { p50: r1(pct(frameMs.slice(1), 0.5)), p95: r1(pct(frameMs.slice(1), 0.95)), max: r1(Math.max(...frameMs.slice(1))) },
+          fps: r1(1000 / pct(frameMs.slice(1), 0.5)),
+          cpu_ms: { mean: r1(cpuMs.reduce((a, b) => a + b, 0) / cpuMs.length), p95: r1(pct(cpuMs, 0.95)) },
+          gpu_ms: Object.fromEntries(Object.entries(gpuSum).map(([k, v]) => [k, r1(v / gpuN)])),
+          world: world.stats, scatter: scatter?.stats, buildings: bldgTiles?.stats,
+          gpu_mb: { textures: r1(gpuBytes.textures / 2 ** 20), buffers: r1(gpuBytes.buffers / 2 ** 20) },
+          js_heap_mb: mem ? r1(mem.usedJSHeapSize / 2 ** 20) : null,
+        };
+      }
+    } finally { restore(); }
+    const meta = { world: name, set: shots.set, size: [canvas.width, canvas.height], visible: document.visibilityState,
+      focused: document.hasFocus(), ua: navigator.userAgent, captured: new Date().toISOString(), frames, shots: outp };
+    await post(`${tag}/perf.json`, JSON.stringify(meta, null, 1));
+    return meta;
+  };
+  // jet look-dev: orbit views matching the reference photos, one labelled sheet
+  const JET_VIEWS: Record<string, { yaw: number; pitch: number; dist: number; fov: number; fwd?: number; up?: number; right?: number }> = {
+    side_r: { yaw: -1.62, pitch: 0.03, dist: 26, fov: 45 },
+    front: { yaw: Math.PI, pitch: 0.04, dist: 20, fov: 45 },
+    q_front_l: { yaw: 2.3, pitch: 0.32, dist: 24, fov: 45 },
+    q_rear_r: { yaw: -0.65, pitch: 0.42, dist: 24, fov: 45 },
+    top: { yaw: 0.0, pitch: 1.45, dist: 30, fov: 45 },
+    rear: { yaw: 0.0, pitch: 0.05, dist: 20, fov: 45 },
+    // close-ups (fwd shifts the orbit centre along the body, m)
+    nose_close: { yaw: 2.6, pitch: 0.15, dist: 9, fov: 40, fwd: 5 },
+    wing_close: { yaw: -1.2, pitch: 0.5, dist: 10, fov: 40, fwd: -1 },
+    tail_close: { yaw: -0.5, pitch: 0.25, dist: 10, fov: 40, fwd: -5 },
+    // matches PD Navy photo r6 (high front-right 3/4) and r1 (overhead from the nose)
+    ref_r6: { yaw: 2.45, pitch: 0.42, dist: 26, fov: 40 },
+    ref_r3: { yaw: 0.35, pitch: 0.06, dist: 22, fov: 35 },
+    rear_low: { yaw: 0.0, pitch: 0.12, dist: 14, fov: 45 },
+    rear_q: { yaw: -0.6, pitch: 0.3, dist: 12, fov: 45, fwd: -4 },
+    ref_r1: { yaw: 3.14, pitch: 1.05, dist: 20, fov: 45, fwd: 3 },
+    // landing gear (long lens; up shifts the orbit centre down to the gear)
+    g_main_side: { yaw: -1.5708, pitch: -0.02, dist: 25, fov: 9, fwd: -0.85, up: -2.0 },
+    g_nose_side: { yaw: -1.5708, pitch: -0.02, dist: 25, fov: 9, fwd: 4.55, up: -1.9 },
+    g_front: { yaw: Math.PI, pitch: -0.02, dist: 40, fov: 8, up: -1.6 },
+    g_main_q: { yaw: -2.4, pitch: -0.04, dist: 25, fov: 9, fwd: -0.85, up: -2.0 },
+    g_nose_q: { yaw: -2.4, pitch: -0.04, dist: 25, fov: 8, fwd: 4.55, up: -1.9 },
+    g_main_rq: { yaw: -0.8, pitch: -0.04, dist: 25, fov: 9, fwd: -0.85, up: -2.0 },
+    // radome close-ups and the chase-cam angle the nose complaints came from
+    user_q: { yaw: Math.PI - 0.55, pitch: 0.12, dist: 9, fov: 40, fwd: 4 },
+    n_side: { yaw: -1.5708, pitch: 0.02, dist: 6, fov: 40, fwd: 9.5 },
+    n_q: { yaw: 2.5, pitch: 0.35, dist: 6, fov: 40, fwd: 9.5 },
+    n_low: { yaw: 2.2, pitch: -0.05, dist: 6, fov: 40, fwd: 9.5 },
+    // paint / panel-map / detail close-ups (2026-12-10)
+    d_aft_top: { yaw: -0.25, pitch: 0.75, dist: 7, fov: 40, fwd: -3.6 },
+    d_nose_side: { yaw: -1.95, pitch: 0.12, dist: 7, fov: 40, fwd: 6.8 },
+    d_radome: { yaw: -2.05, pitch: 0.12, dist: 5.5, fov: 40, fwd: 8.9, up: -0.15 },
+    d_fin: { yaw: -1.25, pitch: 0.25, dist: 6.5, fov: 40, fwd: -3.8, up: 1.0 },
+    d_wing_top: { yaw: -1.0, pitch: 0.9, dist: 9, fov: 40, fwd: -1.2 },
+    d_nacelle_side: { yaw: -1.35, pitch: 0.05, dist: 6.5, fov: 40, fwd: -3.0 },
+  };
+  const cpuMs: number[] = [];
+  const jetSheet = async (tag = "jet", names = Object.keys(JET_VIEWS)) => {
+    if (!flight) return "no flight";
+    const cols = 3;
+    let out: OffscreenCanvas | undefined, g: OffscreenCanvasRenderingContext2D | undefined;
+    for (let n = 0; n < names.length; n++) {
+      const v = JET_VIEWS[names[n]];
+      flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: v.fwd ?? 0, up: v.up ?? 0, right: v.right ?? 0 });
+      hfov = v.fov;
+      await new Promise((r) => setTimeout(r, 600));
+      const img = await renderer.capture();
+      if (!out) { out = new OffscreenCanvas(img.width * cols, img.height * Math.ceil(names.length / cols)); g = out.getContext("2d")!; }
+      const c = new OffscreenCanvas(img.width, img.height);
+      c.getContext("2d")!.putImageData(img, 0, 0);
+      const x = (n % cols) * img.width, y = Math.floor(n / cols) * img.height;
+      g!.drawImage(c, x, y);
+      g!.font = "14px monospace"; g!.fillStyle = "#000a"; g!.fillRect(x, y, 120, 20); g!.fillStyle = "#fff"; g!.fillText(names[n], x + 4, y + 15);
+    }
+    const blob = await out!.convertToBlob({ type: "image/png" });
+    await fetch(`/__save?name=jet_${encodeURIComponent(tag)}.png`, { method: "POST", body: blob });
+    return `renders/jet_${tag}.png`;
+  };
+  /** one orbit view of the jet as a single full-resolution PNG (renders/<name>.png), for display stills */
+  const still = async (name: string, v: { yaw: number; pitch: number; dist: number; fov: number; fwd?: number; up?: number; right?: number }, wait = 900) => {
+    if (!flight) return "no flight";
+    flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: v.fwd ?? 0, up: v.up ?? 0, right: v.right ?? 0 });
+    hfov = v.fov;
+    await new Promise((r) => setTimeout(r, wait));
+    const img = await renderer.capture();
+    const c = new OffscreenCanvas(img.width, img.height);
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    const blob = await c.convertToBlob({ type: "image/png" });
+    await fetch(`/__save?name=${encodeURIComponent(name)}.png`, { method: "POST", body: blob });
+    return `renders/${name}.png`;
+  };
+  // cockpit look-dev: fixed head poses from the design eye (yaw + right, pitch + up, radians), one sheet
+  const PIT_VIEWS: Record<string, { yaw: number; pitch: number; fov: number; head?: [number, number, number] }> = {
+    eye: { yaw: 0, pitch: -0.16, fov: 75 },
+    panel: { yaw: 0, pitch: -0.62, fov: 62 },
+    ufc_ddi: { yaw: -0.15, pitch: -0.42, fov: 34 },
+    lower: { yaw: 0.08, pitch: -0.78, fov: 34 },
+    left: { yaw: -1.0, pitch: -0.85, fov: 70 },
+    right: { yaw: 1.0, pitch: -0.85, fov: 70 },
+  };
+  const pitSheet = async (tag = "dev", names = Object.keys(PIT_VIEWS)) => {
+    if (!flight) return "no flight";
+    flight.setCamera("cockpit");
+    const cols = 3;
+    let out: OffscreenCanvas | undefined, g: OffscreenCanvasRenderingContext2D | undefined;
+    for (let n = 0; n < names.length; n++) {
+      const v = PIT_VIEWS[names[n]];
+      flight.setLook(v.yaw, v.pitch);
+      flight.setHead(...(v.head ?? [0, 0, 0]));
+      hfov = v.fov;
+      await new Promise((r) => setTimeout(r, 500));
+      const img = await renderer.capture();
+      if (!out) { out = new OffscreenCanvas(img.width * cols, img.height * Math.ceil(names.length / cols)); g = out.getContext("2d")!; }
+      const c = new OffscreenCanvas(img.width, img.height);
+      c.getContext("2d")!.putImageData(img, 0, 0);
+      const x = (n % cols) * img.width, y = Math.floor(n / cols) * img.height;
+      g!.drawImage(c, x, y);
+      g!.font = "14px monospace"; g!.fillStyle = "#000a"; g!.fillRect(x, y, 120, 20); g!.fillStyle = "#fff"; g!.fillText(names[n], x + 4, y + 15);
+    }
+    const blob = await out!.convertToBlob({ type: "image/png" });
+    await fetch(`/__save?name=pit_${encodeURIComponent(tag)}.png`, { method: "POST", body: blob });
+    flight.setLook(0, -0.16); flight.setHead(0, 0, 0); hfov = 75;
+    return `renders/pit_${tag}.png`;
+  };
+  // sun panel (always shown, also in flight where the HUD panel is hidden; ` hides it): azimuth, elevation, exposure
+  {
+    const box = document.createElement("div");
+    box.style.cssText = "position:fixed;right:10px;bottom:10px;background:rgba(12,14,18,0.72);padding:8px 10px;border-radius:6px;width:260px;z-index:10";
+    const toDeg = 180 / Math.PI;
+    let az = Math.atan2(settings.sunDir[0], settings.sunDir[1]) * toDeg, el = Math.asin(settings.sunDir[2]) * toDeg;
+    const upd = () => {
+      const a = az / toDeg, e = el / toDeg;
+      settings.sunDir = [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
+    };
+    const row = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void) => {
+      const l = document.createElement("label");
+      l.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
+      const name = document.createElement("span"); name.textContent = label; name.style.width = "62px";
+      const i = document.createElement("input");
+      Object.assign(i, { type: "range", min, max, step, value: String(get()) });
+      i.style.flex = "1";
+      const v = document.createElement("span"); v.style.width = "34px"; v.style.textAlign = "right";
+      v.textContent = get().toFixed(step < 1 ? 1 : 0);
+      i.oninput = () => { set(Number(i.value)); v.textContent = Number(i.value).toFixed(step < 1 ? 1 : 0); };
+      // keep the arrow keys for flying: let go of the slider once it is set
+      i.onchange = () => i.blur();
+      l.append(name, i, v);
+      box.appendChild(l);
+    };
+    row("sun az", 0, 360, 1, () => (az + 360) % 360, (v) => { az = v; upd(); });
+    row("sun el", -5, 90, 0.5, () => el, (v) => { el = v; upd(); });
+    row("exposure", 1, 40, 0.5, () => settings.exposure, (v) => (settings.exposure = v));
+    document.body.appendChild(box);
+    window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
+  }
+  (window as any).sim = { pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+
+  /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
+  function groundAt(x: number, y: number) {
+    for (let k = 0; k < terrains.length; k++) {
+      const h = holes[k];
+      if (x > h[0] && x < h[2] && y > h[1] && y < h[3]) return terrains[k].heightAt(x - h[0] + 1, y - h[3] - 1);
+    }
+    return world.heightAt(x, y);
+  }
+  let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
+  const frame = (now: number) => {
+    const dtMs = now - last;
+    const dt = Math.min(0.1, dtMs / 1000);
+    last = now;
+    frameMs.push(dtMs);
+    if (flight) flight.update(dt);
+    else if (path) { pathT += dt; path(pathT); } else cam.update(dt);
+    cam.aspect = settings.size ? settings.size[0] / settings.size[1] : canvas.clientWidth / canvas.clientHeight;
+    cam.setHorizontalFov(hfov);
+    const gz = groundAt(cam.pos[0], cam.pos[1]);
+    const c0 = performance.now();
+    renderer.render(cam, settings, gz, dt);
+    cpuMs.push(performance.now() - c0);
+    if (cpuMs.length > 4000) cpuMs.splice(0, 2000);
+    frames++; fpsT += dt;
+    if (fpsT > 0.5) { fps = frames / fpsT; frames = 0; fpsT = 0; }
+    const st = world.stats;
+    status.textContent = `${fps.toFixed(0)} fps  ${canvas.width}x${canvas.height}\n` +
+      `pos ${cam.pos.map((v) => v.toFixed(0)).join(", ")}  agl ${(cam.pos[2] - gz).toFixed(0)} m\n` +
+      `speed ${cam.speed.toFixed(0)} m/s  ${st.nodes} nodes ${(st.tris / 1e6).toFixed(2)}M tris\n` +
+      `pages h ${st.hPages} c ${st.cPages}  loading ${st.inflight}+${st.queued}`;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}

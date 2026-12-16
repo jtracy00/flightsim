@@ -1,0 +1,64 @@
+// GPU culling + LOD selection for every tree instance, once per pass (camera + 3 shadow cascades).
+// Writes per (variant, mesh lod) instance lists plus one impostor list for all variants, and bumps the
+// matching drawIndexedIndirect instance counts. A full mesh list (streamed pools cap them) drops the tree
+// to its impostor.
+
+struct CullP {
+  planes: array<vec4f, 8>,   // camera-relative frustum planes (unused ones zero)
+  camPos: vec4f,             // main camera (LOD is always judged from the viewer); w: min shadow-caster radius
+  lod: vec4f,                // screen-size thresholds: lod0, lod1, cull; w = tan(half fov y)
+  info: vec4u,               // total instances, pass index, isShadow, variants
+  info2: vec4u,              // visible-list stride per pass, draws per pass
+  fade: vec4f,               // streamed pools: thin out by the instance's random between these distances (m)
+};
+struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };
+
+@group(0) @binding(0) var<uniform> C: CullP;
+@group(0) @binding(1) var<storage, read> inst: array<vec4f>;
+@group(0) @binding(2) var<storage, read> vars: array<VarInfo>;
+@group(0) @binding(3) var<storage, read_write> visible: array<u32>;
+@group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> meshBase: array<u32>;   // [2 nv] list offsets, then [2 nv] caps
+
+@compute @workgroup_size(128)
+fn cull(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  let total = C.info.x;
+  if (i >= total) { return; }
+  let a = inst[i * 3u];
+  let b = inst[i * 3u + 1u];
+  if (b.x <= 0.0) { return; }   // empty pool entry
+  let v = u32(b.z);
+  let vi = vars[v];
+  // bounding sphere: bake centre (z = height/2) scaled by the instance
+  let centre = vec3f(a.xy, a.z + vi.info.x * b.y);
+  let R = vi.crown.w * max(b.x, b.y);
+  let rel = centre - C.camPos.xyz;
+  if (R < C.camPos.w) { return; }
+  for (var k = 0u; k < 8u; k++) {
+    let p = C.planes[k];
+    if (dot(p.xyz, p.xyz) > 0.0 && dot(p.xyz, rel) + p.w < -R) { return; }
+  }
+  let dist = max(length(centre - C.camPos.xyz), 1.0);
+  if (C.fade.y > 0.0 && b.w > 1.0 - smoothstep(C.fade.x, C.fade.y, dist)) { return; }
+  let ss = R / (dist * C.lod.w);
+  if (ss < C.lod.z) { return; }
+  var lod = 2u;
+  if (ss > C.lod.x) { lod = 0u; } else if (ss > C.lod.y) { lod = 1u; }
+  // shadows: only the nearest trees cast with a mesh; the rest cast with their impostor card
+  if (C.info.z == 1u) { lod = select(2u, 1u, lod == 0u); }
+  let nv = C.info.w;
+  let first = C.info.y * C.info2.y;   // this pass's first draw
+  let base = C.info.y * C.info2.x;    // this pass's first visible entry
+  if (lod < 2u) {
+    let k = v * 2u + lod;
+    let slot = atomicAdd(&args[(first + k) * 5u + 1u], 1u);
+    if (slot < meshBase[2u * nv + k]) {
+      visible[base + meshBase[k] + slot] = i;
+      return;
+    }
+    atomicSub(&args[(first + k) * 5u + 1u], 1u);
+  }
+  let slot = atomicAdd(&args[(first + 2u * nv) * 5u + 1u], 1u);
+  visible[base + slot] = i;
+}

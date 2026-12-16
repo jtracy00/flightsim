@@ -1,0 +1,423 @@
+{
+ "version": 1,
+ "world": "knhk",
+ "set": "region",
+ "centre": [
+  0.0,
+  0.0
+ ],
+ "radius_m": 9080.0,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 10.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "source": "tools/shots.py (picked from m/10, c/10 alpha, b/, airfield.json)",
+ "forest_source": "lidar (> 5.0 m and green; no returns = water) where covered (67%), imagery masks elsewhere",
+ "targets": {
+  "forest_interior": {
+   "x": 547.5,
+   "y": -1967.5,
+   "forest_150m": 1.0
+  },
+  "forest_edge": {
+   "x": 1242.5,
+   "y": 1507.5,
+   "dir": [
+    -0.707,
+    -0.707
+   ]
+  },
+  "field": {
+   "x": -822.5,
+   "y": -152.5,
+   "open_200m": 1.0
+  },
+  "road": {
+   "x": -972.5,
+   "y": 157.5,
+   "dir": [
+    0.161,
+    0.987
+   ]
+  },
+  "lot": {
+   "x": -387.5,
+   "y": -357.5,
+   "asphalt_60m": 1.0
+  },
+  "house": {
+   "x": -2375.2,
+   "y": -330.9,
+   "area_m2": 303,
+   "eave_m": 5.4
+  },
+  "commercial": {
+   "x": -2505.1,
+   "y": -1463.7,
+   "area_m2": 3490,
+   "eave_m": 5.0
+  },
+  "shore": {
+   "x": 117.5,
+   "y": 982.5,
+   "dir": [
+    -0.707,
+    -0.707
+   ]
+  },
+  "runway": {
+   "airport": "NHK",
+   "id": "06/24",
+   "a": [
+    -877.37,
+    -995.82
+   ],
+   "b": [
+    1877.31,
+    1314.9
+   ]
+  },
+  "suburb": {
+   "x": 27.5,
+   "y": -2687.5
+  }
+ },
+ "shots": {
+  "region_1500m": {
+   "kind": "overview",
+   "at": [
+    -2113.09,
+    -4531.54,
+    1500
+   ],
+   "look": [
+    0.0,
+    0.0,
+    0
+   ],
+   "fov": 60
+  },
+  "region_5000m": {
+   "kind": "overview",
+   "at": [
+    -6339.27,
+    -13594.62,
+    5000
+   ],
+   "look": [
+    0.0,
+    0.0,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_top_400m": {
+   "kind": "nadir",
+   "at": [
+    547.5,
+    -1971.0,
+    400
+   ],
+   "look": [
+    547.5,
+    -1967.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho"
+  },
+  "forest_top_1500m": {
+   "kind": "nadir",
+   "at": [
+    547.5,
+    -1980.5,
+    1500
+   ],
+   "look": [
+    547.5,
+    -1967.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho"
+  },
+  "forest_150m": {
+   "kind": "forest",
+   "at": [
+    378.45,
+    -2330.02,
+    150
+   ],
+   "look": [
+    547.5,
+    -1967.5,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_canopy_60m": {
+   "kind": "forest",
+   "at": [
+    441.85,
+    -2194.08,
+    60
+   ],
+   "look": [
+    547.5,
+    -1967.5,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_edge_eye": {
+   "kind": "forest_edge",
+   "at": [
+    1207.14,
+    1472.14,
+    1.7
+   ],
+   "look": [
+    1242.5,
+    1507.5,
+    6
+   ],
+   "fov": 70
+  },
+  "forest_edge_8m": {
+   "kind": "forest_edge",
+   "at": [
+    1236.84,
+    1501.84,
+    1.7
+   ],
+   "look": [
+    1242.5,
+    1507.5,
+    6
+   ],
+   "fov": 70
+  },
+  "field_eye": {
+   "kind": "field",
+   "at": [
+    -822.5,
+    -152.5,
+    1.7
+   ],
+   "look": [
+    -737.98,
+    28.76,
+    0.5
+   ],
+   "fov": 70
+  },
+  "field_60m": {
+   "kind": "field",
+   "at": [
+    -928.15,
+    -379.08,
+    60
+   ],
+   "look": [
+    -822.5,
+    -152.5,
+    0
+   ],
+   "fov": 60
+  },
+  "road_eye": {
+   "kind": "road",
+   "at": [
+    -975.46,
+    157.98,
+    1.7
+   ],
+   "look": [
+    -962.85,
+    216.72,
+    1.0
+   ],
+   "fov": 70
+  },
+  "road_30m": {
+   "kind": "road",
+   "at": [
+    -982.15,
+    98.28,
+    30
+   ],
+   "look": [
+    -956.41,
+    256.2,
+    0
+   ],
+   "fov": 70
+  },
+  "lot_eye": {
+   "kind": "lot",
+   "at": [
+    -400.18,
+    -384.69,
+    1.7
+   ],
+   "look": [
+    -374.82,
+    -330.31,
+    1.0
+   ],
+   "fov": 70
+  },
+  "house_eye": {
+   "kind": "building",
+   "at": [
+    -2392.24,
+    -358.51,
+    1.7
+   ],
+   "look": [
+    -2379.14,
+    -337.22,
+    2.7
+   ],
+   "fov": 70
+  },
+  "house_150m": {
+   "kind": "building",
+   "at": [
+    -2523.14,
+    -648.07,
+    150
+   ],
+   "look": [
+    -2375.22,
+    -330.86,
+    0
+   ],
+   "fov": 50
+  },
+  "commercial_eye": {
+   "kind": "building",
+   "at": [
+    -2453.14,
+    -1525.14,
+    1.7
+   ],
+   "look": [
+    -2478.98,
+    -1494.6,
+    2.52
+   ],
+   "fov": 70
+  },
+  "commercial_150m": {
+   "kind": "building",
+   "at": [
+    -2653.02,
+    -1780.95,
+    150
+   ],
+   "look": [
+    -2505.1,
+    -1463.74,
+    0
+   ],
+   "fov": 50
+  },
+  "shore_30m": {
+   "kind": "water",
+   "at": [
+    117.5,
+    982.5,
+    30
+   ],
+   "look": [
+    -94.63,
+    770.37,
+    0
+   ],
+   "fov": 70
+  },
+  "water_300m": {
+   "kind": "water",
+   "at": [
+    -448.19,
+    416.81,
+    300
+   ],
+   "look": [
+    117.5,
+    982.5,
+    0
+   ],
+   "fov": 60,
+   "note": "looks back at the shore (back-lit possible)"
+  },
+  "rwy_eye": {
+   "kind": "runway",
+   "at": [
+    -892.69,
+    -1008.67,
+    2.5
+   ],
+   "look": [
+    -570.91,
+    -738.75,
+    1.5
+   ],
+   "fov": 70
+  },
+  "rwy_final": {
+   "kind": "runway",
+   "at": [
+    -2409.66,
+    -2281.16,
+    110
+   ],
+   "look": [
+    -647.53,
+    -803.02,
+    0
+   ],
+   "fov": 60
+  },
+  "suburb_top_400m": {
+   "kind": "nadir",
+   "at": [
+    27.5,
+    -2691.0,
+    400
+   ],
+   "look": [
+    27.5,
+    -2687.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho"
+  },
+  "suburb_150m": {
+   "kind": "suburb",
+   "at": [
+    -141.55,
+    -3050.02,
+    150
+   ],
+   "look": [
+    27.5,
+    -2687.5,
+    0
+   ],
+   "fov": 60
+  }
+ }
+}

@@ -1,0 +1,1397 @@
+{
+ "forest_edge_eye": {
+  "render": {
+   "lum": [
+    55.1,
+    148.1,
+    184.3
+   ],
+   "veg": {
+    "cls": "veg",
+    "share": 0.5115,
+    "rg": 0.867,
+    "bg": 0.628,
+    "sat": 0.394,
+    "contrast": 3.27
+   }
+  },
+  "refs": {
+   "smd_road_forest_aug": {
+    "lum": [
+     12.9,
+     44.1,
+     190.2
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.7921,
+     "rg": 0.848,
+     "bg": 0.381,
+     "sat": 0.672,
+     "contrast": 10.63
+    }
+   },
+   "smd_road_forest_aug_b": {
+    "lum": [
+     7.5,
+     25.9,
+     143.3
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.8522,
+     "rg": 0.78,
+     "bg": 0.378,
+     "sat": 0.686,
+     "contrast": 10.3
+    }
+   },
+   "pine_stand_edge_aug": {
+    "lum": [
+     19.0,
+     120.8,
+     170.2
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.4887,
+     "rg": 0.82,
+     "bg": 0.593,
+     "sat": 0.448,
+     "contrast": 9.21
+    }
+   },
+   "md2_4_treelines_may": {
+    "lum": [
+     18.9,
+     124.2,
+     219.8
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.5775,
+     "rg": 0.685,
+     "bg": 0.626,
+     "sat": 0.461,
+     "contrast": 9.94
+    }
+   },
+   "md712_sunny_may": {
+    "lum": [
+     14.9,
+     127.2,
+     212.5
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.3281,
+     "rg": 0.882,
+     "bg": 0.589,
+     "sat": 0.437,
+     "contrast": 11.04
+    }
+   }
+  },
+  "out": [
+   "veg.contrast LOW"
+  ]
+ },
+ "forest_edge_8m": {
+  "render": {
+   "lum": [
+    52.4,
+    106.6,
+    160.2
+   ],
+   "veg": {
+    "cls": "veg",
+    "share": 0.8365,
+    "rg": 0.789,
+    "bg": 0.505,
+    "sat": 0.538,
+    "contrast": 3.21
+   }
+  },
+  "refs": {
+   "calvert_forest_interior": {
+    "lum": [
+     7.2,
+     42.1,
+     193.9
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.8519,
+     "rg": 0.808,
+     "bg": 0.363,
+     "sat": 0.699,
+     "contrast": 14.4
+    }
+   },
+   "smd_road_forest_aug": {
+    "lum": [
+     12.9,
+     43.1,
+     187.6
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.7903,
+     "rg": 0.844,
+     "bg": 0.387,
+     "sat": 0.667,
+     "contrast": 10.43
+    }
+   },
+   "smd_road_forest_aug_b": {
+    "lum": [
+     7.6,
+     24.9,
+     139.0
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.8522,
+     "rg": 0.776,
+     "bg": 0.381,
+     "sat": 0.684,
+     "contrast": 10.11
+    }
+   }
+  },
+  "out": [
+   "veg.bg HIGH",
+   "veg.sat LOW",
+   "veg.contrast LOW"
+  ]
+ },
+ "road_eye": {
+  "render": {
+   "lum": [
+    123.5,
+    146.1,
+    205.9
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.8597,
+    "rg": 1.011,
+    "bg": 0.952,
+    "sat": 0.065,
+    "contrast": 1.32
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.0687,
+    "rg": 0.925,
+    "bg": 0.783,
+    "sat": 0.226,
+    "contrast": 1.58
+   }
+  },
+  "refs": {
+   "md235_stmarys_may": {
+    "lum": [
+     26.8,
+     114.3,
+     173.4
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.8979,
+     "rg": 0.932,
+     "bg": 0.821,
+     "sat": 0.209,
+     "contrast": 5.88
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.4757,
+     "rg": 0.853,
+     "bg": 0.644,
+     "sat": 0.4,
+     "contrast": 4.88
+    }
+   },
+   "great_mills_rd": {
+    "lum": [
+     20.1,
+     84.2,
+     134.4
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.9773,
+     "rg": 1.0,
+     "bg": 0.963,
+     "sat": 0.108,
+     "contrast": 6.63
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1199,
+     "rg": 0.851,
+     "bg": 0.727,
+     "sat": 0.304,
+     "contrast": 5.49
+    }
+   },
+   "md235_nas_gate2": {
+    "lum": [
+     21.6,
+     130.3,
+     215.3
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.9059,
+     "rg": 1.094,
+     "bg": 0.845,
+     "sat": 0.313,
+     "contrast": 10.28
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1183,
+     "rg": 0.595,
+     "bg": 0.732,
+     "sat": 0.644,
+     "contrast": 10.94
+    }
+   },
+   "md712_sunny_may": {
+    "lum": [
+     32.2,
+     117.9,
+     202.7
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.733,
+     "rg": 1.04,
+     "bg": 0.784,
+     "sat": 0.284,
+     "contrast": 6.62
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.2255,
+     "rg": 0.915,
+     "bg": 0.598,
+     "sat": 0.423,
+     "contrast": 8.09
+    }
+   },
+   "smd_road_forest_aug": {
+    "lum": [
+     11.4,
+     27.0,
+     112.0
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.9972,
+     "rg": 0.866,
+     "bg": 0.531,
+     "sat": 0.587,
+     "contrast": 9.67
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.8583,
+     "rg": 0.76,
+     "bg": 0.51,
+     "sat": 0.586,
+     "contrast": 6.03
+    }
+   }
+  },
+  "out": [
+   "ground.contrast LOW",
+   "veg.contrast LOW"
+  ]
+ },
+ "field_eye": {
+  "render": {
+   "lum": [
+    125.1,
+    137.5,
+    152.4
+   ],
+   "veg": {
+    "cls": "veg",
+    "share": 0.425,
+    "rg": 0.985,
+    "bg": 0.797,
+    "sat": 0.206,
+    "contrast": 1.23
+   },
+   "ground": {
+    "cls": "ground",
+    "share": 0.9994,
+    "rg": 1.008,
+    "bg": 0.808,
+    "sat": 0.209,
+    "contrast": 1.22
+   }
+  },
+  "refs": {
+   "point_lookout_field": {
+    "lum": [
+     45.6,
+     69.4,
+     106.9
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.8681,
+     "rg": 0.864,
+     "bg": 0.632,
+     "sat": 0.39,
+     "contrast": 2.0
+    },
+    "ground": {
+     "cls": "ground",
+     "share": 0.989,
+     "rg": 0.886,
+     "bg": 0.671,
+     "sat": 0.353,
+     "contrast": 2.31
+    }
+   },
+   "monocacy_field": {
+    "lum": [
+     41.2,
+     104.6,
+     174.5
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.5678,
+     "rg": 0.917,
+     "bg": 0.799,
+     "sat": 0.212,
+     "contrast": 3.93
+    },
+    "ground": {
+     "cls": "ground",
+     "share": 0.8839,
+     "rg": 0.955,
+     "bg": 0.844,
+     "sat": 0.201,
+     "contrast": 3.95
+    }
+   },
+   "md712_sunny_may": {
+    "lum": [
+     81.4,
+     123.2,
+     200.7
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.1114,
+     "rg": 0.953,
+     "bg": 0.583,
+     "sat": 0.435,
+     "contrast": 2.16
+    },
+    "ground": {
+     "cls": "ground",
+     "share": 0.7046,
+     "rg": 1.055,
+     "bg": 0.796,
+     "sat": 0.275,
+     "contrast": 2.47
+    }
+   }
+  },
+  "out": [
+   "ground.contrast LOW"
+  ]
+ },
+ "lot_eye": {
+  "render": {
+   "lum": [
+    102.7,
+    128.8,
+    149.7
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 1.0,
+    "rg": 1.039,
+    "bg": 0.961,
+    "sat": 0.079,
+    "contrast": 1.46
+   }
+  },
+  "refs": {
+   "parkland_lot": {
+    "lum": [
+     39.1,
+     89.2,
+     138.6
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.9854,
+     "rg": 0.984,
+     "bg": 0.962,
+     "sat": 0.215,
+     "contrast": 3.51
+    }
+   },
+   "great_mills_rd": {
+    "lum": [
+     20.8,
+     86.3,
+     116.6
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.9775,
+     "rg": 0.997,
+     "bg": 0.981,
+     "sat": 0.09,
+     "contrast": 5.63
+    }
+   }
+  },
+  "out": [
+   "ground.contrast LOW"
+  ]
+ },
+ "house_eye": {
+  "render": {
+   "lum": [
+    119.8,
+    166.9,
+    233.5
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.3484,
+    "rg": 0.977,
+    "bg": 0.776,
+    "sat": 0.233,
+    "contrast": 1.49
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.2858,
+    "rg": 0.969,
+    "bg": 0.764,
+    "sat": 0.242,
+    "contrast": 1.49
+   }
+  },
+  "refs": {
+   "calvert_house": {
+    "lum": [
+     9.4,
+     87.0,
+     227.5
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.7314,
+     "rg": 0.967,
+     "bg": 0.82,
+     "sat": 0.376,
+     "contrast": 12.45
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.2466,
+     "rg": 0.825,
+     "bg": 0.473,
+     "sat": 0.581,
+     "contrast": 9.55
+    }
+   }
+  },
+  "out": [
+   "ground.bg LOW",
+   "ground.sat LOW",
+   "ground.contrast LOW",
+   "veg.rg HIGH",
+   "veg.bg HIGH",
+   "veg.sat LOW",
+   "veg.contrast LOW"
+  ]
+ },
+ "commercial_eye": {
+  "render": {
+   "lum": [
+    68.6,
+    144.3,
+    194.2
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.7939,
+    "rg": 1.04,
+    "bg": 0.881,
+    "sat": 0.182,
+    "contrast": 2.63
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.171,
+    "rg": 0.867,
+    "bg": 0.592,
+    "sat": 0.433,
+    "contrast": 3.63
+   }
+  },
+  "refs": {
+   "md235_commercial": {
+    "lum": [
+     59.1,
+     139.2,
+     162.0
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5161,
+     "rg": 0.782,
+     "bg": 0.897,
+     "sat": 0.254,
+     "contrast": 3.2
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.5091,
+     "rg": 0.781,
+     "bg": 0.898,
+     "sat": 0.25,
+     "contrast": 3.12
+    }
+   },
+   "great_mills_rd": {
+    "lum": [
+     18.8,
+     85.2,
+     214.9
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.8861,
+     "rg": 0.995,
+     "bg": 0.957,
+     "sat": 0.115,
+     "contrast": 7.19
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.16,
+     "rg": 0.825,
+     "bg": 0.746,
+     "sat": 0.305,
+     "contrast": 5.9
+    }
+   },
+   "parkland_lot": {
+    "lum": [
+     33.9,
+     94.1,
+     193.3
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.8163,
+     "rg": 1.003,
+     "bg": 0.918,
+     "sat": 0.253,
+     "contrast": 4.7
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1987,
+     "rg": 0.853,
+     "bg": 0.578,
+     "sat": 0.46,
+     "contrast": 5.09
+    }
+   }
+  },
+  "out": []
+ },
+ "rwy_eye": {
+  "render": {
+   "lum": [
+    183.5,
+    210.0,
+    224.4
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.026,
+    "rg": 0.956,
+    "bg": 0.818,
+    "sat": 0.197,
+    "contrast": 1.69
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.0156,
+    "rg": 0.902,
+    "bg": 0.705,
+    "sat": 0.308,
+    "contrast": 1.77
+   }
+  },
+  "refs": {
+   "suburban_threshold": {
+    "lum": [
+     53.5,
+     83.8,
+     115.4
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5178,
+     "rg": 0.751,
+     "bg": 1.118,
+     "sat": 0.457,
+     "contrast": 1.87
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.2633,
+     "rg": 0.773,
+     "bg": 0.877,
+     "sat": 0.255,
+     "contrast": 2.18
+    }
+   }
+  },
+  "out": [
+   "ground.rg HIGH",
+   "ground.bg LOW",
+   "ground.sat LOW",
+   "ground.contrast LOW",
+   "veg.rg HIGH",
+   "veg.bg LOW",
+   "veg.sat HIGH",
+   "veg.contrast LOW"
+  ]
+ },
+ "rwy_final": {
+  "render": {
+   "lum": [
+    64.9,
+    118.6,
+    174.1
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.649,
+    "rg": 0.852,
+    "bg": 0.639,
+    "sat": 0.389,
+    "contrast": 2.47
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.6236,
+    "rg": 0.844,
+    "bg": 0.624,
+    "sat": 0.403,
+    "contrast": 2.45
+   }
+  },
+  "refs": {
+   "w18_final": {
+    "lum": [
+     74.3,
+     153.1,
+     181.7
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5,
+     "rg": 0.995,
+     "bg": 0.99,
+     "sat": 0.219,
+     "contrast": 2.83
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1326,
+     "rg": 0.841,
+     "bg": 0.906,
+     "sat": 0.192,
+     "contrast": 1.75
+    }
+   }
+  },
+  "out": [
+   "ground.rg LOW",
+   "ground.bg LOW",
+   "ground.sat HIGH",
+   "ground.contrast LOW",
+   "veg.bg LOW",
+   "veg.sat HIGH",
+   "veg.contrast HIGH"
+  ]
+ },
+ "forest_150m": {
+  "render": {
+   "lum": [
+    47.2,
+    87.4,
+    147.5
+   ],
+   "veg": {
+    "cls": "veg",
+    "share": 0.8853,
+    "rg": 0.847,
+    "bg": 0.58,
+    "sat": 0.449,
+    "contrast": 2.9
+   }
+  },
+  "refs": {
+   "osprey_over_lexpark": {
+    "lum": [
+     54.3,
+     117.4,
+     231.1
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.1791,
+     "rg": 0.699,
+     "bg": 0.911,
+     "sat": 0.335,
+     "contrast": 2.08
+    }
+   },
+   "annapolis_oblique_june": {
+    "lum": [
+     30.8,
+     117.6,
+     216.8
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.0501,
+     "rg": 0.953,
+     "bg": 0.713,
+     "sat": 0.307,
+     "contrast": 6.13
+    }
+   }
+  },
+  "out": [
+   "veg.bg LOW",
+   "veg.sat HIGH"
+  ]
+ },
+ "forest_canopy_60m": {
+  "render": {
+   "lum": [
+    34.2,
+    79.5,
+    141.7
+   ],
+   "veg": {
+    "cls": "veg",
+    "share": 0.9653,
+    "rg": 0.824,
+    "bg": 0.516,
+    "sat": 0.521,
+    "contrast": 3.96
+   }
+  },
+  "refs": {
+   "osprey_over_lexpark": {
+    "lum": [
+     54.3,
+     117.4,
+     231.1
+    ],
+    "veg": {
+     "cls": "veg",
+     "share": 0.1791,
+     "rg": 0.699,
+     "bg": 0.911,
+     "sat": 0.335,
+     "contrast": 2.08
+    }
+   }
+  },
+  "out": [
+   "veg.rg HIGH",
+   "veg.bg LOW",
+   "veg.sat HIGH",
+   "veg.contrast HIGH"
+  ]
+ },
+ "suburb_150m": {
+  "render": {
+   "lum": [
+    35.9,
+    89.7,
+    152.3
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.9784,
+    "rg": 0.866,
+    "bg": 0.627,
+    "sat": 0.418,
+    "contrast": 4.14
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.868,
+    "rg": 0.852,
+    "bg": 0.597,
+    "sat": 0.429,
+    "contrast": 3.22
+   }
+  },
+  "refs": {
+   "rt29_216_suburb_sep": {
+    "lum": [
+     41.5,
+     85.4,
+     188.9
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5888,
+     "rg": 0.73,
+     "bg": 1.332,
+     "sat": 0.694,
+     "contrast": 3.99
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0363,
+     "rg": 0.871,
+     "bg": 0.934,
+     "sat": 0.158,
+     "contrast": 1.88
+    }
+   },
+   "annapolis_oblique_june": {
+    "lum": [
+     30.8,
+     117.6,
+     216.8
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.622,
+     "rg": 1.097,
+     "bg": 0.845,
+     "sat": 0.283,
+     "contrast": 6.62
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0501,
+     "rg": 0.953,
+     "bg": 0.713,
+     "sat": 0.307,
+     "contrast": 6.13
+    }
+   }
+  },
+  "out": [
+   "veg.bg LOW",
+   "veg.sat HIGH"
+  ]
+ },
+ "commercial_150m": {
+  "render": {
+   "lum": [
+    51.9,
+    100.1,
+    189.0
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.9243,
+    "rg": 0.961,
+    "bg": 0.768,
+    "sat": 0.261,
+    "contrast": 2.8
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.6183,
+    "rg": 0.929,
+    "bg": 0.7,
+    "sat": 0.312,
+    "contrast": 2.5
+   }
+  },
+  "refs": {
+   "arundel_mills_sep": {
+    "lum": [
+     32.9,
+     86.9,
+     197.3
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.7682,
+     "rg": 0.935,
+     "bg": 1.092,
+     "sat": 0.35,
+     "contrast": 5.92
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1304,
+     "rg": 0.85,
+     "bg": 0.859,
+     "sat": 0.215,
+     "contrast": 2.57
+    }
+   },
+   "osprey_over_lexpark": {
+    "lum": [
+     54.3,
+     117.4,
+     231.1
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.4813,
+     "rg": 0.887,
+     "bg": 1.006,
+     "sat": 0.329,
+     "contrast": 3.64
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1791,
+     "rg": 0.699,
+     "bg": 0.911,
+     "sat": 0.335,
+     "contrast": 2.08
+    }
+   }
+  },
+  "out": [
+   "ground.bg LOW",
+   "ground.sat LOW",
+   "veg.rg HIGH",
+   "veg.bg LOW"
+  ]
+ },
+ "region_1500m": {
+  "render": {
+   "lum": [
+    69.4,
+    102.1,
+    158.2
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.4555,
+    "rg": 0.821,
+    "bg": 1.018,
+    "sat": 0.269,
+    "contrast": 2.36
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.2119,
+    "rg": 0.814,
+    "bg": 0.897,
+    "sat": 0.208,
+    "contrast": 1.75
+   }
+  },
+  "refs": {
+   "pax_p8_p3_overview": {
+    "lum": [
+     63.8,
+     104.8,
+     179.7
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.6062,
+     "rg": 1.013,
+     "bg": 0.868,
+     "sat": 0.239,
+     "contrast": 2.48
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1851,
+     "rg": 0.963,
+     "bg": 0.814,
+     "sat": 0.194,
+     "contrast": 2.11
+    }
+   },
+   "annapolis_oblique_june": {
+    "lum": [
+     29.7,
+     106.8,
+     214.1
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.6693,
+     "rg": 1.097,
+     "bg": 0.845,
+     "sat": 0.283,
+     "contrast": 6.62
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0539,
+     "rg": 0.953,
+     "bg": 0.713,
+     "sat": 0.307,
+     "contrast": 6.13
+    }
+   }
+  },
+  "out": [
+   "ground.rg LOW",
+   "ground.bg HIGH",
+   "veg.rg LOW",
+   "veg.bg HIGH"
+  ]
+ },
+ "region_5000m": {
+  "render": {
+   "lum": [
+    102.9,
+    118.4,
+    143.3
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.0001
+   }
+  },
+  "refs": {
+   "airliner_sep_maryland": {
+    "lum": [
+     55.4,
+     87.0,
+     176.6
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.4861,
+     "rg": 0.773,
+     "bg": 1.272,
+     "sat": 0.517,
+     "contrast": 1.94
+    }
+   },
+   "airliner_sep_maryland_b": {
+    "lum": [
+     47.5,
+     77.5,
+     170.1
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5688,
+     "rg": 0.702,
+     "bg": 1.335,
+     "sat": 0.663,
+     "contrast": 1.93
+    }
+   }
+  },
+  "out": []
+ },
+ "shore_30m": {
+  "render": {
+   "lum": [
+    4.8,
+    75.1,
+    201.2
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.8172,
+    "rg": 0.888,
+    "bg": 0.695,
+    "sat": 0.352,
+    "contrast": 19.26
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.4764,
+    "rg": 0.807,
+    "bg": 0.556,
+    "sat": 0.48,
+    "contrast": 3.87
+   }
+  },
+  "refs": {
+   "hail_cove_marsh": {
+    "lum": [
+     54.6,
+     126.6,
+     240.4
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.7178,
+     "rg": 1.011,
+     "bg": 0.905,
+     "sat": 0.132,
+     "contrast": 3.26
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.1285,
+     "rg": 0.97,
+     "bg": 0.64,
+     "sat": 0.372,
+     "contrast": 2.54
+    }
+   },
+   "point_lookout_field": {
+    "lum": [
+     47.7,
+     77.5,
+     204.6
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.6865,
+     "rg": 0.887,
+     "bg": 0.69,
+     "sat": 0.342,
+     "contrast": 2.42
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.585,
+     "rg": 0.865,
+     "bg": 0.642,
+     "sat": 0.382,
+     "contrast": 2.05
+    }
+   }
+  },
+  "out": [
+   "ground.contrast HIGH",
+   "veg.rg LOW",
+   "veg.bg LOW",
+   "veg.sat HIGH",
+   "veg.contrast HIGH"
+  ]
+ },
+ "water_300m": {
+  "render": {
+   "lum": [
+    52.9,
+    91.7,
+    141.1
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.9935,
+    "rg": 0.87,
+    "bg": 0.724,
+    "sat": 0.309,
+    "contrast": 2.65
+   }
+  },
+  "refs": {
+   "swan_island_bay": {
+    "lum": [
+     56.4,
+     109.4,
+     134.2
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5944,
+     "rg": 1.062,
+     "bg": 0.845,
+     "sat": 0.344,
+     "contrast": 2.73
+    }
+   },
+   "hail_cove_marsh": {
+    "lum": [
+     54.6,
+     126.6,
+     240.4
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.7178,
+     "rg": 1.011,
+     "bg": 0.905,
+     "sat": 0.132,
+     "contrast": 3.26
+    }
+   }
+  },
+  "out": [
+   "ground.rg LOW",
+   "ground.bg LOW"
+  ]
+ },
+ "road_30m": {
+  "render": {
+   "lum": [
+    67.7,
+    118.6,
+    215.4
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.7794,
+    "rg": 1.009,
+    "bg": 0.89,
+    "sat": 0.141,
+    "contrast": 2.66
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.1648,
+    "rg": 0.946,
+    "bg": 0.787,
+    "sat": 0.22,
+    "contrast": 1.86
+   }
+  },
+  "refs": {
+   "md4_overpass_oct": {
+    "lum": [
+     25.0,
+     107.4,
+     199.8
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.8444,
+     "rg": 1.097,
+     "bg": 0.794,
+     "sat": 0.312,
+     "contrast": 6.89
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.2118,
+     "rg": 0.952,
+     "bg": 0.7,
+     "sat": 0.314,
+     "contrast": 5.91
+    }
+   },
+   "rt29_216_suburb_sep": {
+    "lum": [
+     41.5,
+     85.4,
+     188.9
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5888,
+     "rg": 0.73,
+     "bg": 1.332,
+     "sat": 0.694,
+     "contrast": 3.99
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0363,
+     "rg": 0.871,
+     "bg": 0.934,
+     "sat": 0.158,
+     "contrast": 1.88
+    }
+   }
+  },
+  "out": []
+ },
+ "house_150m": {
+  "render": {
+   "lum": [
+    78.1,
+    162.5,
+    191.7
+   ],
+   "ground": {
+    "cls": "ground",
+    "share": 0.7598,
+    "rg": 0.999,
+    "bg": 0.864,
+    "sat": 0.158,
+    "contrast": 2.51
+   },
+   "veg": {
+    "cls": "veg",
+    "share": 0.2837,
+    "rg": 0.945,
+    "bg": 0.76,
+    "sat": 0.247,
+    "contrast": 2.54
+   }
+  },
+  "refs": {
+   "rt29_216_suburb_sep": {
+    "lum": [
+     41.5,
+     85.4,
+     188.9
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.5888,
+     "rg": 0.73,
+     "bg": 1.332,
+     "sat": 0.694,
+     "contrast": 3.99
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0363,
+     "rg": 0.871,
+     "bg": 0.934,
+     "sat": 0.158,
+     "contrast": 1.88
+    }
+   },
+   "annapolis_oblique_june": {
+    "lum": [
+     30.8,
+     117.6,
+     216.8
+    ],
+    "ground": {
+     "cls": "ground",
+     "share": 0.622,
+     "rg": 1.097,
+     "bg": 0.845,
+     "sat": 0.283,
+     "contrast": 6.62
+    },
+    "veg": {
+     "cls": "veg",
+     "share": 0.0501,
+     "rg": 0.953,
+     "bg": 0.713,
+     "sat": 0.307,
+     "contrast": 6.13
+    }
+   }
+  },
+  "out": [
+   "ground.contrast LOW"
+  ]
+ }
+}
