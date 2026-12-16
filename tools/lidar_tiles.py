@@ -99,6 +99,23 @@ def choose(index, shapely, w, b) -> str | None:
     return best[1] if best else None
 
 
+_EPT_META: dict = {}
+
+
+def depth_spacing(dataset: str, target: float) -> float:
+    """PDAL's readers.ept `resolution` reads down to the first octree depth whose point spacing is at or below the
+    value, and spacing halves per depth (cube / span / 2^d), so asking for a spacing between two depths reads the
+    finer one. Return the spacing of the deepest depth that is still >= target (plus 1 %), so the read stops there."""
+    if dataset not in _EPT_META:
+        _EPT_META[dataset] = requests.get(EPT_URL.format(dataset=dataset), timeout=60).json()
+    m = _EPT_META[dataset]
+    cube = m["bounds"][3] - m["bounds"][0]
+    d = 0
+    while cube / m["span"] / 2 ** (d + 1) >= target:
+        d += 1
+    return round(cube / m["span"] / 2 ** d * 1.01, 4)
+
+
 def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = RES, ept_res: float | None = None) -> float:
     from pyproj import Transformer
     b = tile_bounds(w, i, j)
@@ -115,7 +132,7 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = 
     reader = {"type": "readers.ept", "filename": EPT_URL.format(dataset=dataset),
               "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6}
     if ept_res:                     # dense projects: read only the octree depth the grids need
-        reader["resolution"] = ept_res
+        reader["resolution"] = depth_spacing(dataset, ept_res)
     pipe = [
         reader,
         {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},

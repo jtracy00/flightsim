@@ -418,6 +418,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
     cx, cy = w["centre"]
     index: dict = {"height": {}, "colour": {}}
     hz = haze_field(w)
+    hs, ho = w.get("height_scale", 1 / 32), w.get("height_offset", 32768)
     if only:   # re-bake one kind: keep the other kind's index entries
         index = region.index(region.load(slug))
         index[only] = {}
@@ -449,7 +450,9 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
                         rr = int(round((half - y1) / r))     # ring row of the tile's north corner / pixel
                         if kind == "height":
                             win = window(a, rr - 1, c - 1, CELLS + 3)
-                            q = np.clip(np.round(win * 32 + 32768), 0, 65535).astype("<u2")
+                            # height = (q - offset) * scale (manifest height_scale / height_offset; the runtime
+                            # decodes with the manifest's values): 1/32 m and 32768 unless the region chose others
+                            q = np.clip(np.round(win / hs + ho), 0, 65535).astype("<u2")
                             path = out / "h" / str(L) / f"{i}_{j}.h16z"
                             path.parent.mkdir(parents=True, exist_ok=True)
                             # row deltas (mod 2^16) compress ~25% better than raw heights
@@ -478,7 +481,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
     # grid and tile indexes go into the region manifest (tools/region.py); seal it after the other build steps
     region.set_fields(slug, name=w["name"], title=w["title"], epsg=w["epsg"], centre_utm=list(w["centre"]),
                       lonlat=list(w["lonlat"]), root=ROOT, cells=CELLS, height_coding="rowdelta-u16-gzip",
-                      colour_calibration="dark-object-subtraction", height_scale=1 / 32, height_offset=32768)
+                      colour_calibration="dark-object-subtraction", height_scale=hs, height_offset=ho)
     levels = lambda k: sorted(int(x) for x in index.get(k, {}))
     region.update_layer(slug, "height", levels=levels("height"), tiles=index["height"])
     region.update_layer(slug, "colour", levels=levels("colour"), tiles=index["colour"])

@@ -1,0 +1,152 @@
+{
+ "heights": {
+  "marks": 158,
+  "rms_all_m": 7.685,
+  "test_marks": 64,
+  "rms_m": 0.4,
+  "median_m": 0.0,
+  "p95_abs_m": 0.988,
+  "pass": true,
+  "worst": [
+   {
+    "pid": "KK1355",
+    "name": "D 408",
+    "survey": 1751.765,
+    "tile": 1750.13,
+    "level": 11,
+    "d": -1.63,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD1",
+    "setting": "66 = SET IN ROCK OUTCROP",
+    "structure": false
+   },
+   {
+    "pid": "KK1562",
+    "name": "Q 438",
+    "survey": 1619.357,
+    "tile": 1620.52,
+    "level": 11,
+    "d": 1.16,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD1",
+    "setting": "15 = METAL ROD DRIVEN INTO GROUND. SEE TEXT FOR ADDITIONAL I",
+    "structure": false
+   },
+   {
+    "pid": "LL1128",
+    "name": "CITY 3",
+    "survey": 1606.129,
+    "tile": 1607.15,
+    "level": 11,
+    "d": 1.02,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD2",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "LL1143",
+    "name": "K 440",
+    "survey": 1729.175,
+    "tile": 1728.18,
+    "level": 11,
+    "d": -1.0,
+    "source": "ADJUSTED",
+    "pos": "ADJUSTED",
+    "setting": "15 = METAL ROD DRIVEN INTO GROUND. SEE TEXT FOR ADDITIONAL I",
+    "structure": false
+   },
+   {
+    "pid": "AA5204",
+    "name": "SWENSON",
+    "survey": 2343.1,
+    "tile": 2342.18,
+    "level": 11,
+    "d": -0.92,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "4 = OBJECT SURROUNDED BY MASS OF CONCRETE",
+    "structure": false
+   },
+   {
+    "pid": "AI3570",
+    "name": "BILLINGSLEY",
+    "survey": 1891.7,
+    "tile": 1890.85,
+    "level": 11,
+    "d": -0.85,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "66 = SET IN ROCK OUTCROP",
+    "structure": false
+   },
+   {
+    "pid": "DJ8203",
+    "name": "B 454",
+    "survey": 1575.266,
+    "tile": 1574.53,
+    "level": 11,
+    "d": -0.74,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD2",
+    "setting": "59 = STAINLESS STEEL ROD IN SLEEVE (10 FT.+)",
+    "structure": false
+   },
+   {
+    "pid": "LL1135",
+    "name": "CITY 7",
+    "survey": 1585.211,
+    "tile": 1585.68,
+    "level": 11,
+    "d": 0.46,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD2",
+    "setting": "15 = METAL ROD DRIVEN INTO GROUND. SEE TEXT FOR ADDITIONAL I",
+    "structure": false
+   }
+  ]
+ },
+ "gsd": {
+  "imagery_gsd_m": 0.3,
+  "finest_level": 13,
+  "finest_spacing_m": 0.3125,
+  "pass": true
+ },
+ "size": {
+  "bytes": 5584908874,
+  "gb": 5.585,
+  "by_dir_mb": {
+   ".": 20.0,
+   "c": 2621.4,
+   "h": 196.6,
+   "m": 2734.3,
+   "r": 0.8,
+   "v": 11.8
+  },
+  "pass": false
+ },
+ "height_tiles": {
+  "level": 11,
+  "tiles": 4096,
+  "samples": 270536704,
+  "max_abs_m": 0.0312,
+  "rms_m": 0.0181,
+  "edge_mismatches": 0,
+  "pass": true
+ },
+ "seams": {
+  "cutline_cells": 108068,
+  "cutline_mean": 0.11,
+  "cutline_p95": 0.61,
+  "edge_n_mean": 5.87,
+  "edge_n_p95": 12.75,
+  "edge_s_mean": 6.91,
+  "edge_s_p95": 13.2,
+  "edge_e_mean": 8.07,
+  "edge_e_p95": 20.65,
+  "edge_w_mean": 4.31,
+  "edge_w_p95": 10.21,
+  "edge_mean": 6.29,
+  "pass": false
+ }
+}

@@ -332,11 +332,15 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   tolerance (~0.43 bytes per sample; decoded by the `lerc` package), resampled to 1.25 m on an absolute UTM grid in
   5 km chunks (`cache/sources/3dep/`), 25 chunks in 78 s; the outer 600 m blends into the 10 m surroundings; height
   tiles to level 11 (1.25 m). Validation: NGS marks with NAVD 88 heights in the box, scored on marks with surveyed
-  (not map-scaled) positions that sit on the ground: 72 marks, RMS 0.25 m, median 0.00 m, p95 0.26 m (all 132
-  marks incl. map-scaled positions and piers: 0.93 m). Tile check: every corner sample of all 4,096 level-11 tiles
+  (not map-scaled) positions that sit on the ground: 70 marks, RMS 0.20 m, median 0.00 m, p95 0.26 m (all 132
+  marks incl. map-scaled positions and piers: 0.93 m); boulder: 64 marks, RMS 0.40 m, median 0.00 m, p95 0.99 m
+  (VERTCON-converted heights excluded too). Tile check: every corner sample of all 4,096 level-11 tiles
   against the source raster, max error 0.0157 m (the 1/64 m quantisation), 0 mismatches on shared tile edges. Not
-  done: the 2 m / 8 m hillside shots (pax is flat; boulder will show it). Known limit: negative heights are clamped
-  to 0 (fine for R1–R5, wrong for Death Valley or the Salton Sea).
+  done: the 2 m / 8 m hillside shots. Fixed on the way: the u16 height coding (1/32 m around 0) only held
+  ±1,024 m — Boulder was clipped ~640 m low, and even pax's surroundings (Appalachian ridges to 1,036 m) were cut;
+  each region now picks the finest of 1/32–1/4 m that holds its whole range (pax 1/32, boulder 1/16 m) and the
+  runtime reads it from the manifest (knhk keeps the old coding and its clipped far ridges). Known limit: negative
+  heights are clamped to 0 (fine for R1–R5, wrong for Death Valley or the Salton Sea).
 
 ### 2.4 Lidar products
 - **Do**: from the newest 3DEP EPT covering the region: CHM and nDSM at 0.5 m (1 m if density < 4 pts/m²),
@@ -352,10 +356,13 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   level-9 tile it picks the EPT project with full cover, then cover to 10 %, then year (flight year = the earliest
   year in the name); CHM at 0.5 m where the project has ≥ 4 pts/m² (else 1 m), nDSM at 1 m, and per-cell vegetation
   return statistics (count, mean, stdev of height above ground) for Phase 4. Dense projects are read only to
-  ~9 pts/m² (EPT octree resolution), which brings boulder from ~106 to ~44 min estimated. pax: 156 land tiles
+  ~5–9 pts/m²: PDAL reads down to the first octree depth at or finer than the requested spacing, so the
+  depth is chosen from the project's ept.json (boulder: depth 10, 0.52 m spacing). pax: 156 land tiles
   (open water skipped; the land test was inverted — WebP drops an all-water alpha) from Sandy 2014 and Calvert
   2011, 42 min with the imagery bake running beside it. Not done: the 30-tree and 20-building hand checks; the
-  newer LAZ-only projects (e.g. baltimore) are listed by the plan but not read yet.
+  newer LAZ-only projects (e.g. baltimore) are listed by the plan but not read yet. **Lidar is now the slow
+  part of a build**: even capped, boulder's DRCOG 2020 tiles download ~170 MB each, ~1.3 tiles/min on this line,
+  so ~3 h for the region; boulder was sealed with 15 of 256 lidar tiles (resume with `region.py build boulder`).
 
 ### 2.5 Masks at native resolution
 - **Do**: water, material (asphalt/concrete/grass/soil/forest) and vegetation masks from NAIP at its
@@ -405,10 +412,13 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 - **Validate**: 1500 m and 5000 m shots looking out of the region; a flight across the region boundary.
 - **Done when**: no visible line at the region edge from 1500 m; no height step > 0.5 m at the boundary;
   surroundings add < 300 MB.
-- **Status (2026-12-15): done (pax).** Heights at 160/40/10 m (LERC) out to ±164 km and imagery at 40/10 m (USGS
+- **Status (2026-12-15): done for pax; boulder shows a seam.** Heights at 160/40/10 m (LERC) out to ±164 km and imagery at 40/10 m (USGS
   NAIP ImageServer, the only part of a build still on that slower service: ~6 min with 6 requests in flight, run
   beside the other downloads) out to ±164 km; the region blends into them over 600 m. Zone edges are not handled
   (surroundings that cross a zone are projected into the centre's zone, which distorts slowly with distance).
+  Boulder: the USGS service serves 2019 0.6 m imagery in Colorado, not 2023, so the surroundings are another year
+  and season: edge step ΔE 6.3 (pax 2.2), and the tone curves pull the region toward 2019's look. Fix next: build
+  the 10 m ring from the region's own flight through Planetary Computer (per-quad crops at 10 m).
 
 ### 2.10 Build, cache and verify (gate)
 - **Do**: `region.py build` runs all stages, resumes after interruption, writes the manifest, picks the
@@ -420,6 +430,24 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   - region folder < 2.5 GB at 0.3 m imagery, < 1 GB at 0.6 m;
   - a resumed build produces byte-identical output to an uninterrupted one;
   - the overlapping region downloads only the non-overlapping part.
+- **Status (2026-12-16): R1 passes; R2 built without most of its lidar; not closed.**
+  - `region.py build <slug>` runs plan → fetch (three downloads side by side) → terrain → imagery → lidar →
+    vegetation → buildings → airfields → roads → finalize (seal + verify); stage records in
+    `cache/builds/<slug>/state.json` (a stage is marked started before it runs, so a killed stage re-runs).
+  - Cold build, pax (R1), stage by stage on this M1/8 GB: plan 3 s; downloads ~6 min side by side (imagery 4 min,
+    elevation 2.6 min, surroundings imagery 6–9 min); terrain 5.3 min; imagery 21 min alone; lidar 42 min (with the
+    imagery bake beside it; ~30 min alone); vegetation 7 s; buildings 2 min; airfields/roads 2 s; seal 28 s:
+    **about 75 min, under the 2 h target**. Boulder (R2): same except lidar (~3 h at its density, see 2.4).
+  - Size: pax 2.30 GB (passes < 2.5 GB). **Boulder 5.58 GB fails**: all textured land (pax is 40 % water); the
+    0.3 m material masks alone are 2.7 GB. Options in the open questions.
+  - Kill and resume: pax_north's imagery stage killed partway and re-run: all 70,744 colour and mask tiles and
+    the index byte-identical to an uninterrupted bake. Found on the way: the runner kept an earlier run's "done"
+    record for a killed stage (fixed), and a terrain re-run after the imagery bake replaced the region's coarse
+    colour (fixed: heights only; `build.reindex_imagery` repairs a region).
+  - Overlap: pax_north (12.8 km, 66 % inside pax) fetched 308 of 1,080 imagery requests (136 of 401 MB, = its
+    34 % outside pax) and 4 of 12 elevation chunks. Not shared yet: lidar products and the coarse surroundings
+    rings are per region (lidar tiles sit on each region's own grid).
+  - Warm rebuild from cache: every download stage is a no-op (0–1 s); the bakes are local CPU (~30 min).
 
 ---
 

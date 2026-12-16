@@ -2,8 +2,8 @@
  "heights": {
   "marks": 132,
   "rms_all_m": 0.933,
-  "test_marks": 72,
-  "rms_m": 0.253,
+  "test_marks": 70,
+  "rms_m": 0.203,
   "median_m": 0.0,
   "p95_abs_m": 0.26,
   "pass": true,
@@ -17,18 +17,6 @@
     "d": -1.51,
     "source": "ADJUSTED",
     "pos": "HD_HELD1",
-    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
-    "structure": false
-   },
-   {
-    "pid": "HV6734",
-    "name": "BARREDA 3",
-    "survey": 10.0,
-    "tile": 11.31,
-    "level": 11,
-    "d": 1.31,
-    "source": "VERTCON3",
-    "pos": "ADJUSTED",
     "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
     "structure": false
    },
@@ -103,6 +91,18 @@
     "pos": "ADJUSTED",
     "setting": "45 = UNSPECIFIED DEEP UNSLEEVED SETTING (10 FT.+)",
     "structure": false
+   },
+   {
+    "pid": "AE7821",
+    "name": "SMC 245",
+    "survey": 33.5,
+    "tile": 33.36,
+    "level": 11,
+    "d": -0.14,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
    }
   ]
  },
@@ -137,7 +137,7 @@
   "pass": true
  },
  "size": {
-  "bytes": 2301903071,
+  "bytes": 2301917627,
   "gb": 2.302,
   "by_dir_mb": {
    ".": 19.9,

@@ -36,7 +36,8 @@ def st_lidar(r: Region) -> dict:
     dens = float(lid.get("density") or 0)
     cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", "4", "--chm-res", str(chm)]
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
-        cmd += ["--ept-res", str(round(chm / 1.5, 3))]
+        # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
+        cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]
     t = time.time()
     run(cmd)
     log = json.loads((ROOT_DIR / "cache" / r.slug / "lidar" / "tiles.json").read_text())

@@ -38,10 +38,31 @@ def save_state(slug: str, st: dict) -> None:
     tmp.replace(p)
 
 
+def height_coding(r: Region) -> tuple[float, float]:
+    """u16 height coding for the region: height = (q - offset) * scale. The finest of 1/32, 1/16, 1/8, 1/4 m that
+    holds every height of the region and its surroundings (the 160 m ring spans them all); offset 32768 when the
+    range fits around zero (pax: unchanged from Phase 1), else centred on the range. 1/32 m covers +-1024 m only:
+    Boulder (1,300-4,300 m within 164 km) needs 1/16."""
+    p = surround.cache_dir(r.slug) / "height_s160.json"
+    if not p.exists():
+        return 1 / 32, 32768
+    meta = json.loads(p.read_text())
+    a = np.memmap(surround.cache_dir(r.slug) / "height_s160.raw", dtype=np.float32, mode="r", shape=(meta["n"], meta["n"]))
+    lo, hi = float(np.nanmin(a)), float(np.nanmax(a))
+    lo, hi = max(lo, 0.0) - 50, hi + 50                  # the bake clamps below 0 (water surface); margin either side
+    for sc in (1 / 32, 1 / 16, 1 / 8, 1 / 4):
+        if -32768 * sc <= lo and hi <= 32767 * sc:
+            return sc, 32768
+        if (hi - lo) <= 65000 * sc:
+            return sc, float(32768 - round((lo + hi) / 2 / sc))
+    raise SystemExit(f"{r.slug}: heights {lo:.0f}..{hi:.0f} m do not fit a u16 at 1/4 m")
+
+
 def world(r: Region) -> dict:
     w = r.world()
     w["haze_ring"] = "s10"
     w["height"] = w["height"] + [("region", r.half, elevation.RES)]
+    w["height_scale"], w["height_offset"] = height_coding(r)
     return w
 
 
@@ -159,8 +180,36 @@ def st_bake_terrain(r: Region) -> dict:
     t = time.time()
     haze = calibrate_haze(r)                # before any colour tile is written (surroundings included)
     ring = elevation.bake_ring(r)
-    webtiles.tiles(world(r), slug=r.slug)
-    return {"region_ring": ring, "haze": haze, "seconds": round(time.time() - t)}
+    # after the imagery bake, re-bake heights only: the colour index and the region's levels 5-9 are the imagery
+    # stage's (a full re-run here would replace them with the surroundings' tiles)
+    only = "height" if load_state(r.slug).get("bake_imagery", {}).get("done") else None
+    webtiles.tiles(world(r), only=only, slug=r.slug)
+    return {"region_ring": ring, "haze": haze, "heights_only": bool(only), "seconds": round(time.time() - t)}
+
+
+def reindex_imagery(r: Region) -> dict:
+    """Rebuild the colour/mask index from the tiles on disk and re-composite levels 9..5 from the saved 2.5 m
+    raster: repairs a region whose colour layer was overwritten by a full terrain re-bake after the imagery bake."""
+    import region as reg
+    import webtiles
+    d = reg.region_dir(r.slug)
+    coarse = np.load(surround.cache_dir(r.slug) / "colour_region_2m5.npy")
+    hz = webtiles.haze_field(world(r))
+    cidx = composite_coarse(r, coarse, ROOT / 2 ** imagery.BLOCK_L / 256, hz)
+    m = reg.load(r.slug)
+    out = {}
+    for name, folder in (("colour", "c"), ("mask", "m")):
+        tiles = {}
+        for Ld in sorted((d / folder).iterdir()):
+            if Ld.is_dir() and Ld.name.isdigit():
+                tiles[Ld.name] = {f.stem: 1 for f in Ld.glob("*.webp")}
+        for L, tt in cidx.items():
+            if name == "colour":
+                tiles.setdefault(L, {}).update(tt)
+        extra = {"channels": ["asphalt", "concrete", "grass", "forest_floor"]} if name == "mask" else {}
+        reg.update_layer(r.slug, name, levels=sorted(int(x) for x in tiles), tiles=tiles, **extra)
+        out[name] = sum(len(v) for v in tiles.values())
+    return out
 
 
 def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
@@ -306,6 +355,10 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
     def run(name: str, fn) -> None:
         print(f"[{name}] ...", flush=True)
         t = time.time()
+        with lock:                             # a stage killed midway must not keep an earlier run's "done"
+            st = load_state(r.slug)
+            st[name] = {"done": False, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            save_state(r.slug, st)
         try:
             res = fn(r)
         except Exception:

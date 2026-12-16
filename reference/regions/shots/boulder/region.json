@@ -1,0 +1,322 @@
+{
+ "version": 1,
+ "world": "boulder",
+ "set": "region",
+ "centre": [
+  0.0,
+  0.0
+ ],
+ "radius_m": 9080.0,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 10.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "source": "tools/shots.py (picked from m/10, c/10 alpha, b/, airfield.json)",
+ "forest_source": "lidar (> 5.0 m and green; no returns = water) where covered (7%), imagery masks elsewhere",
+ "targets": {
+  "forest_interior": {
+   "x": 2787.5,
+   "y": 5212.5,
+   "forest_150m": 1.0
+  },
+  "forest_edge": {
+   "x": 3317.5,
+   "y": -3427.5,
+   "dir": [
+    0.0,
+    -1.0
+   ]
+  },
+  "field": {
+   "x": 5292.5,
+   "y": -2377.5,
+   "open_200m": 1.0
+  },
+  "road": {
+   "x": 5612.5,
+   "y": 2787.5,
+   "dir": [
+    -0.165,
+    0.986
+   ]
+  },
+  "lot": {
+   "x": 4417.5,
+   "y": -1932.5,
+   "asphalt_60m": 1.0
+  },
+  "shore": {
+   "x": 2717.5,
+   "y": -2382.5,
+   "dir": [
+    -0.707,
+    -0.707
+   ]
+  },
+  "runway": {
+   "airport": "BDU",
+   "id": "08/26",
+   "a": [
+    3982.71,
+    4881.82
+   ],
+   "b": [
+    5232.29,
+    4879.27
+   ]
+  }
+ },
+ "shots": {
+  "region_1500m": {
+   "kind": "overview",
+   "at": [
+    -2113.09,
+    -4531.54,
+    1500
+   ],
+   "look": [
+    0.0,
+    0.0,
+    0
+   ],
+   "fov": 60
+  },
+  "region_5000m": {
+   "kind": "overview",
+   "at": [
+    -6339.27,
+    -13594.62,
+    5000
+   ],
+   "look": [
+    0.0,
+    0.0,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_top_400m": {
+   "kind": "nadir",
+   "at": [
+    2787.5,
+    5209.0,
+    400
+   ],
+   "look": [
+    2787.5,
+    5212.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho"
+  },
+  "forest_top_1500m": {
+   "kind": "nadir",
+   "at": [
+    2787.5,
+    5199.5,
+    1500
+   ],
+   "look": [
+    2787.5,
+    5212.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho"
+  },
+  "forest_150m": {
+   "kind": "forest",
+   "at": [
+    2618.45,
+    4849.98,
+    150
+   ],
+   "look": [
+    2787.5,
+    5212.5,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_canopy_60m": {
+   "kind": "forest",
+   "at": [
+    2681.85,
+    4985.92,
+    60
+   ],
+   "look": [
+    2787.5,
+    5212.5,
+    0
+   ],
+   "fov": 60
+  },
+  "forest_edge_eye": {
+   "kind": "forest_edge",
+   "at": [
+    3317.5,
+    -3477.5,
+    1.7
+   ],
+   "look": [
+    3317.5,
+    -3427.5,
+    6
+   ],
+   "fov": 70
+  },
+  "forest_edge_8m": {
+   "kind": "forest_edge",
+   "at": [
+    3317.5,
+    -3435.5,
+    1.7
+   ],
+   "look": [
+    3317.5,
+    -3427.5,
+    6
+   ],
+   "fov": 70
+  },
+  "field_eye": {
+   "kind": "field",
+   "at": [
+    5292.5,
+    -2377.5,
+    1.7
+   ],
+   "look": [
+    5377.02,
+    -2196.24,
+    0.5
+   ],
+   "fov": 70
+  },
+  "field_60m": {
+   "kind": "field",
+   "at": [
+    5186.85,
+    -2604.08,
+    60
+   ],
+   "look": [
+    5292.5,
+    -2377.5,
+    0
+   ],
+   "fov": 60
+  },
+  "road_eye": {
+   "kind": "road",
+   "at": [
+    5609.54,
+    2787.01,
+    1.7
+   ],
+   "look": [
+    5602.61,
+    2846.68,
+    1.0
+   ],
+   "fov": 70
+  },
+  "road_30m": {
+   "kind": "road",
+   "at": [
+    5622.39,
+    2728.32,
+    30
+   ],
+   "look": [
+    5596.02,
+    2886.13,
+    0
+   ],
+   "fov": 70
+  },
+  "lot_eye": {
+   "kind": "lot",
+   "at": [
+    4404.82,
+    -1959.69,
+    1.7
+   ],
+   "look": [
+    4430.18,
+    -1905.31,
+    1.0
+   ],
+   "fov": 70
+  },
+  "shore_30m": {
+   "kind": "water",
+   "at": [
+    2717.5,
+    -2382.5,
+    30
+   ],
+   "look": [
+    2505.37,
+    -2594.63,
+    0
+   ],
+   "fov": 70
+  },
+  "water_300m": {
+   "kind": "water",
+   "at": [
+    2151.81,
+    -2948.19,
+    300
+   ],
+   "look": [
+    2717.5,
+    -2382.5,
+    0
+   ],
+   "fov": 60,
+   "note": "looks back at the shore (back-lit possible)"
+  },
+  "rwy_eye": {
+   "kind": "runway",
+   "at": [
+    3962.71,
+    4881.86,
+    2.5
+   ],
+   "look": [
+    4382.71,
+    4881.0,
+    1.5
+   ],
+   "fov": 70
+  },
+  "rwy_final": {
+   "kind": "runway",
+   "at": [
+    1982.71,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.71,
+    4881.21,
+    0
+   ],
+   "fov": 60
+  }
+ }
+}

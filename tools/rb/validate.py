@@ -40,7 +40,7 @@ class Heights:
             raw = gzip.decompress((self.dir / "h" / str(L) / f"{i}_{j}.h16z").read_bytes())
             d = np.frombuffer(raw, "<u2").reshape(CELLS + 3, CELLS + 3).astype(np.int64)
             q = np.cumsum(d, axis=1) % 65536
-            self.cache[k] = (q - 32768) / 32.0
+            self.cache[k] = (q - self.m.get("height_offset", 32768)) * self.m.get("height_scale", 1 / 32)
         return self.cache[k]
 
     def at(self, x: float, y: float) -> tuple[float, int] | None:
@@ -87,7 +87,8 @@ def heights(r: Region) -> dict:
     d = np.array([x["d"] for x in rows]) if rows else np.zeros(0)
     # the test set: marks whose horizontal position is surveyed (not scaled from a map, which can be tens of metres
     # off and turns slope into height error) and that sit on the ground (not piers, sea walls, bridges, buildings)
-    good = np.array([x["pos"] != "SCALED" and not x["structure"] for x in rows], bool)
+    # and whose height was observed in NAVD 88 (VERTCON marks were converted from NGVD 29 by a model)
+    good = np.array([x["pos"] != "SCALED" and not x["structure"] and not x["source"].startswith("VERTCON") for x in rows], bool)
     dg = d[good] if len(d) else d
     rms = lambda v: round(float(np.sqrt(np.mean(v ** 2))), 3) if len(v) else None
     return {"marks": len(rows), "rms_all_m": rms(d), "test_marks": int(good.sum()), "rms_m": rms(dg),
@@ -130,7 +131,7 @@ def height_tiles(r: Region, L: int = 11) -> dict:
             edge_bad += int((np.abs(nb - t[:, -1]) > 1e-6).sum())
     return {"level": L, "tiles": len(keys), "samples": cnt, "max_abs_m": round(worst, 4),
             "rms_m": round(math.sqrt(sq / max(cnt, 1)), 4), "edge_mismatches": edge_bad,
-            "pass": worst <= 1 / 64 + 1e-4 and edge_bad == 0}
+            "pass": worst <= H.m.get("height_scale", 1 / 32) / 2 + 1e-4 and edge_bad == 0}
 
 
 def _lab(rgb: np.ndarray) -> np.ndarray:
