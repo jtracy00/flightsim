@@ -101,7 +101,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const library = await treeVariants();
   const holes: number[][] = [];
   const heroRects: number[][] = [];
-  for (const aoi of (params.get("aois") ?? AOIS_DEFAULT).split(",").filter(Boolean)) {
+  // the default applies to the knhk region only (its AOI retires in Phase 4); built regions carry their own content
+  for (const aoi of (params.get("aois") ?? (name === "knhk" ? AOIS_DEFAULT : "")).split(",").filter(Boolean)) {
     const base = `/data/${aoi}`;
     const meta: Meta = await (await fetch(`${base}/meta.json`)).json();
     const off: [number, number] = [meta.bounds.minx - world.meta.centre_utm[0], meta.bounds.maxy - world.meta.centre_utm[1]];

@@ -78,7 +78,11 @@ def get(url: str, params: dict, tries: int = 6) -> bytes:
 
 
 def world(name: str) -> dict:
+    """A legacy world from WORLDS, or a region from tools/regions.json (tools/rb, WORKPLAN Phase 2)."""
     from pyproj import Transformer
+    if name not in WORLDS:
+        from rb import build as rbbuild, spec as rbspec
+        return rbbuild.world(rbspec.load(name))
     w = dict(WORLDS[name])
     x, y = Transformer.from_crs(4326, w["epsg"], always_xy=True).transform(*w["lonlat"])
     w["centre"] = (round(x / 10) * 10, round(y / 10) * 10)

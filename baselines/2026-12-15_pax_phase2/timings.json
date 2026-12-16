@@ -1,0 +1,53 @@
+{
+ "stage_seconds": {
+  "plan": {
+   "seconds": 3,
+   "at": "2026-12-15T21:37:09"
+  },
+  "fetch_elevation": {
+   "seconds": 0,
+   "at": "2026-12-15T21:37:09"
+  },
+  "fetch_imagery": {
+   "seconds": 241,
+   "at": "2026-12-15T22:23:12"
+  },
+  "fetch_surroundings": {
+   "seconds": 0,
+   "at": "2026-12-15T21:38:54"
+  },
+  "bake_terrain": {
+   "seconds": 385,
+   "at": "2026-12-15T23:23:25"
+  },
+  "bake_imagery": {
+   "seconds": 1375,
+   "at": "2026-12-15T23:46:19"
+  },
+  "lidar": {
+   "seconds": 2536,
+   "at": "2026-12-15T22:56:09"
+  },
+  "veg": {
+   "seconds": 7,
+   "at": "2026-12-15T23:46:26"
+  },
+  "buildings": {
+   "seconds": 114,
+   "at": "2026-12-15T23:48:20"
+  },
+  "airfields": {
+   "seconds": 1,
+   "at": "2026-12-15T23:04:54"
+  },
+  "roads": {
+   "seconds": 1,
+   "at": "2026-12-15T23:04:55"
+  },
+  "finalize": {
+   "seconds": 28,
+   "at": "2026-12-15T23:48:47"
+  }
+ },
+ "note": "fetch_imagery is the 2023 re-fetch alone (241 s); bake_imagery 1,375 s ran while Spotlight indexed; lidar 2,536 s ran beside an imagery bake"
+}

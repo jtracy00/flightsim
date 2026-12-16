@@ -76,9 +76,11 @@ def mosaic(lid: Path, i: int, j: int) -> np.ndarray | None:
 class Naip:
     """4-band NAIP from the world bake's mid ring cache (2.5 m), sampled at arbitrary world points."""
     def __init__(self, w):
-        meta = json.loads((cache_dir(w) / "colour_mid.json").read_text())
+        # regions: the 1.25 m RGBN raster the imagery bake writes; legacy worlds: the 2.5 m mid ring
+        ring = "colour_region" if (cache_dir(w) / "colour_region.json").exists() else "colour_mid"
+        meta = json.loads((cache_dir(w) / f"{ring}.json").read_text())
         self.n, self.r, self.half = meta["n"], meta["spacing"], meta["half"]
-        self.a = np.memmap(cache_dir(w) / "colour_mid.raw", dtype=np.uint8, mode="r", shape=(self.n, self.n, 4))
+        self.a = np.memmap(cache_dir(w) / f"{ring}.raw", dtype=np.uint8, mode="r", shape=(self.n, self.n, 4))
 
     def grid(self, x0, y1, n, res):
         """Bilinear RGBN on an n x n grid of res-metre pixels whose NW corner is (x0, y1), rows north-down."""

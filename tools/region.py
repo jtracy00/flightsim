@@ -4,6 +4,9 @@
     tools/.venv/bin/python -I tools/region.py seal knhk       # after any build tool: file list, hashes, stats
     tools/.venv/bin/python -I tools/region.py verify knhk     # hashes, every indexed tile present, format version
     tools/.venv/bin/python -I tools/region.py migrate public/world/knhk knhk   # one-off: old world folder -> region
+    tools/.venv/bin/python -I tools/region.py plan pax                # what data exists, cost estimate (tools/regions.json)
+    tools/.venv/bin/python -I tools/region.py build pax               # plan -> fetch -> bake -> seal/verify, resumable
+    tools/.venv/bin/python -I tools/region.py validate pax            # heights vs NGS marks, seams, GSD, size
 
 Layout (everything the runtime needs, nothing else):
 
@@ -42,7 +45,7 @@ FILES = "files.sha256"
 
 # layer -> (folder, file extension); the tile index lives in manifest["layers"][layer]["tiles"]
 LAYERS = {"height": ("h", ".h16z"), "colour": ("c", ".webp"), "mask": ("m", ".webp"),
-          "veg": ("v", ".webp"), "buildings": ("b", ".json")}
+          "veg": ("v", ".webp"), "buildings": ("b", ".json"), "roads": ("r", ".json")}
 
 
 def region_dir(slug: str) -> Path:
@@ -391,7 +394,33 @@ def main() -> None:
     v = sub.add_parser("verify"); v.add_argument("slug"); v.add_argument("--quick", action="store_true", help="skip per-file hashing")
     mg = sub.add_parser("migrate"); mg.add_argument("src"); mg.add_argument("slug")
     sub.add_parser("seal-assets")
+    pl = sub.add_parser("plan", help="what data exists for a region in tools/regions.json, and the build cost")
+    pl.add_argument("slugs", nargs="+", help="region slugs, or 'all'")
+    b = sub.add_parser("build", help="plan -> fetch -> bake -> verify; resumable")
+    b.add_argument("slug")
+    b.add_argument("--stages", default="", help="comma list to run only some stages (see tools/rb/build.py)")
+    b.add_argument("--force", default="", help="comma list of stages to redo even if done")
+    va = sub.add_parser("validate", help="check a built region against independent data (tools/rb/validate.py)")
+    va.add_argument("slug")
+    va.add_argument("--checks", default="", help="comma list: heights,height_tiles,seams,gsd,size")
     a = ap.parse_args()
+    if a.cmd == "validate":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rb import spec as rbspec, validate as rbval
+        rbval.run(rbspec.load(a.slug), [x for x in a.checks.split(",") if x] or None)
+        return
+    if a.cmd in ("plan", "build"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rb import spec as rbspec
+    if a.cmd == "plan":
+        from rb import discover
+        for slug in (rbspec.all_slugs() if a.slugs == ["all"] else a.slugs):
+            discover.plan(rbspec.load(slug))
+        return
+    if a.cmd == "build":
+        from rb import build as rbbuild
+        rbbuild.build(rbspec.load(a.slug), [x for x in a.stages.split(",") if x], [x for x in a.force.split(",") if x])
+        return
     if a.cmd == "info":
         info(a.slug)
     elif a.cmd == "seal":

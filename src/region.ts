@@ -28,7 +28,7 @@ export interface RegionManifest {
   colour_calibration: string;
   height_scale: number;
   height_offset: number;
-  layers: { height: LayerSpec; colour: LayerSpec; mask?: LayerSpec; veg?: LayerSpec; buildings?: LayerSpec };
+  layers: { height: LayerSpec; colour: LayerSpec; mask?: LayerSpec; veg?: LayerSpec; buildings?: LayerSpec; roads?: LayerSpec };
   files_extra?: string[];
   sources: { name: string; url?: string; licence?: string }[];
   sealed?: boolean;

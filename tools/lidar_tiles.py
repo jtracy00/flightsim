@@ -2,7 +2,10 @@
 Entwine Point Tiles) rasterised per level-9 world tile (1280 m) into
 
     cache/<world>/lidar/<i>_<j>_ndsm.tif   max height above ground of every return (buildings + trees), 1 m
-    cache/<world>/lidar/<i>_<j>_chm.tif    the same for vegetation only (ground, buildings, water removed), 1 m
+    cache/<world>/lidar/<i>_<j>_chm.tif    the same for vegetation only (ground, buildings, water removed), at
+                                            --chm-res (0.5 m where the project has >= 4 pts/m2, WORKPLAN 2.4)
+    cache/<world>/lidar/<i>_<j>_veg.tif    vegetation return statistics per 1 m cell: count, mean and stdev of
+                                            height above ground (crown base estimate for Phase 4)
 
 These feed tools/buildings_tiles.py (building detection) and the canopy heights of the forest scatter.
 Only this step touches the network. Resumable: finished tiles are skipped. Tiles that are all water (no land
@@ -48,7 +51,8 @@ def ept_index(w: dict):
     for f in json.loads(p.read_text())["features"]:
         name = f["properties"]["name"]
         years = [int(y) for y in re.findall(r"(?<!\d)(20\d\d|19\d\d)(?!\d)", name)]
-        out.append((shape(f["geometry"]), max(years) if years else 0, name))
+        # the earliest year in the name is the flight year (USGS_LPC_MD_VA_Sandy_NCR_2014_LAS_2015: flown 2014)
+        out.append((shape(f["geometry"]), min(years) if years else 0, name))
     return out, shapely
 
 
@@ -63,7 +67,8 @@ def land_tiles(w: dict) -> set[str]:
     out = set()
     for k in idx.get("mask", {}).get("10", {}):
         im = np.asarray(Image.open(region.region_dir(w["name"]) / "c" / "10" / f"{k}.webp"))
-        if im.shape[2] < 4 or (im[..., 3] < 128).mean() > 0.01:   # no alpha: the encoder dropped an all-land mask
+        # alpha is the water mask (255 = water); WebP drops a fully opaque alpha, so no alpha = all water
+        if im.ndim == 3 and im.shape[2] == 4 and (im[..., 3] < 128).mean() > 0.01:
             i, j = map(int, k.split("_"))
             out.add(f"{i // 2}_{j // 2}")
     cache.write_text(json.dumps(sorted(out)))
@@ -88,13 +93,13 @@ def choose(index, shapely, w, b) -> str | None:
         if not g.intersects(box):
             continue
         cover = g.intersection(box).area / box.area
-        key = (cover > 0.98, year, cover)
+        key = (cover > 0.98, round(cover, 1), year, cover)
         if best is None or key > best[0]:
             best = (key, name)
     return best[1] if best else None
 
 
-def run_tile(w: dict, i: int, j: int, dataset: str, out: Path) -> float:
+def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = RES, ept_res: float | None = None) -> float:
     from pyproj import Transformer
     b = tile_bounds(w, i, j)
     to3857 = Transformer.from_crs(w["epsg"], 3857, always_xy=True)
@@ -103,17 +108,24 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path) -> float:
     grid = {"dimension": "HeightAboveGround", "output_type": "max", "resolution": RES, "radius": RES,
             "origin_x": b[0], "origin_y": b[1], "width": n, "height": n, "nodata": -9999, "data_type": "float32",
             "override_srs": f"EPSG:{w['epsg']}", "gdalopts": "COMPRESS=DEFLATE,PREDICTOR=3,TILED=YES"}
-    nd, ch = out / f"{i}_{j}_ndsm.tif", out / f"{i}_{j}_chm.tif"
+    nd, ch, vg = out / f"{i}_{j}_ndsm.tif", out / f"{i}_{j}_chm.tif", out / f"{i}_{j}_veg.tif"
+    nc = int(round((b[2] - b[0]) / chm_res))
+    grid_chm = dict(grid, resolution=chm_res, radius=chm_res * 0.75, width=nc, height=nc)
+    grid_veg = dict(grid, output_type="count,mean,stdev")
+    reader = {"type": "readers.ept", "filename": EPT_URL.format(dataset=dataset),
+              "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6}
+    if ept_res:                     # dense projects: read only the octree depth the grids need
+        reader["resolution"] = ept_res
     pipe = [
-        {"type": "readers.ept", "filename": EPT_URL.format(dataset=dataset),
-         "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6},
+        reader,
         {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},
         {"type": "filters.reprojection", "out_srs": f"EPSG:{w['epsg']}"},
         {"type": "filters.hag_nn"},
         {"type": "filters.range", "limits": "HeightAboveGround[-1:80]"},
         {"type": "writers.gdal", "filename": str(nd) + ".part", **grid},
         {"type": "filters.expression", "expression": CANOPY},
-        {"type": "writers.gdal", "filename": str(ch) + ".part", **grid},
+        {"type": "writers.gdal", "filename": str(ch) + ".part", **grid_chm},
+        {"type": "writers.gdal", "filename": str(vg) + ".part", **grid_veg},
     ]
     t = time.time()
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -123,6 +135,7 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path) -> float:
     if r.returncode:
         raise RuntimeError(r.stderr[-800:])
     Path(str(ch) + ".part").rename(ch)
+    Path(str(vg) + ".part").rename(vg)
     Path(str(nd) + ".part").rename(nd)   # ndsm last: its presence marks the tile done
     return time.time() - t
 
@@ -133,6 +146,8 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--chm-res", type=float, default=RES)
+    ap.add_argument("--ept-res", type=float, default=0.0, help="cap the point spacing read (0: all points)")
     a = ap.parse_args()
     w = world(a.world)
     out = cache_dir(w) / "lidar"
@@ -157,7 +172,7 @@ def main():
         if not ds:
             return k, None, 0.0, "no EPT coverage"
         try:
-            return k, ds, run_tile(w, i, j, ds, out), None
+            return k, ds, run_tile(w, i, j, ds, out, a.chm_res, a.ept_res or None), None
         except Exception as e:  # noqa: BLE001
             return k, ds, 0.0, str(e)
 

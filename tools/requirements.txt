@@ -10,3 +10,5 @@ pyproj==3.8.0
 shapely==2.2.0
 requests==2.34.2
 trimesh==5.2.1
+lerc==4.0.1         # 3DEP ImageServer LERC (1 cm) elevation blobs, ~4x smaller than LZW TIFF
+pyshp==3.2.0        # Census TIGER/Line shapefiles (roads), pure Python, MIT

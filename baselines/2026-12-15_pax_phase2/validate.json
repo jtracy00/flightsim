@@ -1,0 +1,153 @@
+{
+ "heights": {
+  "marks": 132,
+  "rms_all_m": 0.933,
+  "test_marks": 72,
+  "rms_m": 0.253,
+  "median_m": 0.0,
+  "p95_abs_m": 0.26,
+  "pass": true,
+  "worst": [
+   {
+    "pid": "HV0582",
+    "name": "HEWITT RM 2",
+    "survey": 32.618,
+    "tile": 31.11,
+    "level": 11,
+    "d": -1.51,
+    "source": "ADJUSTED",
+    "pos": "HD_HELD1",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "HV6734",
+    "name": "BARREDA 3",
+    "survey": 10.0,
+    "tile": 11.31,
+    "level": 11,
+    "d": 1.31,
+    "source": "VERTCON3",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "AE7812",
+    "name": "SMC 236",
+    "survey": 26.8,
+    "tile": 26.5,
+    "level": 11,
+    "d": -0.3,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "AJ8036",
+    "name": "857 7330 E TIDAL",
+    "survey": 3.0,
+    "tile": 3.26,
+    "level": 11,
+    "d": 0.26,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "47 = GALVANIZED STEEL PIPE W/O SLEEVE (10 FT.+)",
+    "structure": false
+   },
+   {
+    "pid": "AE7779",
+    "name": "SMC 203",
+    "survey": 35.8,
+    "tile": 36.06,
+    "level": 11,
+    "d": 0.26,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "AJ7226",
+    "name": "COLLISON NO 1",
+    "survey": 35.0,
+    "tile": 34.74,
+    "level": 11,
+    "d": -0.26,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "HV9703",
+    "name": "L 11",
+    "survey": 13.4,
+    "tile": 13.57,
+    "level": 11,
+    "d": 0.17,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "7 = SET IN TOP OF CONCRETE MONUMENT",
+    "structure": false
+   },
+   {
+    "pid": "DO9461",
+    "name": "WEST BASIN",
+    "survey": 2.2,
+    "tile": 2.35,
+    "level": 11,
+    "d": 0.15,
+    "source": "GPS OBS",
+    "pos": "ADJUSTED",
+    "setting": "45 = UNSPECIFIED DEEP UNSLEEVED SETTING (10 FT.+)",
+    "structure": false
+   }
+  ]
+ },
+ "height_tiles": {
+  "level": 11,
+  "tiles": 4096,
+  "samples": 270536704,
+  "max_abs_m": 0.0157,
+  "rms_m": 0.0062,
+  "edge_mismatches": 0,
+  "pass": true
+ },
+ "seams": {
+  "cutline_cells": 15229,
+  "cutline_mean": 0.07,
+  "cutline_p95": 0.0,
+  "edge_n_mean": 2.67,
+  "edge_n_p95": 5.3,
+  "edge_s_mean": 2.12,
+  "edge_s_p95": 6.29,
+  "edge_e_mean": 1.9,
+  "edge_e_p95": 3.46,
+  "edge_w_mean": 1.94,
+  "edge_w_p95": 4.23,
+  "edge_mean": 2.16,
+  "pass": true
+ },
+ "gsd": {
+  "imagery_gsd_m": 0.3,
+  "finest_level": 13,
+  "finest_spacing_m": 0.3125,
+  "pass": true
+ },
+ "size": {
+  "bytes": 2301903071,
+  "gb": 2.302,
+  "by_dir_mb": {
+   ".": 19.9,
+   "b": 1.2,
+   "c": 1056.3,
+   "h": 112.4,
+   "m": 1106.8,
+   "r": 0.6,
+   "v": 4.7
+  },
+  "pass": true
+ }
+}

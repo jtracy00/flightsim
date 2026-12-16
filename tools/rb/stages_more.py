@@ -1,0 +1,123 @@
+"""Build stages after the terrain and imagery bake: lidar, vegetation, buildings, airfields, roads, finalize."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import discover, roads
+from .spec import ROOT_DIR, Region
+
+PY = [sys.executable, "-I"]
+
+
+def plan_of(r: Region) -> dict:
+    p = discover.builds_dir(r.slug) / "plan.json"
+    if not p.exists():
+        return discover.plan(r, quiet=True)
+    return json.loads(p.read_text())
+
+
+def run(cmd: list[str]) -> None:
+    print("  $ " + " ".join(str(c) for c in cmd[1:]), flush=True)
+    res = subprocess.run(cmd, cwd=ROOT_DIR)
+    if res.returncode:
+        raise RuntimeError(f"{cmd[2]} exited {res.returncode}")
+
+
+def st_lidar(r: Region) -> dict:
+    p = plan_of(r)
+    lid = p.get("lidar", {})
+    if not lid.get("use"):
+        return {"skipped": "no 3DEP lidar covers the region (trees fall back to imagery, WORKPLAN 4.6)"}
+    chm = float(lid.get("chm_res_m") or 1.0)
+    dens = float(lid.get("density") or 0)
+    cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", "4", "--chm-res", str(chm)]
+    if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
+        cmd += ["--ept-res", str(round(chm / 1.5, 3))]
+    t = time.time()
+    run(cmd)
+    log = json.loads((ROOT_DIR / "cache" / r.slug / "lidar" / "tiles.json").read_text())
+    errs = {k: v["error"][:120] for k, v in log.items() if v.get("error")}
+    return {"tiles": len(log), "datasets": sorted({v["dataset"] for v in log.values() if v.get("dataset")}),
+            "chm_res_m": chm, "errors": errs, "seconds": round(time.time() - t)}
+
+
+def st_veg(r: Region) -> dict:
+    run(PY + ["tools/veg_tiles.py", r.slug])
+    import region as reg
+    return {"tiles": len(reg.load(r.slug)["layers"]["veg"]["tiles"])}
+
+
+def st_buildings(r: Region) -> dict:
+    if not any((ROOT_DIR / "cache" / r.slug / "lidar").glob("*_ndsm.tif")):
+        return {"skipped": "no lidar tiles"}
+    run(PY + ["tools/buildings_tiles.py", r.slug])
+    import region as reg
+    t = reg.load(r.slug)["layers"]["buildings"]["tiles"]
+    return {"tiles": len(t), "buildings": sum(t.values())}
+
+
+def st_airfields(r: Region) -> dict:
+    p = plan_of(r)
+    z = ROOT_DIR / p["faa"]["zip"]
+    run(PY + ["tools/airfields.py", r.slug, str(z)])
+    d = json.loads((ROOT_DIR / "regions" / r.slug / "airfield.json").read_text())
+    return {"cycle": p["faa"]["cycle"], "runways": len(d["runways"]), "airports": len({x["airport"] for x in d["runways"]})}
+
+
+def st_roads(r: Region) -> dict:
+    p = plan_of(r)
+    zips = roads.fetch(r, p["tiger"])
+    return roads.bake(r, zips)
+
+
+def st_finalize(r: Region) -> dict:
+    """Region fields and sources in the manifest, then seal and verify."""
+    import region as reg
+    from . import build
+    p = plan_of(r)
+    st = build.load_state(r.slug)
+    sel = json.loads((discover.builds_dir(r.slug) / "imagery_selection.json").read_text())
+    reg.set_fields(r.slug, region={"id": r.id, "title": r.title, "lat": r.lat, "lon": r.lon, "radius_mi": r.radius_mi,
+                                                 "radius_m": round(r.radius_m, 1), "half_m": r.half, "area_sqmi": round(r.area_sqmi, 1),
+                                                 "ecoregion": p.get("ecoregion", {})})
+    today = time.strftime("%Y-%m-%d")
+    reg.add_source(r.slug, {"name": f"USDA NAIP {sel['primary']} ({sel['gsd_m']} m, {len(sel['quads'])} quarter-quads)",
+                            "url": "https://planetarycomputer.microsoft.com/dataset/naip", "licence": "public domain (USDA FSA)",
+                            "via": "Microsoft Planetary Computer render API (server-side crop, JPEG q90); host only, licensor USDA FSA "
+                                   "(the catalog's 'proprietary' tag means 'see licensor'); fallback host: USGS TNM NAIP ImageServer",
+                            "flown": sel["dates"], "fetched": st.get("fetch_imagery", {}).get("at", today)[:10],
+                            "used_for": "colour and material tiles c/, m/ (levels 5-13 inside the region)"})
+    reg.add_source(r.slug, {"name": "USDA NAIP (USGS TNM ImageServer)", "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+                            "licence": "public domain (USDA FSA)", "used_for": "surroundings colour (10 m, 40 m)"})
+    reg.add_source(r.slug, {"name": "USGS 3DEP elevation", "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+                            "licence": "public domain (USGS)", "projects": p.get("dem", {}).get("projects", []),
+                            "fetched": st.get("fetch_elevation", {}).get("at", today)[:10],
+                            "used_for": "height tiles h/: region at 1.25 m from the 1 m DEM (LERC 1 cm), surroundings at 10, 40, 160 m"})
+    lid = st.get("lidar", {}).get("result", {})
+    if lid.get("datasets"):
+        reg.add_source(r.slug, {"name": "USGS 3DEP lidar point clouds (EPT)", "url": "https://registry.opendata.aws/usgs-lidar/",
+                                "licence": "public domain (USGS)", "projects": lid["datasets"],
+                                "used_for": "building detection b/, canopy heights (cache)"})
+    reg.add_source(r.slug, {"name": f"FAA NASR airport data (cycle {p['faa']['cycle']})", "url": p["faa"]["url"],
+                            "licence": "public domain (FAA)", "used_for": "airfield.json runways"})
+    reg.add_source(r.slug, {"name": f"Census TIGER/Line {p['tiger']['year']} roads", "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html",
+                            "licence": "public domain (US Census Bureau)", "counties": [c["county"] for c in p["tiger"]["counties"]],
+                            "used_for": "road centrelines r/"})
+    m = reg.load(r.slug)
+    m["sources"] = [s for s in m.get("sources", []) if s.get("name") != "FAA NASR airport data (26_Nov_2026_APT_CSV.zip)"]
+    reg.save(r.slug, m)
+    reg.seal(r.slug)
+    problems = reg.verify(r.slug)
+    if problems:
+        raise RuntimeError("verify: " + "; ".join(problems[:10]))
+    m = reg.load(r.slug)
+    return {"files": m["stats"]["total"]["files"] if "total" in m["stats"] else sum(v["files"] for v in m["stats"].values()),
+            "bytes": sum(v["bytes"] for v in m["stats"].values() if isinstance(v, dict) and "bytes" in v)}
+
+
+STAGES = [("lidar", st_lidar), ("veg", st_veg), ("buildings", st_buildings), ("airfields", st_airfields),
+          ("roads", st_roads), ("finalize", st_finalize)]

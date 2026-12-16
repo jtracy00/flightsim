@@ -278,6 +278,15 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 - **Validate**: run `plan` for R1–R5.
 - **Done when**: each plan matches a manual check on the USGS/USDA viewers (years, resolutions, lidar
   coverage) and takes under 30 s.
+- **Status (2026-12-15): done.** `tools/region.py plan <slug|all>` (`tools/rb/discover.py`, regions in
+  `tools/regions.json`): NAIP years/resolution/cover (Planetary Computer STAC), 1 m DEM tiles and projects (TNM),
+  3DEP EPT lidar projects with year, density and cover (plus newer LAZ-only projects), FAA airports in and near the
+  region (current NASR cycle), EPA L3/L4 ecoregion, TIGER counties, NGS survey marks, and a size/time estimate from
+  measured rates. Writes `cache/builds/<slug>/plan.json`. R1–R5 plan in 4–11 s each (network). Spot-checked against
+  the services: pax 2023 0.3 m NAIP, 1 m DEM from MD_4County_D24 (2024), Sandy 2014 lidar 5.6 pts/m²; boulder 2023
+  0.3 m, DRCOG 2020 lidar 21.6 pts/m²; story 0.6 m (Iowa is flown at 0.6 m); luke 2023/2025 0.3 m; baltimore 2023
+  0.3 m. Not done: a side-by-side check on the USGS/USDA web viewers by eye. Zone-straddling boxes are not refused
+  yet (none of R1–R5 straddles; the box is projected into the centre's zone).
 
 ### 2.2 Imagery at native resolution everywhere in the region
 - **Do**: fetch NAIP at its native resolution over the whole region (not 2.5 m). Evaluate two sources and
@@ -290,6 +299,26 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   (c) visual: 1500 m and 300 m top-down shots over the worst seam.
 - **Done when**: finest colour level is the source resolution (L13 = 0.31 m when NAIP is 0.3 m, L12 =
   0.625 m when 0.6 m) across 100% of the region; seam ΔE < 3; no visible seams at 300 m.
+- **Status (2026-12-15): done for pax.** The download was the problem (the original plan fetched 20–38 GB of
+  source GeoTIFFs per region, about an hour). Now each NAIP quarter-quad is cropped server-side onto our UTM tile
+  grid and JPEG-compressed by Microsoft Planetary Computer's render API (same public-domain USDA imagery; Microsoft
+  hosts it): 0.85–0.96 GB per region in 3.6–4 min with 16 requests in flight (the USGS NAIP ImageServer, also
+  tested, managed ~1/5 of that). RGB at 0.3125 m, NIR at 0.625 m, in 625 m chunks cached per quad
+  (`cache/sources/naip/pc/`), so overlapping regions share them. Selection: finest, then newest year among years
+  covering ≥ 90 % of the best cover, gaps filled per cell from other years. Mosaic: feathered (40 m) nearest-
+  centroid cutlines inside shrunk footprints; per-quad gains from overlaps (log least squares); per-band tone curves
+  matched to the USGS 10 m surroundings (keeps the water rule and colour look calibrated, removes the edge step); haze
+  field calibrated at 2.5 m (see below). Bake: level-10 blocks in 4 worker processes (~0.8 GB each), tiles L13→L10
+  per block, L9–L5 composited from a 2.5 m raster inside the surroundings, WebP effort 2 (2.5× faster than 4 for
+  4–5 % larger files). pax: 1,024 blocks in 21 min alone (35 min while lidar ran beside it).
+  Validation (`region.py validate pax`): GSD: finest level 13 (0.3125 m) for 0.3 m imagery, 100 % of the box;
+  seams on the same ground: cutlines ΔE2000 0.07 mean over 15,229 30 m cells (quads of one flight are cut from one
+  state mosaic); region edge vs surroundings ΔE 2.2 mean (target < 3) before the 600 m blend. Found and fixed on the
+  way: the year rule had picked 2021 0.6 m over 2023 0.3 m (cover tolerance); 2021's raw NIR made pavement read as
+  water; the haze field measured on the 10 m ring was 2–3× too strong (greens went blue-grey).
+  Not met yet: the 300 m look at full sharpness — the renderer draws imagery one level coarser than each patch,
+  and patches far from the camera are coarse, so at 400 m the ground shows 1–2 m imagery although 0.3 m tiles
+  exist. That is Phase 3.1 (uniform levels), not data.
 
 ### 2.3 Elevation
 - **Do**: 3DEP 1 m DEM over the region (fallback 1/3 arc-second where 1 m is missing, recorded in the
@@ -299,6 +328,15 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   a hillside and a road cut.
 - **Done when**: benchmark error < 0.5 m RMS where 1 m DEM exists; no tile-edge cracks or steps in the
   hillshade; roads don't climb over culverts that aren't there.
+- **Status (2026-12-15): done for pax.** 3DEP 1 m DEM through the 3DEPElevation ImageServer as LERC with a 1 cm
+  tolerance (~0.43 bytes per sample; decoded by the `lerc` package), resampled to 1.25 m on an absolute UTM grid in
+  5 km chunks (`cache/sources/3dep/`), 25 chunks in 78 s; the outer 600 m blends into the 10 m surroundings; height
+  tiles to level 11 (1.25 m). Validation: NGS marks with NAVD 88 heights in the box, scored on marks with surveyed
+  (not map-scaled) positions that sit on the ground: 72 marks, RMS 0.25 m, median 0.00 m, p95 0.26 m (all 132
+  marks incl. map-scaled positions and piers: 0.93 m). Tile check: every corner sample of all 4,096 level-11 tiles
+  against the source raster, max error 0.0157 m (the 1/64 m quantisation), 0 mismatches on shared tile edges. Not
+  done: the 2 m / 8 m hillside shots (pax is flat; boulder will show it). Known limit: negative heights are clamped
+  to 0 (fine for R1–R5, wrong for Death Valley or the Salton Sea).
 
 ### 2.4 Lidar products
 - **Do**: from the newest 3DEP EPT covering the region: CHM and nDSM at 0.5 m (1 m if density < 4 pts/m²),
@@ -310,6 +348,14 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   3.2 m).
 - **Done when**: tree-height error < 1.5 m RMS, building-height error < 1 m RMS; regions without lidar are
   flagged in the plan and fall back (4.6).
+- **Status (2026-12-15): built for pax; the hand checks are open.** `lidar_tiles.py` now works on regions: per
+  level-9 tile it picks the EPT project with full cover, then cover to 10 %, then year (flight year = the earliest
+  year in the name); CHM at 0.5 m where the project has ≥ 4 pts/m² (else 1 m), nDSM at 1 m, and per-cell vegetation
+  return statistics (count, mean, stdev of height above ground) for Phase 4. Dense projects are read only to
+  ~9 pts/m² (EPT octree resolution), which brings boulder from ~106 to ~44 min estimated. pax: 156 land tiles
+  (open water skipped; the land test was inverted — WebP drops an all-water alpha) from Sandy 2014 and Calvert
+  2011, 42 min with the imagery bake running beside it. Not done: the 30-tree and 20-building hand checks; the
+  newer LAZ-only projects (e.g. baltimore) are listed by the plan but not read yet.
 
 ### 2.5 Masks at native resolution
 - **Do**: water, material (asphalt/concrete/grass/soil/forest) and vegetation masks from NAIP at its
@@ -317,6 +363,10 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   tall + green = canopy, low + green = grass).
 - **Validate**: confusion matrix against 300 hand-labelled points per region (labelled from the 0.3 m photo).
 - **Done when**: overall accuracy >= 90%, water >= 97%, asphalt vs concrete >= 85%.
+- **Status (2026-12-15): native resolution done; accuracy not measured.** Water (alpha of the colour tiles) and the
+  four material channels are classified at every level from 0.3 m (L13) to 2.5 m (L10); pax water share matches the
+  Phase 1 world (40.0 % vs 40.6 % over the base) with pavement no longer read as water. Lidar-assisted classes and
+  the 300-point confusion matrix are still to do.
 
 ### 2.6 Roads (vectors)
 - **Do**: Census TIGER/Line roads (public domain): centrelines with road class; widths from class,
@@ -324,6 +374,10 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   off roads.
 - **Validate**: overlay on NAIP for 5 sample areas per region; measure centreline offset.
 - **Done when**: median offset < 2 m, 95th percentile < 5 m; widths within 1 m on 90% of sampled segments.
+- **Status (2026-12-15): centrelines done; offset and width checks open.** TIGER/Line 2025 roads per county
+  (`tools/rb/roads.py`, pyshp), clipped per level-9 tile into `regions/<slug>/r/` with class and a typical width per
+  MAF/TIGER class; manifest layer `roads` (the runtime ignores it until Phase 6). pax: 2,696 segments in 181 tiles,
+  3 s. Width refinement against the asphalt mask and the 5-area overlay check are not done.
 
 ### 2.7 Buildings
 - **Do**: the existing lidar detector, run on native-resolution NDVI (today 2.5 m) and the TIGER road
@@ -332,11 +386,18 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 - **Validate**: precision/recall against 200 hand-traced footprints per region; IoU per matched building.
 - **Done when**: precision >= 0.9, recall >= 0.85 (for buildings that exist in the lidar year), median IoU
   >= 0.75; no buildings on roads or in water.
+- **Status (2026-12-15): runs on regions; accuracy not measured.** The detector now takes NDVI from the region's
+  own 1.25 m RGBN (was 2.5 m). pax: 12,722 buildings in 156 tiles, 2 min. Not done: the TIGER road filter, the
+  old-lidar flag in the manifest, and the precision/recall check against hand-traced footprints. Note pax lidar is
+  2011/2014, so newer buildings are missing.
 
 ### 2.8 Airfields
 - **Do**: fetch the current FAA NASR APT cycle at build time (no path to `~/Documents/UE`).
 - **Done when**: every public paved runway in the region and surroundings is drawn with correct ends and
   width (spot-check 5 against the FAA diagram).
+- **Status (2026-12-15): done.** The plan stage downloads the current NASR APT cycle (11/26/2026) from the FAA
+  APRA API; `airfields.py` reads it (no UE path). pax: 65 paved runways at 46 airports within 120 km. The 5-runway
+  diagram spot check is not done.
 
 ### 2.9 Surroundings
 - **Do**: coarse height (10 m, then 30 m, then 90 m) and imagery (10 m, then 30 m) out to ~150 km, blended
@@ -344,6 +405,10 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 - **Validate**: 1500 m and 5000 m shots looking out of the region; a flight across the region boundary.
 - **Done when**: no visible line at the region edge from 1500 m; no height step > 0.5 m at the boundary;
   surroundings add < 300 MB.
+- **Status (2026-12-15): done (pax).** Heights at 160/40/10 m (LERC) out to ±164 km and imagery at 40/10 m (USGS
+  NAIP ImageServer, the only part of a build still on that slower service: ~6 min with 6 requests in flight, run
+  beside the other downloads) out to ±164 km; the region blends into them over 600 m. Zone edges are not handled
+  (surroundings that cross a zone are projected into the centre's zone, which distorts slowly with distance).
 
 ### 2.10 Build, cache and verify (gate)
 - **Do**: `region.py build` runs all stages, resumes after interruption, writes the manifest, picks the

@@ -1,0 +1,48 @@
+{
+ "_doc": "Region specs for tools/region.py plan|build. radius_mi <= 5.64 (100 sq mi). WORKPLAN.md 'Test regions'.",
+ "regions": {
+  "pax": {
+   "id": "R1",
+   "title": "NAS Patuxent River (KNHK), MD",
+   "lat": 38.286,
+   "lon": -76.412,
+   "radius_mi": 5.6
+  },
+  "boulder": {
+   "id": "R2",
+   "title": "Boulder and the Flatirons, CO",
+   "lat": 39.995,
+   "lon": -105.28,
+   "radius_mi": 5.6
+  },
+  "story": {
+   "id": "R3",
+   "title": "Story County farmland, IA",
+   "lat": 42.13,
+   "lon": -93.56,
+   "radius_mi": 5.6
+  },
+  "luke": {
+   "id": "R4",
+   "title": "Luke AFB and west Phoenix, AZ",
+   "lat": 33.535,
+   "lon": -112.383,
+   "radius_mi": 5.6
+  },
+  "baltimore": {
+   "id": "R5",
+   "title": "Downtown Baltimore, MD",
+   "lat": 39.287,
+   "lon": -76.612,
+   "radius_mi": 5.6
+  },
+  "pax_north": {
+   "id": "T1",
+   "title": "Patuxent River north (overlap test with pax)",
+   "lat": 38.36,
+   "lon": -76.43,
+   "radius_mi": 3.0,
+   "note": "WORKPLAN 2.10 overlap test: about half of its square lies inside pax"
+  }
+ }
+}

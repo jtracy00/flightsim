@@ -1,0 +1,559 @@
+"""NAIP at native resolution (WORKPLAN 2.2): catalogue, fetch, mosaic with colour balance, bake colour and mask tiles.
+
+Fetch: Microsoft Planetary Computer's render API (TiTiler) crops one NAIP quarter-quad item at a time
+straight onto our UTM grid and compresses it server-side. One request per (quad, chunk): a 625 m chunk on a
+fixed UTM grid (2000 x 2000 px at 0.3125 m, the level-13 grid; the API's size cap is 2048), RGB as JPEG q90;
+NIR as a 1000 x 1000 single-band JPEG at 0.625 m (masks don't need more). That is ~0.2 bytes per pixel instead
+of ~4 for the source GeoTIFFs, and the service renders ~15 Mpx/s with 16 requests in flight (the USGS NAIP
+ImageServer manages ~1-5). Chunks are cached per quad (cache/sources/naip/pc/EPSG/<quad>/...), so overlapping
+regions share them.
+
+Each quad is fetched alone (LockRaster), so the mosaic is ours: every pixel takes the quad whose footprint
+centre is nearest (cutlines run down the middle of the overlaps), with per-quad, per-band gains solved from the
+overlaps in linear light and a feather across each cutline.
+"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+from . import net
+from .spec import ROOT, ROOT_DIR, Region
+
+STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
+PC_DATA = "https://planetarycomputer.microsoft.com/api/data/v1/item/crop"
+CHUNK_M = 625.0
+RGB_RES = ROOT / 2 ** 13 / 256          # 0.3125 m
+NIR_RES = 2 * RGB_RES                   # 0.625 m
+JPEG_Q = 90
+WORKERS = 16
+
+
+def cache_root(epsg: int) -> Path:
+    return net.SOURCES / "naip" / "pc" / f"EPSG{epsg}"
+
+
+# ------------------------------------------------------------------ catalogue and choice
+def catalog(r: Region, margin: float = 200.0) -> list[dict]:
+    """NAIP quarter-quad items (Planetary Computer STAC) intersecting the baked square; footprints in the region CRS."""
+    import shapely
+    from pyproj import Transformer
+    from shapely.geometry import shape
+    from shapely.ops import transform
+    box = r.box_polygon_lonlat(margin)
+    body = {"collections": ["naip"], "intersects": shapely.geometry.mapping(box), "limit": 500}
+    feats, url = [], STAC
+    for _ in range(20):
+        d = net.post_json(url, body, timeout=120)
+        feats += d["features"]
+        nxt = next((l for l in d.get("links", []) if l.get("rel") == "next"), None)
+        if not nxt:
+            break
+        body, url = nxt.get("body", body), nxt.get("href", url)
+    to_utm = Transformer.from_crs(4326, r.epsg, always_xy=True).transform
+    out = []
+    for f in feats:
+        p = f["properties"]
+        m = re.search(r"m_(\d{7})_(ne|nw|se|sw)", f["id"])
+        dm = re.search(r"_(\d{8})(?:_|$)", f["id"])
+        out.append({"oid": f["id"], "name": f["id"], "year": int(p.get("naip:year") or p["datetime"][:4]),
+                    "gsd": float(p.get("gsd", 1.0)), "state": p.get("naip:state", ""),
+                    "date": dm.group(1) if dm else p["datetime"][:10].replace("-", ""),
+                    "cell": m.group(0) if m else f["id"], "footprint": transform(to_utm, shape(f["geometry"])).buffer(0)})
+    return out
+
+
+def choose(r: Region, cat: list[dict]) -> dict:
+    """Primary year: among the years covering (nearly) as much of the square as any year, the finest resolution,
+    then the newest. Each quad cell then takes the primary year's quad, else the finest/closest-year one."""
+    import shapely
+    box = shapely.box(*r.box_utm())
+    years: dict[int, list] = {}
+    for q in cat:
+        years.setdefault(q["year"], []).append(q)
+    info = []
+    for y, qs in years.items():
+        u = shapely.union_all([q["footprint"] for q in qs])
+        info.append({"year": y, "gsd": min(q["gsd"] for q in qs), "cover": u.intersection(box).area / box.area, "quads": len(qs)})
+    if not info:
+        return {"years": [], "quads": [], "cover": 0.0, "gsd_m": None, "primary": None}
+    best_cover = max(i["cover"] for i in info)
+    # finest, then newest, among years covering at least 90% of the best cover: older years often have extra
+    # offshore quads (pax: 2023 0.3 m 86.1% vs 2018 88.4%), and cells the primary year lacks are filled from others
+    primary = min((i for i in info if i["cover"] >= 0.9 * best_cover), key=lambda i: (i["gsd"], -i["year"]))["year"]
+    by_cell: dict[str, dict] = {}
+    for q in sorted(cat, key=lambda q: (q["year"] != primary, q["gsd"], abs(q["year"] - primary), -int(q["date"]))):
+        by_cell.setdefault(q["cell"], q)
+    quads = [q for q in by_cell.values() if q["footprint"].intersects(box)]
+    have = shapely.union_all([q["footprint"] for q in quads]).intersection(box).area / box.area if quads else 0.0
+    area: dict[float, float] = {}
+    for q in quads:
+        area[q["gsd"]] = area.get(q["gsd"], 0) + q["footprint"].intersection(box).area
+    gsd = max(area, key=area.get)
+    return {"years": sorted(({**i, "cover": round(i["cover"], 4)} for i in info), key=lambda i: -i["year"]),
+            "primary": primary, "quads": sorted(quads, key=lambda q: q["name"]), "cover": round(have, 4), "gsd_m": gsd,
+            "finest_level": 13 if gsd <= 0.35 else 12, "dates": sorted({q["date"] for q in quads})}
+
+
+# ------------------------------------------------------------------ chunk grid
+def chunks_for(r: Region, quads: list[dict], margin: float = 40.0) -> list[tuple[dict, int, int]]:
+    """(quad, cx, cy) jobs: absolute 1250 m UTM chunks in the square (+ margin) that the quad's footprint covers."""
+    import shapely
+    x0, y0, x1, y1 = r.box_utm(margin)
+    jobs = []
+    for cy in range(math.floor(y0 / CHUNK_M), math.ceil(y1 / CHUNK_M)):
+        for cx in range(math.floor(x0 / CHUNK_M), math.ceil(x1 / CHUNK_M)):
+            cb = shapely.box(cx * CHUNK_M, cy * CHUNK_M, (cx + 1) * CHUNK_M, (cy + 1) * CHUNK_M)
+            for q in quads:
+                if q["footprint"].buffer(-5).intersects(cb):
+                    jobs.append((q, cx, cy))
+    return jobs
+
+
+def chunk_paths(epsg: int, q: dict, cx: int, cy: int) -> tuple[Path, Path]:
+    d = cache_root(epsg) / q["name"]
+    return d / f"rgb_{cx}_{cy}.jpg", d / f"nir_{cx}_{cy}.jpg"
+
+
+def _export(epsg: int, item: str, cx: int, cy: int, res: float, bands: str) -> bytes:
+    n = int(round(CHUNK_M / res))
+    x0, y0 = cx * CHUNK_M, cy * CHUNK_M
+    url = f"{PC_DATA}/{x0:.3f},{y0:.3f},{x0 + CHUNK_M:.3f},{y0 + CHUNK_M:.3f}/{n}x{n}.jpg"
+    p = {"collection": "naip", "item": item, "assets": "image", "asset_bidx": f"image|{bands}",
+         "coord_crs": f"EPSG:{epsg}", "dst_crs": f"EPSG:{epsg}", "resampling": "bilinear", "quality": JPEG_Q}
+
+    def f():
+        rr = net.session().get(url, params=p, timeout=300)
+        rr.raise_for_status()
+        if not rr.content.startswith(b"\xff\xd8"):
+            raise IOError(f"not a JPEG: {rr.content[:160]!r}")
+        return rr.content
+    return net.retry(f, 6, f"naip {item[-30:]} {cx},{cy} {bands}")
+
+
+def fetch(r: Region, sel: dict, workers: int = WORKERS) -> dict:
+    jobs = chunks_for(r, sel["quads"])
+    todo = []
+    for q, cx, cy in jobs:
+        prgb, pnir = chunk_paths(r.epsg, q, cx, cy)
+        if not prgb.exists():
+            todo.append((q, cx, cy, "1,2,3", RGB_RES, prgb))
+        if not pnir.exists():
+            todo.append((q, cx, cy, "4", NIR_RES, pnir))
+    print(f"imagery: {len(sel['quads'])} quads, {len(jobs)} quad-chunks, {len(todo)} requests to make ({workers} at a time)", flush=True)
+    t0, nbytes = time.time(), [0]
+
+    failed = []
+
+    def one(job):
+        q, cx, cy, bands, res, path = job
+        try:
+            data = _export(r.epsg, q["oid"], cx, cy, res, bands)
+        except Exception as e:  # noqa: BLE001 - a chunk the server keeps refusing: logged, the mosaic fills it
+            failed.append({"quad": q["name"], "chunk": [cx, cy], "bands": bands, "error": str(e)[:200]})
+            return 0
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return len(data)
+
+    with ThreadPoolExecutor(workers) as ex:
+        for k, n in enumerate(ex.map(one, todo)):
+            nbytes[0] += n
+            if k % 20 == 19 or k == len(todo) - 1:
+                el = time.time() - t0
+                print(f"  {k + 1}/{len(todo)}  {nbytes[0] / 1e6:.0f} MB  {el / 60:.1f} min  "
+                      f"(eta {el / (k + 1) * (len(todo) - k - 1) / 60:.0f} min)", flush=True)
+    total = sum(p.stat().st_size for q, cx, cy in jobs for p in chunk_paths(r.epsg, q, cx, cy) if p.exists())
+    return {"requests": len(todo), "seconds": round(time.time() - t0), "bytes_new": nbytes[0], "bytes_total": total,
+            "quad_chunks": len(jobs), "failed": failed}
+
+
+# ------------------------------------------------------------------ mosaic analysis (coarse)
+COARSE = 2.5                      # metres, for gains and the haze field
+SHRINK_M = 15.0                   # footprint edges are resampling/JPEG fringes: not used
+FEATHER_M = 40.0                  # cutline feather width
+
+
+def srgb_to_lin(v):
+    v = np.asarray(v, np.float32) / 255.0
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def lin_to_srgb(l):
+    l = np.clip(l, 0.0, 1.0)
+    v = np.where(l <= 0.0031308, l * 12.92, 1.055 * np.power(l, 1 / 2.4) - 0.055)
+    return np.clip(np.round(v * 255.0), 0, 255).astype(np.uint8)
+
+
+def read_chunk(epsg: int, q: dict, cx: int, cy: int, scale: int = 1) -> np.ndarray | None:
+    """RGBN uint8 of one quad chunk at 0.3125 m x scale (scale 1, 2, 4, 8; JPEG draft decoding for speed)."""
+    from PIL import Image
+    prgb, pnir = chunk_paths(epsg, q, cx, cy)
+    if not prgb.exists():
+        return None
+    n = int(round(CHUNK_M / RGB_RES)) // scale
+    im = Image.open(prgb)
+    if scale > 1:
+        im.draft("RGB", (n, n))
+    rgb = np.asarray(im.convert("RGB").resize((n, n), Image.BOX) if im.size != (n, n) else im.convert("RGB"))
+    if not pnir.exists():                      # NIR refused by the server: green as a stand-in (no water/veg cue)
+        out = np.empty((n, n, 4), np.uint8)
+        out[..., :3] = rgb
+        out[..., 3] = rgb[..., 1]
+        return out
+    nim = Image.open(pnir)
+    if scale > 2:
+        nim.draft("L", (n, n))
+    nim = nim.convert("L")
+    nir = np.asarray(nim.resize((n, n), Image.BILINEAR if nim.size[0] < n else Image.BOX) if nim.size != (n, n) else nim)
+    out = np.empty((n, n, 4), np.uint8)
+    out[..., :3] = rgb
+    out[..., 3] = nir
+    return out
+
+
+def analyse(r: Region, sel: dict) -> dict:
+    """Per-quad, per-band gains (linear light) that make overlapping quads agree, plus each quad's centroid."""
+    import shapely
+    from webtiles import water_mask
+    quads = sel["quads"]
+    scale = int(round(COARSE / RGB_RES))           # 8
+    nc = int(round(CHUNK_M / COARSE))               # 500 px per chunk
+    jobs = chunks_for(r, quads)
+    # coarse rasters per quad on the absolute 2.5 m grid, as dict of chunk arrays
+    coarse: dict[str, dict] = {q["name"]: {} for q in quads}
+    for q, cx, cy in jobs:
+        a = read_chunk(r.epsg, q, cx, cy, scale)
+        if a is not None:
+            coarse[q["name"]][(cx, cy)] = a
+    inner = {q["name"]: q["footprint"].buffer(-SHRINK_M) for q in quads}
+    pairs = []
+    for ia, qa in enumerate(quads):
+        for ib in range(ia + 1, len(quads)):
+            qb = quads[ib]
+            ov = inner[qa["name"]].intersection(inner[qb["name"]])
+            if ov.is_empty or ov.area < 200 * 200:
+                continue
+            sa, sb, cnt = np.zeros(3), np.zeros(3), 0
+            for (cx, cy), A in coarse[qa["name"]].items():
+                B = coarse[qb["name"]].get((cx, cy))
+                if B is None:
+                    continue
+                cb = shapely.box(cx * CHUNK_M, cy * CHUNK_M, (cx + 1) * CHUNK_M, (cy + 1) * CHUNK_M)
+                part = ov.intersection(cb)
+                if part.is_empty:
+                    continue
+                from rasterio.features import geometry_mask
+                from rasterio.transform import from_origin
+                tr = from_origin(cx * CHUNK_M, (cy + 1) * CHUNK_M, COARSE, COARSE)
+                m = geometry_mask([part], (nc, nc), tr, invert=True)
+                m &= (A[..., :3].max(-1) > 0) & (B[..., :3].max(-1) > 0)
+                m &= (water_mask(A) < 0.3) & (water_mask(B) < 0.3)
+                if m.sum() < 50:
+                    continue
+                sa += srgb_to_lin(A[..., :3][m]).sum(0)
+                sb += srgb_to_lin(B[..., :3][m]).sum(0)
+                cnt += int(m.sum())
+            if cnt > 500:
+                pairs.append((ia, ib, sa / cnt, sb / cnt, cnt))
+    nq = len(quads)
+    gains = np.ones((nq, 3))
+    lam = 0.05
+    for b in range(3):
+        rows, rhs = [], []
+        for ia, ib, ma, mb, cnt in pairs:
+            w = math.sqrt(cnt / 1000)
+            row = np.zeros(nq)
+            row[ia], row[ib] = w, -w
+            rows.append(row)
+            rhs.append(w * (math.log(mb[b]) - math.log(ma[b])))
+        for k in range(nq):
+            row = np.zeros(nq)
+            row[k] = lam
+            rows.append(row)
+            rhs.append(0.0)
+        if rows:
+            x, *_ = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)
+            gains[:, b] = np.exp(x)
+    before = [float(np.abs(np.log(mb / ma)).mean()) for _, _, ma, mb, _ in pairs]
+    after = [float(np.abs(np.log(mb * gains[ib] / (ma * gains[ia]))).mean()) for ia, ib, ma, mb, _ in pairs]
+    out = {"quads": [q["name"] for q in quads], "gains": gains.round(5).tolist(),
+           "centroids": [list(q["footprint"].centroid.coords[0]) for q in quads],
+           "pairs": len(pairs), "overlap_log_diff_before": round(float(np.mean(before)), 4) if before else 0,
+           "overlap_log_diff_after": round(float(np.mean(after)), 4) if after else 0}
+    out.update(match_surroundings(r, quads, coarse, gains))
+    return out
+
+
+def match_surroundings(r: Region, quads: list, coarse: dict, gains: np.ndarray) -> dict:
+    """Per-band tone curves (256-entry LUTs, RGB and NIR) that map the fetched imagery onto the 10 m surroundings
+    ring at the same places. Planetary Computer serves NAIP's raw values while the USGS ImageServer (surroundings,
+    and every look and threshold tuned so far: water rule, dehaze, materials) serves a stretched rendering of the
+    same flights; quantile matching on co-located 10 m cells recovers that rendering and leaves no tone step at
+    the region edge. Monotone by construction."""
+    d = ROOT_DIR / "cache" / r.slug
+    meta = json.loads((d / "colour_s10.json").read_text())
+    R = np.memmap(d / "colour_s10.raw", dtype=np.uint8, mode="r", shape=(meta["n"], meta["n"], 4))
+    names = [q["name"] for q in quads]
+    xs, ys = [], []
+    for qi, q in enumerate(quads):
+        for (cx, cy), A in coarse[q["name"]].items():
+            x0, y1 = cx * CHUNK_M, (cy + 1) * CHUNK_M
+            ox = int(round(((-x0) % 10) / COARSE))
+            oy = int(round((y1 % 10) / COARSE))
+            k = int(round(10 / COARSE))
+            nbx, nby = (A.shape[1] - ox) // k, (A.shape[0] - oy) // k
+            if nbx <= 0 or nby <= 0:
+                continue
+            B = A[oy:oy + nby * k, ox:ox + nbx * k].astype(np.float32)
+            valid = (B[..., :3].max(-1) > 0).reshape(nby, k, nbx, k).all(axis=(1, 3))
+            # apply the per-quad gains (linear light, RGB) before matching, as the bake will
+            for b in range(3):
+                B[..., b] = lin_to_srgb(srgb_to_lin(B[..., b]) * gains[qi, b]).astype(np.float32)
+            M = B.reshape(nby, k, nbx, k, 4).mean(axis=(1, 3))
+            X = x0 + ox * COARSE + (np.arange(nbx) + 0.5) * 10 - r.centre[0]
+            Y = y1 - oy * COARSE - (np.arange(nby) + 0.5) * 10 - r.centre[1]
+            col = np.floor((X + meta["half"]) / 10).astype(int)
+            row = np.floor((meta["half"] - Y) / 10).astype(int)
+            inside = (np.abs(X) < r.half - 50)[None, :] & (np.abs(Y) < r.half - 50)[:, None] & valid
+            if not inside.any():
+                continue
+            rr, cc = np.nonzero(inside)
+            S = np.asarray(R[row.min():row.max() + 1, col.min():col.max() + 1])
+            sv = S[row[rr] - row.min(), col[cc] - col.min()]
+            ok = sv[:, :3].max(-1) > 0
+            xs.append(M[rr, cc][ok])
+            ys.append(sv[ok].astype(np.float32))
+    if not xs:
+        return {"tone_lut": [list(range(256))] * 4, "tone_samples": 0}
+    X = np.concatenate(xs)
+    Y = np.concatenate(ys)
+    if len(X) > 400000:
+        sub = np.random.default_rng(0).choice(len(X), 400000, replace=False)
+        X, Y = X[sub], Y[sub]
+    qs = np.linspace(0.2, 99.8, 200)
+    luts, summary = [], {}
+    v = np.arange(256)
+    for b in range(4):
+        xq = np.percentile(X[:, b], qs)
+        yq = np.percentile(Y[:, b], qs)
+        xq = np.maximum.accumulate(xq + np.arange(len(xq)) * 1e-6)   # strictly increasing for interp
+        lut = np.interp(v, xq, yq)
+        # beyond the matched range: continue with the end slopes, clipped
+        lo_s = (yq[5] - yq[0]) / max(xq[5] - xq[0], 1e-3)
+        hi_s = (yq[-1] - yq[-6]) / max(xq[-1] - xq[-6], 1e-3)
+        lut = np.where(v < xq[0], yq[0] + (v - xq[0]) * lo_s, lut)
+        lut = np.where(v > xq[-1], yq[-1] + (v - xq[-1]) * hi_s, lut)
+        lut = np.clip(np.round(np.maximum.accumulate(lut)), 0, 255).astype(int)
+        luts.append(lut.tolist())
+        before = float(np.abs(X[:, b] - Y[:, b]).mean())
+        after = float(np.abs(lut[np.clip(np.round(X[:, b]).astype(int), 0, 255)] - Y[:, b]).mean())
+        summary["RGBN"[b]] = {"mean_abs_dn_before": round(before, 1), "after": round(after, 1)}
+    return {"tone_lut": luts, "tone_samples": int(len(X)), "tone_fit": summary}
+
+
+# ------------------------------------------------------------------ block bake
+_W: dict = {}
+
+
+def _init_worker(state: dict):
+    import sys
+    sys.path.insert(0, str(ROOT_DIR / "tools"))
+    import shapely
+    _W.clear()
+    _W.update(state)
+    _W["inner"] = [shapely.Polygon(p).buffer(-SHRINK_M) for p in state["footprints"]]
+    _W["chunks"] = {}
+    luts = []
+    v = np.arange(256)
+    tone = np.array(state.get("tone_lut") or [list(range(256))] * 4, np.uint8)
+    for g in state["gains"]:
+        per_quad = [lin_to_srgb(srgb_to_lin(v) * g[b]) for b in range(3)] + [v.astype(np.uint8)]
+        luts.append(np.stack([tone[b][per_quad[b]] for b in range(4)], 0))
+    _W["luts"] = luts
+
+
+def _chunk(qi: int, cx: int, cy: int):
+    key = (qi, cx, cy)
+    c = _W["chunks"]
+    if key in c:
+        v = c.pop(key)
+        c[key] = v
+        return v
+    q = {"name": _W["names"][qi]}
+    a = read_chunk(_W["epsg"], q, cx, cy, 1)
+    c[key] = a
+    while len(c) > 10:
+        c.pop(next(iter(c)))
+    return a
+
+
+def _quad_block(qi: int, X0: float, Y1: float, n: int) -> np.ndarray | None:
+    """RGBN of quad qi over an n x n block whose NW pixel corner is (X0, Y1) (absolute UTM, multiples of 0.3125)."""
+    out = None
+    nchunk = int(round(CHUNK_M / RGB_RES))
+    px0 = int(round(X0 / RGB_RES))            # absolute pixel column of the block's west edge
+    py1 = int(round(Y1 / RGB_RES))            # absolute pixel row counted from y=0 northward: north edge
+    for cy in range(math.floor((Y1 - n * RGB_RES) / CHUNK_M), math.floor((Y1 - 1e-6) / CHUNK_M) + 1):
+        for cx in range(math.floor(X0 / CHUNK_M), math.floor((X0 + n * RGB_RES - 1e-6) / CHUNK_M) + 1):
+            a = _chunk(qi, cx, cy)
+            if a is None:
+                continue
+            # chunk pixel columns cover absolute px [cx*nchunk, (cx+1)*nchunk); rows from its north edge down
+            c0, c1 = max(px0, cx * nchunk), min(px0 + n, (cx + 1) * nchunk)
+            ytop = (cy + 1) * nchunk                    # absolute row index of the chunk's north edge
+            r0, r1 = max(0, ytop - py1), min(nchunk, ytop - (py1 - n))   # chunk rows inside the block
+            if c0 >= c1 or r0 >= r1:
+                continue
+            if out is None:
+                out = np.zeros((n, n, 4), np.uint8)
+            br0 = py1 - ytop + r0
+            out[br0:br0 + (r1 - r0), c0 - px0:c1 - px0] = a[r0:r1, c0 - cx * nchunk:c1 - cx * nchunk]
+    return out
+
+
+def _weights(X0: float, Y1: float, n: int, present: list[int]) -> dict[int, np.ndarray]:
+    """Feathered nearest-centroid weights for the quads present in the block, zero outside each inner footprint."""
+    from rasterio.features import geometry_mask
+    from rasterio.transform import from_origin
+    xs = X0 + (np.arange(n, dtype=np.float32) + 0.5) * RGB_RES
+    ys = Y1 - (np.arange(n, dtype=np.float32) + 0.5) * RGB_RES
+    tr = from_origin(X0, Y1, RGB_RES, RGB_RES)
+    inside = {}
+    for qi in present:
+        inside[qi] = geometry_mask([_W["inner"][qi]], (n, n), tr, invert=True)
+    w = {}
+    cen = _W["centroids"]
+    for qa in present:
+        wa = inside[qa].astype(np.float32)
+        for qb in present:
+            if qb == qa:
+                continue
+            ca, cb = np.array(cen[qa], np.float32), np.array(cen[qb], np.float32)
+            dvec = cb - ca
+            L = float(np.hypot(*dvec))
+            # signed distance from the bisector, positive on qa's side
+            sd = ((ca[0] + cb[0]) / 2 - xs)[None, :] * (dvec[0] / L) + ((ca[1] + cb[1]) / 2 - ys)[:, None] * (dvec[1] / L)
+            s = np.clip(0.5 + sd / FEATHER_M, 0, 1)
+            # where qb has no data, qa takes the pixel fully
+            s = np.where(inside[qb], s, 1.0)
+            wa *= s
+        w[qa] = wa
+    return w
+
+
+WEBP_METHOD = 2                   # encoder effort: 2.5x faster than 4 for 4-5% larger tiles (measured on pax)
+BLOCK_L = 10                      # work unit: one level-10 tile (640 m, 2048 px at level 13); ~1 GB per worker
+
+
+def _bake_block(job):
+    """One level-10 block: mosaic, dehaze, water, masks; write c/m tiles for levels 13..10; return the index,
+    the block's raw RGBN at 2.5 m (level 10, for levels 9..5) and at 1.25 m (for the building detector)."""
+    import sys
+    sys.path.insert(0, str(ROOT_DIR / "tools"))
+    from PIL import Image
+    from webtiles import classify, dehaze, haze_at, water_mask
+    import shapely
+    i9, j9 = job
+    S9 = ROOT / 2 ** BLOCK_L
+    M = 32                                                 # margin pixels at level 13 (10 m)
+    n = int(round(S9 / RGB_RES)) + 2 * M
+    cxw, cyw = _W["centre"]
+    x0w = -ROOT / 2 + i9 * S9                              # block west edge, world metres (relative to centre)
+    y1w = -ROOT / 2 + (j9 + 1) * S9
+    X0 = cxw + x0w - M * RGB_RES
+    Y1 = cyw + y1w + M * RGB_RES
+    blk = shapely.box(X0, Y1 - n * RGB_RES, X0 + n * RGB_RES, Y1)
+    present = [qi for qi, g in enumerate(_W["inner"]) if g.intersects(blk)]
+    acc = np.zeros((n, n, 4), np.float32)
+    wsum = np.zeros((n, n), np.float32)
+    if present:
+        W = _weights(X0, Y1, n, present)
+        for qi in present:
+            a = _quad_block(qi, X0, Y1, n)
+            if a is None:
+                continue
+            lut = _W["luts"][qi]
+            wq = W[qi] * (a[..., :3].max(-1) > 0)
+            for b in range(4):
+                acc[..., b] += lut[b][a[..., b]] * wq
+            wsum += wq
+    rgbn = np.zeros((n, n, 4), np.uint8)
+    ok = wsum > 1e-3
+    rgbn[ok] = np.clip(np.round(acc[ok] / wsum[ok][:, None]), 0, 255).astype(np.uint8)
+    coverage = float(ok[M:-M, M:-M].mean())
+    # outer band of the square: blend into the 10 m surroundings colour (bilinear)
+    xs = x0w - M * RGB_RES + (np.arange(n) + 0.5) * RGB_RES
+    ys = y1w + M * RGB_RES - (np.arange(n) + 0.5) * RGB_RES
+    half = _W["half"]
+    de = np.minimum.outer(half - np.abs(ys), half - np.abs(xs))
+    if de.min() < _W["blend_m"] or not ok.all():
+        s = _W["s10"]
+        u = (xs + s["half"]) / s["spacing"] - 0.5
+        v = (s["half"] - ys) / s["spacing"] - 0.5
+        i0 = np.clip(np.floor(u).astype(int), 0, s["n"] - 2)
+        j0 = np.clip(np.floor(v).astype(int), 0, s["n"] - 2)
+        fu = (u - i0)[None, :, None]
+        fv = (v - j0)[:, None, None]
+        R = np.memmap(s["path"], dtype=np.uint8, mode="r", shape=(s["n"], s["n"], 4))
+        sub = np.asarray(R[j0.min():j0.max() + 2, i0.min():i0.max() + 2]).astype(np.float32)
+        jj, ii = (j0 - j0.min())[:, None], (i0 - i0.min())[None, :]
+        sur = (sub[jj, ii] * (1 - fu) * (1 - fv) + sub[jj, ii + 1] * fu * (1 - fv)
+               + sub[jj + 1, ii] * (1 - fu) * fv + sub[jj + 1, ii + 1] * fu * fv)
+        t = np.clip(de / _W["blend_m"], 0, 1)
+        wr = (t * t * (3 - 2 * t))[..., None] * ok[..., None]
+        rgbn = np.clip(np.round(rgbn * wr + sur * (1 - wr)), 0, 255).astype(np.uint8)
+    out = Path(_W["out"])
+    index = {"colour": {}, "mask": {}}
+    a = rgbn
+    m = M
+    px11 = None
+    for L in range(13, BLOCK_L - 1, -1):
+        r = ROOT / 2 ** L / 256
+        ntile = 2 ** (L - BLOCK_L)
+        if L == 11:                                       # raw RGBN at 1.25 m for the building detector (NDVI)
+            px11 = np.ascontiguousarray(a[m:m + 256 * ntile, m:m + 256 * ntile])
+        if L > _W.get("finest", 13):                       # coarser imagery: no tiles finer than its GSD
+            f = a.astype(np.uint16)
+            a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            m //= 2
+            continue
+        # the haze field varies over kilometres: evaluate it every 8 pixels and repeat
+        st = 8
+        xs_ = x0w - m * r + (np.arange(0, a.shape[1], st) + st / 2) * r
+        ys_ = y1w + m * r - (np.arange(0, a.shape[0], st) + st / 2) * r
+        D = haze_at(_W["haze"], xs_[None, :], ys_[:, None]).astype(np.float32)
+        D = np.repeat(np.repeat(D, st, 0), st, 1)[:a.shape[0], :a.shape[1]]
+        col = np.empty_like(a)
+        col[..., :3] = dehaze(a[..., :3], D)
+        col[..., 3] = (water_mask(a) * 255).astype(np.uint8)
+        mask = classify(a, r) if r <= 2.5 else None
+        (out / "c" / str(L)).mkdir(parents=True, exist_ok=True)
+        if mask is not None:
+            (out / "m" / str(L)).mkdir(parents=True, exist_ok=True)
+        for tj in range(ntile):
+            for ti in range(ntile):
+                i, j = i9 * ntile + ti, j9 * ntile + (ntile - 1 - tj)
+                r0, c0 = m + tj * 256 - 1, m + ti * 256 - 1
+                Image.fromarray(np.ascontiguousarray(col[r0:r0 + 258, c0:c0 + 258]), "RGBA").save(
+                    out / "c" / str(L) / f"{i}_{j}.webp", "WEBP", quality=82, method=WEBP_METHOD, exact=True)
+                index["colour"].setdefault(str(L), {})[f"{i}_{j}"] = 1
+                if mask is not None:
+                    Image.fromarray(np.ascontiguousarray(mask[r0:r0 + 258, c0:c0 + 258]), "RGBA").save(
+                        out / "m" / str(L) / f"{i}_{j}.webp", "WEBP", quality=85, method=WEBP_METHOD, exact=True)
+                    index["mask"].setdefault(str(L), {})[f"{i}_{j}"] = 1
+        if L > BLOCK_L:
+            f = a.astype(np.uint16)
+            a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            m //= 2
+    # level-10 pixels of the block (256 x 256, no margin), raw RGBN, for the coarser levels
+    return (i9, j9), index, np.ascontiguousarray(a[m:m + 256, m:m + 256]), coverage, px11
