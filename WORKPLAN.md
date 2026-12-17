@@ -552,8 +552,11 @@ far. This adds a whole-region check so a new region can't regress silently.
   green/tan step). The scan targets those; a fix, if one is needed, is a low-frequency colour correction against
   a seam-free public-domain reference (a single-season Landsat composite at 30 m).
 - **Validate**: plant a synthetic step (ΔE 3) in a copy of pax_dev; the scan must find it.
-- **Done when**: run on every region at its gate; zero flags above ΔE 2 along any line longer than 100 m, or
-  each flag reviewed and explained.
+- **Done when**: run on every region at its gate and each candidate crop reviewed.
+- **Status (2026-12-16): built as a review aid.** `region.py validate <slug> --checks seams_scan` compares like
+  with like (the same land class either side of a line, averaged along 800 m), writes `seams_scan.png` and up to
+  12 crops. A fixed ΔE pass/fail doesn't work on natural scenes: on pax_north the top candidates were forest
+  stands, a creek and field patterns (same-class steps of ΔE 4–6 over a kilometre), none a seam.
 
 ---
 

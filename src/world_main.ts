@@ -207,7 +207,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const flythrough = async (from: V3, to: V3, speed = 250, alt?: number) => {
     const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const secs = d / speed;
-    const stalls0 = world.stalls;
+    const stalls0 = world.stalls, f0 = world.frames, c0 = world.coarseFrames;
     frameMs.length = 0;
     pathT = 0;
     await new Promise<void>((done) => {
@@ -222,7 +222,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     const s = [...frameMs].sort((a, b) => a - b);
     const q = (p: number) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
     return { seconds: secs.toFixed(1), frames: s.length, p50: q(0.5).toFixed(1), p95: q(0.95).toFixed(1), p99: q(0.99).toFixed(1),
-      max: s[s.length - 1].toFixed(1), over50ms: s.filter((v) => v > 50).length, coarseFallbacks: world.stalls - stalls0, ...world.stats };
+      max: s[s.length - 1].toFixed(1), over50ms: s.filter((v) => v > 50).length, coarseFallbacks: world.stalls - stalls0,
+      coarseFramePct: +((100 * (world.coarseFrames - c0)) / Math.max(1, world.frames - f0)).toFixed(2), ...world.stats };
   };
 
   // save a frame to renders/<name>.png through the dev server (reference comparisons)

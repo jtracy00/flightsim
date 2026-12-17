@@ -39,7 +39,7 @@ def st_lidar(r: Region) -> dict:
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
         # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
         cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]
-        cmd += ["--full-radius", "3000"]          # full density within 3 km of the centre (decision 5, 2026-12-16)
+        cmd += ["--full-radius", "1500"]          # full density within 1.5 km of the centre (decision 5; 3 km took ~20 min a tile on boulder)
     t = time.time()
     run(cmd)
     log = json.loads((ROOT_DIR / "cache" / r.slug / "lidar" / "tiles.json").read_text())

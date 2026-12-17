@@ -286,6 +286,98 @@ def seams(r: Region) -> dict:
 FEATHER_HALF = 20.0
 
 
+def scan_steps(rgbn: np.ndarray, sp: float, half_m: float = 40.0, seg_m: float = 800.0, thr: float = 3.0,
+               min_len_m: float = 800.0) -> dict:
+    """Long straight colour steps anywhere in an RGBN raster (WORKPLAN 3.6), compared like with like: for each
+    land class (asphalt, concrete, grass, forest) and both axes, the Lab mean of that class's pixels in the strip
+    either side of a line (half_m wide), differenced and averaged along the line over seg_m. A land-cover edge
+    (forest beside a field) has few pixels of one class on one side and doesn't count; a seam shifts the same
+    class's colour across the line. Flags: same-class dE76 > thr along >= min_len_m; water excluded."""
+    from scipy import ndimage
+    import webtiles
+    lab = ndimage.gaussian_filter(_lab(rgbn[..., :3]).astype(np.float32), (1, 1, 0))
+    cls = webtiles.classify(rgbn, sp)                          # uint8 weights: asphalt, concrete, grass, forest
+    best = np.argmax(cls, -1)
+    sure = cls.max(-1) >= 160
+    w = max(2, int(round(half_m / sp)))
+    seg = max(4, int(round(seg_m / sp)))
+    flags_all = np.zeros(lab.shape[:2], bool)
+    mag_all = np.zeros(lab.shape[:2], np.float32)
+    found = []
+    for axis in (1, 0):                                        # steps across columns (N-S lines), then across rows
+        T = (lambda x: x) if axis == 1 else (lambda x: np.swapaxes(x, 0, 1))
+        L = T(lab)
+        mag = np.zeros(L.shape[:2], np.float32)
+        n = L.shape[1]
+        j = np.arange(w, n - w)
+        for k in range(4):
+            m = T(sure & (best == k)).astype(np.float32)
+            cs = np.cumsum(np.pad(L * m[..., None], ((0, 0), (1, 0), (0, 0))), axis=1)
+            cn = np.cumsum(np.pad(m, ((0, 0), (1, 0))), axis=1)
+            nl, nr = cn[:, j] - cn[:, j - w], cn[:, j + w] - cn[:, j]
+            ok = (nl > 0.3 * w) & (nr > 0.3 * w)
+            d = np.zeros(L.shape, np.float32)
+            d[:, j] = np.where(ok[..., None], (cs[:, j + w] - cs[:, j]) / np.maximum(nr, 1)[..., None]
+                               - (cs[:, j] - cs[:, j - w]) / np.maximum(nl, 1)[..., None], 0)
+            v = np.zeros(L.shape[:2], np.float32)
+            v[:, j] = ok
+            num = ndimage.uniform_filter1d(d, seg, axis=0)
+            den = ndimage.uniform_filter1d(v, seg, axis=0)
+            avg = num / np.maximum(den, 1e-3)[..., None]
+            mk = np.where(den > 0.5, np.linalg.norm(avg, axis=-1), 0)   # the class present along most of the line
+            mag = np.maximum(mag, mk)
+        fl = ndimage.binary_closing(mag > thr, np.ones((3, 3), bool))
+        lab_i, nlab = ndimage.label(fl)
+        for sl, idx in zip(ndimage.find_objects(lab_i), range(1, nlab + 1)):
+            length = (sl[0].stop - sl[0].start) * sp
+            if length < min_len_m:
+                continue
+            mm = lab_i[sl] == idx
+            rr, cc = np.nonzero(mm)
+            r0, c0 = int(rr.mean()) + sl[0].start, int(cc.mean()) + sl[1].start
+            if axis == 0:
+                r0, c0 = c0, r0
+            found.append({"row": r0, "col": c0, "length_m": round(length), "max_dE": round(float(mag[sl][mm].max()), 2),
+                          "line": "north-south" if axis == 1 else "east-west"})
+        flags_all |= T(fl)
+        mag_all = np.maximum(mag_all, T(mag))
+    found.sort(key=lambda f: -f["max_dE"] * f["length_m"])
+    return {"flags": found, "mask": flags_all, "p99_dE": round(float(np.percentile(mag_all[mag_all > 0], 99)), 2) if (mag_all > 0).any() else 0.0}
+
+
+def seams_scan(r: Region, raster: np.ndarray | None = None) -> dict:
+    """3.6: scan the whole region (its 2.5 m mosaic, at 5 m) for long straight colour steps; map in cache/builds."""
+    from PIL import Image
+    import region as reg
+    from . import discover, surround
+    a = raster if raster is not None else np.load(surround.cache_dir(r.slug) / "colour_region_2m5.npy")
+    sp = 2.5
+    if a.shape[0] > 4096:                                  # memory: scan at 5 m (seams are kilometre-scale)
+        a = a[: a.shape[0] // 2 * 2, : a.shape[1] // 2 * 2].astype(np.uint16)
+        a = ((a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2] + 2) // 4).astype(np.uint8)
+        sp = 5.0
+    res = scan_steps(a, sp)
+    half = a.shape[0] * sp / 2
+    for f in res["flags"]:
+        f["x_m"], f["y_m"] = round(-half + (f["col"] + 0.5) * sp), round(half - (f["row"] + 0.5) * sp)
+    out = discover.builds_dir(r.slug)
+    img = a[..., :3].copy()
+    img[res["mask"]] = [255, 0, 0]
+    Image.fromarray(img[::2, ::2]).save(out / "seams_scan.png")
+    # a review aid, not a pass/fail: natural same-class steps reach dE 4-6 along a kilometre (pax_north: forest
+    # stands, creeks, fields), so each candidate gets a 2.5 km crop for a look (WORKPLAN 3.6)
+    cd = out / "seams"
+    cd.mkdir(exist_ok=True)
+    for old in cd.glob("*.jpg"):
+        old.unlink()
+    for n_, f in enumerate(res["flags"][:12]):
+        k = int(1250 / sp)
+        crop = a[max(0, f["row"] - k):f["row"] + k, max(0, f["col"] - k):f["col"] + k, :3]
+        Image.fromarray(np.ascontiguousarray(crop)).save(cd / f"{n_:02d}_{f['line']}_{f['x_m']}_{f['y_m']}_dE{f['max_dE']}.jpg", quality=85)
+    return {"spacing_m": sp, "candidates": len(res["flags"]), "p99_dE": res["p99_dE"], "top": res["flags"][:8],
+            "pass": None, "review": f"{min(12, len(res['flags']))} crops in {cd}", "map": str(out / "seams_scan.png")}
+
+
 def gsd(r: Region) -> dict:
     import region as reg
     m = reg.load(r.slug)
@@ -308,7 +400,7 @@ def size(r: Region) -> dict:
 
 
 def run(r: Region, which: list[str] | None = None) -> dict:
-    fns = {"heights": heights, "height_tiles": height_tiles, "seams": seams, "gsd": gsd, "size": size}
+    fns = {"heights": heights, "height_tiles": height_tiles, "seams": seams, "seams_scan": seams_scan, "gsd": gsd, "size": size}
     out = {}
     for k, f in fns.items():
         if which and k not in which:

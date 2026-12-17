@@ -30,7 +30,7 @@ const C_LAYERS = 512;         // colour + material pages (~0.7 MB each with mips
 const HN = 259, CN = 258;
 const PIN_LEVELS = 2;         // levels 0..2 are loaded up front and never evicted
 const EARTH_R = 6371000;
-const MAX_INFLIGHT = 8;
+const MAX_INFLIGHT = 16;
 
 interface Page { layer: number; used: number; pinned: boolean; heights?: Uint16Array; born?: number; mask?: boolean }
 
@@ -372,6 +372,10 @@ export class World {
           const wk = `${kind}:${key(n, ni, nj)}`;
           const pr = n * 1e6 + prio;
           if (!cache.pending.has(key(n, ni, nj)) && (!this.wants.has(wk) || this.wants.get(wk)! > pr)) this.wants.set(wk, pr);
+          if (target - L >= 2) {                         // 3.2: and the wanted level itself, in parallel
+            const [ti, tj] = this.tileOf(target, x, y), tk = `${kind}:${key(target, ti, tj)}`, tp = n * 1e6 + 5e5 + prio;
+            if (!cache.pending.has(key(target, ti, tj)) && !cache.pages.has(key(target, ti, tj)) && (!this.wants.has(tk) || this.wants.get(tk)! > tp)) this.wants.set(tk, tp);
+          }
           if (target - L >= 2) this.stalls++;
         }
         return { L, i, j, p };
@@ -421,9 +425,10 @@ export class World {
     this.writeRunways(ctx.cam.pos);
     this.wants.clear();
     const cam = ctx.cam.pos;
+    let eye: ArrayLike<number> = cam;                    // the selection's viewpoint (moved ahead once for prefetch)
     const planes = frustumPlanes(ctx.viewProj);
     const R = this.meta.root, H = R / 2;
-    const full: number[] = [], quad: number[] = [];
+    let full: number[] = [], quad: number[] = [];
 
     const zRange = (L: number, x0: number, y0: number, s: number): [number, number] => {
       // conservative: min/max of the finest indexed height tile at or above the node's data level
@@ -439,19 +444,19 @@ export class World {
       const s = R / 2 ** L, x0 = -H + i * s, y0 = -H + j * s;
       let [zmin, zmax] = zRange(L, x0, y0, s);
       // curvature: farther ground sits lower in the camera's frame
-      const dx = Math.max(Math.abs(x0 - cam[0]), Math.abs(x0 + s - cam[0])), dy = Math.max(Math.abs(y0 - cam[1]), Math.abs(y0 + s - cam[1]));
+      const dx = Math.max(Math.abs(x0 - eye[0]), Math.abs(x0 + s - eye[0])), dy = Math.max(Math.abs(y0 - eye[1]), Math.abs(y0 + s - eye[1]));
       zmin -= (dx * dx + dy * dy) / (2 * EARTH_R);
       zmax += 5;
       return { x0, y0, s, zmin, zmax };
     };
     type B = ReturnType<typeof nodeBox>;
     const sphereHits = (b: B, r: number) => {
-      const dx = Math.max(b.x0 - cam[0], 0, cam[0] - b.x0 - b.s);
-      const dy = Math.max(b.y0 - cam[1], 0, cam[1] - b.y0 - b.s);
-      const dz = Math.max(b.zmin - cam[2], 0, cam[2] - b.zmax);
+      const dx = Math.max(b.x0 - eye[0], 0, eye[0] - b.x0 - b.s);
+      const dy = Math.max(b.y0 - eye[1], 0, eye[1] - b.y0 - b.s);
+      const dz = Math.max(b.zmin - eye[2], 0, eye[2] - b.zmax);
       return dx * dx + dy * dy + dz * dz <= r * r;
     };
-    const visible = (b: B) => boxVisible(planes, [b.x0 - cam[0], b.y0 - cam[1], b.zmin - cam[2]], [b.x0 + b.s - cam[0], b.y0 + b.s - cam[1], b.zmax - cam[2]]);
+    const visible = (b: B) => boxVisible(planes, [b.x0 - eye[0], b.y0 - eye[1], b.zmin - eye[2]], [b.x0 + b.s - eye[0], b.y0 + b.s - eye[1], b.zmax - eye[2]]);
     // only refine where finer data exists for the children
     const finerData = (L: number, b: B) => {
       const T = L + 1 - HD;
@@ -475,6 +480,26 @@ export class World {
       }
       return true;
     };
+    // 3.2 prefetch: select from where the camera will be in 1.5 s and queue those tiles behind the visible ones
+    const t0 = performance.now();
+    if (this.prevCam && t0 > this.prevT) {
+      const dt = Math.min(0.25, (t0 - this.prevT) / 1000);
+      for (let k = 0; k < 3; k++) this.vel[k] = this.vel[k] * 0.85 + 0.15 * (cam[k] - this.prevCam[k]) / dt;
+    }
+    this.prevCam = [cam[0], cam[1], cam[2]];
+    this.prevT = t0;
+    if (Math.hypot(this.vel[0], this.vel[1]) > 30) {
+      eye = [cam[0] + this.vel[0] * 1.5, cam[1] + this.vel[1] * 1.5, cam[2] + this.vel[2] * 1.5];
+      sel(0, 0, 0);
+      const ahead = [...full, ...quad];
+      for (let k = 0; k < ahead.length; k += 4) {
+        const L = ahead[k], c = ahead[k + 3] / 2, cx = ahead[k + 1] + c, cy = ahead[k + 2] + c;
+        const pr = 5e7 + Math.hypot(cx - eye[0], cy - eye[1]);
+        this.resolve("h", Math.max(0, L - HD), cx, cy, pr);
+        this.resolve("c", Math.min(L, CMAX), cx, cy, pr);
+      }
+      full = []; quad = []; eye = cam;
+    }
     if (!sel(0, 0, 0)) { const b = nodeBox(0, 0, 0); full.push(0, b.x0, b.y0, b.s); }
 
     // instance data: data pages resolved per node
@@ -484,6 +509,7 @@ export class World {
     const vh = (globalThis as { document?: Document }).document?.querySelector("canvas")?.height ?? 800;
     const pxK = 2 * Math.tan(ctx.cam.fovY / 2) / vh;       // metres per pixel per metre of distance
     const tpx: [number, number][] = [];
+    let coarse = 0;
     const emit = (L: number, x0: number, y0: number, size: number, quadArea: number) => {
       if (n >= MAX_INST) return;
       const area = quadArea || size;
@@ -501,6 +527,7 @@ export class World {
       const dn = Math.max(1, Math.hypot(dx, dy, cam[2] - (this.heightAt(cx, cy) || 0)));
       const pf = dn * pxK;
       tpx.push([this.tileSize(L) / 256 / pf, this.tileSize(cA.L) / 256 / pf]);
+      if (cA.L < Math.min(L, CMAX) && this.available("colour", Math.min(L, CMAX), ...this.tileOf(Math.min(L, CMAX), cx, cy))) coarse++;
       const o = n * INST_FLOATS;
       out.set([x0 - cam[0], y0 - cam[1], size, L], o);
       const page = (t: { L: number; i: number; j: number; p: Page }, cells: number, apron: number, base: number) => {
@@ -519,6 +546,8 @@ export class World {
     this.nFull = n;
     for (let k = 0; k < quad.length; k += 4) emit(quad[k], quad[k + 1], quad[k + 2], quad[k + 3], quad[k + 3] / 2);
     this.nQuad = n - this.nFull;
+    this.frames++;
+    if (n && coarse / n > 0.1) this.coarseFrames++;       // 3.2: a frame where >10 % of patches wait on imagery
     if (tpx.length) {
       const q = (k: 0 | 1, f: number) => { const v = tpx.map((t) => t[k]).sort((a, b) => a - b); return +v[Math.min(v.length - 1, Math.floor(f * v.length))].toFixed(2); };
       this.texelsPerPx = { want_p50: q(0, 0.5), want_max: q(0, 1), got_p50: q(1, 0.5), got_p95: q(1, 0.95), got_max: q(1, 1) };
@@ -528,6 +557,11 @@ export class World {
   }
 
   texelsPerPx: Record<string, number> = {};
+  frames = 0;
+  coarseFrames = 0;
+  private vel = [0, 0, 0];
+  private prevCam?: number[];
+  private prevT = 0;
 
   get stats() {
     return { nodes: this.nFull + this.nQuad, tris: (this.nFull * GRID * GRID + this.nQuad * GRID * GRID / 4) * 2,
