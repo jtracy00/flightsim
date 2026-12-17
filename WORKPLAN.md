@@ -540,6 +540,21 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **Done when** (reference machine, 1440p window): >= 60 fps at 1500 m, >= 45 fps at 60–300 m over dense
   forest with trees on, terrain pass < 4 ms.
 
+### 3.6 Seam check (validation only)
+Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so
+far. This adds a whole-region check so a new region can't regress silently.
+- **Do**: `region.py validate --checks seams_scan`: render or assemble the region top-down at 1.25 m, detect
+  straight colour or texture steps anywhere (not only on known cutlines and tile edges), and write a map of
+  flagged spots plus a list with crops.
+  Found 2026-12-16: neighbouring NAIP quads are cut from one statewide mosaic, so their overlaps hold the same
+  pixels (boulder: 763 overlaps, median difference 0.000) and the 2.10 cutline score passes by construction. The
+  real seams are flight-date seamlines inside the mosaic (boulder's ring: 21 Aug vs 19 Oct 2023, a visible
+  green/tan step). The scan targets those; a fix, if one is needed, is a low-frequency colour correction against
+  a seam-free public-domain reference (a single-season Landsat composite at 30 m).
+- **Validate**: plant a synthetic step (ΔE 3) in a copy of pax_dev; the scan must find it.
+- **Done when**: run on every region at its gate; zero flags above ΔE 2 along any line longer than 100 m, or
+  each flag reviewed and explained.
+
 ---
 
 ## Phase 4: Trees placed from lidar
@@ -731,8 +746,19 @@ type, with numbers where they can be measured.
 - **Done when**: no photo-car smears at < 30 m; bridges have open space beneath them in the 8 m shots.
 
 ### 6.6 Water
+The runtime already finds water (NDWI, colour alpha) and shades its own; the photo is only a tint (and since
+format v2 it is smoothed under water). What's missing is that every water body looks the same.
+- **Do**:
+  - water type and flow from the USGS National Hydrography Dataset (public domain): stream, river, lake,
+    pond, reservoir, bay/estuary, with flow direction on flowlines; the water mask from NDWI and NHD outlines
+    together (fixes dark asphalt read as water, adds streams narrower than the photo resolves);
+  - looks by type: flow-aligned ripples and foam on rivers and streams, near-still ponds with sharp
+    reflections, wind waves on lakes and bays scaled by fetch, small streams mostly hidden under canopy;
+  - colour by depth and turbidity (dark centre, lighter or browner margins), calibrated on reference photos;
+  - shorelines: wet band, foam lines on lakes and bays, banks meeting the water without a step.
+- **Validate**: 30 m, 300 m and 1500 m shots of one water body of each type in R1–R3 vs reference photos.
 - **Done when**: shoreline matches the water mask within 2 m; reflections and colour within 15% of
-  reference photos at 300 m.
+  reference photos at 300 m; each water type recognisable in a blind sort of the 300 m shots.
 
 ---
 

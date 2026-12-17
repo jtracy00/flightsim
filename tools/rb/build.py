@@ -102,7 +102,17 @@ def st_fetch_imagery(r: Region) -> dict:
 
 def st_fetch_surroundings(r: Region) -> dict:
     out = {}
+    sel_p = discover.builds_dir(r.slug) / "imagery_selection.json"
+    primary = json.loads(sel_p.read_text()).get("primary") if sel_p.exists() else None
     for ring, half, res in sorted(r.world()["colour"], key=lambda x: x[2]):
+        if res <= 10:                          # the ring next to the region: the region's own flights (2.11)
+            try:
+                out[ring] = surround.fetch_ring_pc(r, ring, half, res, primary)
+                continue
+            except Exception as e:  # noqa: BLE001
+                print(f"colour {ring}: Planetary Computer failed ({e}); USGS service instead", flush=True)
+                for f in (surround.cache_dir(r.slug) / f"colour_{ring}.raw",):
+                    f.unlink(missing_ok=True)
         out[ring] = surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
     return out
 

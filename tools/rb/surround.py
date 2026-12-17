@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -131,3 +132,101 @@ def fetch_ring(slug: str, epsg: int, centre: tuple[float, float], kind: str, rin
     meta = {"kind": kind, "ring": ring, "half": half, "spacing": r, "n": n}
     meta_path.write_text(json.dumps(meta))
     return meta
+
+
+def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, workers: int = 8) -> dict:
+    """The 10 m colour ring from Planetary Computer NAIP, one crop per quarter-quad, so the surroundings are the
+    same flights (year, season, processing) as the region and the region edge doesn't show (WORKPLAN 2.11:
+    boulder's USGS ring was 2019, the region 2023, edge dE 6.3). Each cell takes the primary year's quad, else the
+    newest; pixels no quad covers come from the USGS service. Same raster format as fetch_ring."""
+    import shapely
+    from PIL import Image
+    from . import imagery
+    d = cache_dir(r.slug)
+    path = d / f"colour_{ring}.raw"
+    meta_path = path.with_suffix(".json")
+    if meta_path.exists():
+        return json.loads(meta_path.read_text())
+    cx, cy = r.centre
+    X0, Y1 = cx - half, cy + half
+    n = int(round(2 * half / res))
+    cat = imagery.catalog(r, margin=half - r.half)
+    by_cell: dict[str, dict] = {}
+    for q in sorted(cat, key=lambda q: (q["year"] != primary, -q["year"], -int(q["date"]))):
+        by_cell.setdefault(q["cell"], q)
+    ring_box = shapely.box(X0, Y1 - n * res, X0 + n * res, Y1)
+    quads = sorted((q for q in by_cell.values() if q["footprint"].intersects(ring_box)),
+                   key=lambda q: (q["year"] != primary, -q["year"]))
+    print(f"colour {ring} (Planetary Computer): {n} px at {res} m, {len(quads)} quads, years "
+          f"{sorted({q['year'] for q in quads}, reverse=True)}", flush=True)
+    mm = np.memmap(path, dtype=np.uint8, mode="w+", shape=(n, n, 4))
+    prio = np.full((n, n), 65535, np.uint16)
+    t0 = time.time()
+
+    def crop(job):
+        k, q = job
+        fp = q["footprint"].buffer(-15)
+        bx0, by0, bx1, by1 = fp.intersection(ring_box).bounds
+        c0, c1 = int(math.floor((bx0 - X0) / res)), int(math.ceil((bx1 - X0) / res))
+        r0, r1 = int(math.floor((Y1 - by1) / res)), int(math.ceil((Y1 - by0) / res))
+        c0, r0, c1, r1 = max(c0, 0), max(r0, 0), min(c1, n), min(r1, n)
+        out = []
+        for cc in range(c0, c1, 2000):                     # the API's size cap is 2048
+            for rr in range(r0, r1, 2000):
+                w, h = min(2000, c1 - cc), min(2000, r1 - rr)
+                x0, y1 = X0 + cc * res, Y1 - rr * res
+                bands = []
+                for b in ("1,2,3", "4"):
+                    url = f"{imagery.PC_DATA}/{x0:.3f},{y1 - h * res:.3f},{x0 + w * res:.3f},{y1:.3f}/{w}x{h}.jpg"
+                    p = {"collection": "naip", "item": q["name"], "assets": "image", "asset_bidx": f"image|{b}",
+                         "coord_crs": f"EPSG:{r.epsg}", "dst_crs": f"EPSG:{r.epsg}", "resampling": "average", "quality": 90}
+
+                    def f():
+                        resp = net.session().get(url, params=p, timeout=300)
+                        resp.raise_for_status()
+                        if not resp.content.startswith(b"\xff\xd8"):
+                            raise IOError(f"not a JPEG: {resp.content[:160]!r}")
+                        return resp.content
+                    a = np.asarray(Image.open(io.BytesIO(net.retry(f, 6, f"ring {q['name'][-30:]} {b}"))))
+                    bands.append(a[..., :3] if a.ndim == 3 and b != "4" else (a[..., 0] if a.ndim == 3 else a))
+                xs = x0 + (np.arange(w) + 0.5) * res
+                ys = y1 - (np.arange(h) + 0.5) * res
+                inside = shapely.contains_xy(fp, xs[None, :].repeat(h, 0), ys[:, None].repeat(w, 1))
+                out.append((rr, cc, np.dstack([bands[0], bands[1]]), inside))
+        return k, out
+
+    # no per-quad gains: neighbouring NAIP quads are cut from one statewide mosaic, so their overlaps hold the same
+    # pixels (boulder: 763 overlaps, median log ratio 0.000); colour steps are flight-date seamlines inside it
+    jobs = list(enumerate(quads))
+    with ThreadPoolExecutor(workers) as ex:
+        for m, (k, parts) in enumerate(ex.map(crop, jobs)):
+            for rr, cc, px, inside in parts:
+                h, w = inside.shape
+                sel = inside & (prio[rr:rr + h, cc:cc + w] > k)
+                tgt = mm[rr:rr + h, cc:cc + w]
+                tgt[sel] = px[sel]
+                prio[rr:rr + h, cc:cc + w][sel] = k
+            if m % 16 == 15 or m == len(jobs) - 1:
+                print(f"  colour {ring}: {m + 1}/{len(jobs)} quads  {time.time() - t0:.0f}s", flush=True)
+    gap = prio == 65535
+    filled_usgs = 0
+    if gap.any():                                          # no NAIP quad here (coast, border): the USGS service
+        ch = 2000
+        for r0 in range(0, n, ch):
+            for c0 in range(0, n, ch):
+                g = gap[r0:r0 + ch, c0:c0 + ch]
+                if not g.any():
+                    continue
+                h, w = g.shape
+                bbox = (X0 + c0 * res, Y1 - (r0 + h) * res, X0 + (c0 + w) * res, Y1 - r0 * res)
+                px = export_rgbn(r.epsg, bbox, w, h)
+                tgt = mm[r0:r0 + h, c0:c0 + w]
+                tgt[g] = px[g]
+                filled_usgs += int(g.sum())
+    mm.flush()
+    meta = {"kind": "colour", "ring": ring, "half": half, "spacing": res, "n": n, "source": "planetary-computer naip",
+            "primary_year": primary, "quads": len(quads), "usgs_fill_fraction": round(filled_usgs / n / n, 4)}
+    meta_path.write_text(json.dumps(meta))
+    print(f"colour {ring}: done in {time.time() - t0:.0f}s, USGS fill {meta['usgs_fill_fraction']:.1%}", flush=True)
+    return meta
+

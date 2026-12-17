@@ -166,6 +166,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--chm-res", type=float, default=RES)
     ap.add_argument("--ept-res", type=float, default=0.0, help="cap the point spacing read (0: all points)")
+    ap.add_argument("--full-radius", type=float, default=0.0, help="no cap for tiles centred within this many metres of the centre")
     a = ap.parse_args()
     w = world(a.world)
     out = cache_dir(w) / "lidar"
@@ -190,7 +191,8 @@ def main():
         if not ds:
             return k, None, 0.0, "no EPT coverage"
         try:
-            return k, ds, run_tile(w, i, j, ds, out, a.chm_res, a.ept_res or None), None
+            near = np.hypot(i * S + S / 2 - ROOT / 2, j * S + S / 2 - ROOT / 2) < a.full_radius
+            return k, ds, run_tile(w, i, j, ds, out, a.chm_res, None if near else (a.ept_res or None)), None
         except Exception as e:  # noqa: BLE001
             return k, ds, 0.0, str(e)
 

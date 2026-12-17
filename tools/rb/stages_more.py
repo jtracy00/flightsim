@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -34,10 +35,11 @@ def st_lidar(r: Region) -> dict:
         return {"skipped": "no 3DEP lidar covers the region (trees fall back to imagery, WORKPLAN 4.6)"}
     chm = float(lid.get("chm_res_m") or 1.0)
     dens = float(lid.get("density") or 0)
-    cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", "4", "--chm-res", str(chm)]
+    cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", os.environ.get("LIDAR_JOBS", "4"), "--chm-res", str(chm)]
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
         # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
         cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]
+        cmd += ["--full-radius", "3000"]          # full density within 3 km of the centre (decision 5, 2026-12-16)
     t = time.time()
     run(cmd)
     log = json.loads((ROOT_DIR / "cache" / r.slug / "lidar" / "tiles.json").read_text())

@@ -17,13 +17,16 @@ export interface RunwayEnd { id: string; displaced_m: number; marking: string; e
 export interface Runway { airport: string; id: string; surface: string; width_m: number; length_m: number; a: [number, number]; b: [number, number]; end_a: RunwayEnd; end_b: RunwayEnd }
 type Index = { height: Record<string, Record<string, [number, number]>>; colour: Record<string, Record<string, number>>; mask?: Record<string, Record<string, number>> };
 
-const GRID = 64;              // quads per patch side
-const LMAX = 13;              // finest node level (80 m patches, 1.25 m vertices)
+const GRID = 32;              // quads per patch side (32 with LMAX 14: same vertices on screen as 64 with 13, but each
+                              // patch binds imagery of its own level one level finer: texels ~1.5 px, WORKPLAN 3.1)
+const LMAX = 14;              // finest node level (40 m patches, 1.25 m vertices)
+const HD = 3;                 // a level-L patch's vertex spacing is height level L - HD's (GRID 32 = 2^5, 256 = 2^8)
+const CMAX = 13;              // finest colour level (0.3125 m)
 const MAX_INST = 6000;
 const INST_FLOATS = 20;
 const FADE_S = 0.6;
 const H_LAYERS = 320;
-const C_LAYERS = 256;
+const C_LAYERS = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
 const HN = 259, CN = 258;
 const PIN_LEVELS = 2;         // levels 0..2 are loaded up front and never evicted
 const EARTH_R = 6371000;
@@ -424,7 +427,7 @@ export class World {
 
     const zRange = (L: number, x0: number, y0: number, s: number): [number, number] => {
       // conservative: min/max of the finest indexed height tile at or above the node's data level
-      let T = Math.max(0, L - 2);
+      let T = Math.max(0, L - HD);
       for (; T >= 0; T--) {
         const [i, j] = this.tileOf(T, x0 + s / 2, y0 + s / 2);
         const mm = this.index.height[T]?.[`${i}_${j}`];
@@ -451,10 +454,11 @@ export class World {
     const visible = (b: B) => boxVisible(planes, [b.x0 - cam[0], b.y0 - cam[1], b.zmin - cam[2]], [b.x0 + b.s - cam[0], b.y0 + b.s - cam[1], b.zmax - cam[2]]);
     // only refine where finer data exists for the children
     const finerData = (L: number, b: B) => {
-      const T = L + 1 - 2;
+      const T = L + 1 - HD;
       if (T <= 0) return true;
       const [i, j] = this.tileOf(T, b.x0 + b.s / 2, b.y0 + b.s / 2);
-      return this.available("height", T, i, j) || this.available("colour", Math.min(T + 1, 12), ...this.tileOf(Math.min(T + 1, 12), b.x0 + b.s / 2, b.y0 + b.s / 2));
+      const C = Math.min(L + 1, CMAX);
+      return this.available("height", T, i, j) || (L + 1 <= CMAX && this.available("colour", C, ...this.tileOf(C, b.x0 + b.s / 2, b.y0 + b.s / 2)));
     };
 
     const sel = (L: number, i: number, j: number): boolean => {
@@ -477,17 +481,26 @@ export class World {
     const out = new Float32Array((full.length + quad.length) / 4 * INST_FLOATS);
     const now = performance.now();
     let n = 0;
+    const vh = (globalThis as { document?: Document }).document?.querySelector("canvas")?.height ?? 800;
+    const pxK = 2 * Math.tan(ctx.cam.fovY / 2) / vh;       // metres per pixel per metre of distance
+    const tpx: [number, number][] = [];
     const emit = (L: number, x0: number, y0: number, size: number, quadArea: number) => {
       if (n >= MAX_INST) return;
       const area = quadArea || size;
       const cx = x0 + area / 2, cy = y0 + area / 2;
       const dist = Math.hypot(cx - cam[0], cy - cam[1]);
-      const want = Math.max(0, L - 2);
+      const want = Math.max(0, L - HD);
       const hA = this.resolve("h", want, cx, cy, dist);
       if (!hA) return;
       const hB = hA.L === want && want > 0 ? (this.resolve("h", want - 1, cx, cy, dist) ?? hA) : hA;
-      // finest patches may use the finest imagery (0.3 m insets at level 13); others one level coarser than the patch
-      const cA = this.resolve("c", L === LMAX ? LMAX : Math.min(Math.max(L - 1, 0), 12), cx, cy, dist) ?? this.fallbackC;
+      // imagery at the patch's own level (a level-L colour tile covers exactly a level-L node): with the CDLOD
+      // ranges that keeps a texel near one pixel (WORKPLAN 3.1); one level coarser drew 2.5 m texels at 400 m
+      const cA = this.resolve("c", Math.min(L, CMAX), cx, cy, dist) ?? this.fallbackC;
+      // texels per pixel at the patch's nearest point (WORKPLAN 3.1 debug stat): want and resident
+      const dx = Math.max(x0 - cam[0], 0, cam[0] - x0 - area), dy = Math.max(y0 - cam[1], 0, cam[1] - y0 - area);
+      const dn = Math.max(1, Math.hypot(dx, dy, cam[2] - (this.heightAt(cx, cy) || 0)));
+      const pf = dn * pxK;
+      tpx.push([this.tileSize(L) / 256 / pf, this.tileSize(cA.L) / 256 / pf]);
       const o = n * INST_FLOATS;
       out.set([x0 - cam[0], y0 - cam[1], size, L], o);
       const page = (t: { L: number; i: number; j: number; p: Page }, cells: number, apron: number, base: number) => {
@@ -506,13 +519,19 @@ export class World {
     this.nFull = n;
     for (let k = 0; k < quad.length; k += 4) emit(quad[k], quad[k + 1], quad[k + 2], quad[k + 3], quad[k + 3] / 2);
     this.nQuad = n - this.nFull;
+    if (tpx.length) {
+      const q = (k: 0 | 1, f: number) => { const v = tpx.map((t) => t[k]).sort((a, b) => a - b); return +v[Math.min(v.length - 1, Math.floor(f * v.length))].toFixed(2); };
+      this.texelsPerPx = { want_p50: q(0, 0.5), want_max: q(0, 1), got_p50: q(1, 0.5), got_p95: q(1, 0.95), got_max: q(1, 1) };
+    }
     if (n) this.device.queue.writeBuffer(this.instBuf, 0, out, 0, n * INST_FLOATS);
     this.pump();
   }
 
+  texelsPerPx: Record<string, number> = {};
+
   get stats() {
     return { nodes: this.nFull + this.nQuad, tris: (this.nFull * GRID * GRID + this.nQuad * GRID * GRID / 4) * 2,
-      hPages: this.h.pages.size, cPages: this.c.pages.size, inflight: this.inflight, queued: this.wants.size, loaded: this.loaded, stalls: this.stalls };
+      hPages: this.h.pages.size, cPages: this.c.pages.size, inflight: this.inflight, queued: this.wants.size, loaded: this.loaded, stalls: this.stalls, texelsPerPx: this.texelsPerPx };
   }
 
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {

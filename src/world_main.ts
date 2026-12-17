@@ -372,7 +372,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         if (!q) throw new Error(`no shot ${names[n]} in set ${shots.set}`);
         const cam0 = await placeShot(q);
         const img = await stableCapture();
-        record[names[n]] = { ...q, ...cam0, size: [img.width, img.height] };
+        record[names[n]] = { ...q, ...cam0, size: [img.width, img.height], texelsPerPx: { ...world.texelsPerPx }, colourPages: world.stats.cPages };
         if (!cam0.complete) console.warn(`sheet ${tag}: ${names[n]} captured before streaming finished`);
         await post(`${tag}/${names[n]}.png`, await pngBlob(img));
         // the grid is a half-size overview (full-size shots are saved above): a full-size 3x8 grid of 1280x800
