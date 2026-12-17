@@ -13,16 +13,21 @@ Every work item below has the same three parts:
 
 Items marked **(gate)** block the next phase.
 
+*Revised 2026-12-16 after Phase 2 (your review):* no quality tiers inside a region; size comes from a
+compact region format instead (new 3.0); trees move up to start right after it, with a far-field forest
+item (4.8) and research notes (5.0); Phase 6 widens to every cultural feature, checked feature by feature
+against photos like the trees.
+
 ---
 
 ## Contents
 0. Measurement harness and baseline
 1. Portable, self-contained toolchain
 2. Region builder: data
-3. Terrain rendering at full resolution
+3. Compact region format, then terrain rendering at full resolution
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
-6. Ground, roads and buildings up close
+6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 7. Acceptance across biomes and conditions
 8. Packaging and machine-to-machine
 9. Visuals/physics split (design now, build later)
@@ -427,7 +432,7 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 - **Done when**:
   - cold build of a 100 sq mi region < 2 h on the reference machine (lidar dominates), warm rebuild
     (cache hit) < 10 min;
-  - region folder < 2.5 GB at 0.3 m imagery, < 1 GB at 0.6 m;
+  - region folder < 2.5 GB at 0.3 m imagery (tightened by 3.0: no 0.6 m option);
   - a resumed build produces byte-identical output to an uninterrupted one;
   - the overlapping region downloads only the non-overlapping part.
 - **Status (2026-12-16): R1 passes; R2 built without most of its lidar; not closed.**
@@ -451,7 +456,48 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 
 ---
 
-## Phase 3: Terrain rendering at full resolution
+### 2.11 Carry-overs from the Phase 2 run (do with 3.0, since 3.0 rebuilds the regions anyway)
+- Boulder edge seam (ΔE 6.3): build the 10 m surroundings ring from the region's own NAIP flights through
+  the Planetary Computer instead of the USGS service's 2019 imagery.
+- Dense lidar (~3 h for boulder): pick one of: a coarser read everywhere, full density only near the centre,
+  or accept the time (decision 5 below). Then finish boulder's lidar and buildings.
+- Hand checks still open: 30 trees and 20 buildings (2.4), the 300-point mask confusion matrix (2.5).
+- **Done when**: pax and boulder rebuilt in the v2 format pass every 2.10 check, boulder's seam included.
+
+## Phase 3: Compact region format, then terrain rendering at full resolution
+
+### 3.0 Region format v2: smaller with no loss of resolution (gate)
+Principle: **every metre of the region keeps the source's full resolution (0.3 m where NAIP has it).**
+No 0.6 m option, no hero/ring split inside the region. The coarser levels (L12–L5) are the same pixels
+averaged for distance, not a lower-quality product; only the surroundings outside the region (to
+~150 km) are coarser, because full resolution there would be ~175 GB.
+Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as many bytes as the colour
+(pax: masks 1,107 MB, colour 1,056 MB, heights 112 MB). Steps, each measured before adoption:
+- **Do**:
+  1. *Masks*: the four material channels are smooth fields; the photo carries the sharp edges. Store them
+     at 1.25 m (L11) and upsample in the shader, guided by the 0.3 m colour (joint-bilateral), or derive
+     them in the shader from colour and height. Measured on 40 boulder L13 tiles: 4-channel WebP at 1.25 m
+     = 9.5 % of today's bytes, a 1-byte class map at 1.25 m = 3.2 %.
+  2. *Colour codec*: AVIF (every browser decodes it; we can also ship a WASM decoder for any codec, since the
+     app serves its own files). Measured on 8 boulder NAIP crops at equal PSNR (38 dB): AVIF q60 = 72 % of
+     WebP q82's bytes; JPEG XL q80 = 82 %. Choose by SSIMULACRA2/Butteraugli vs the source, not PSNR.
+  3. *Stop paying for noise*: the source arrives as JPEG q90 from the Planetary Computer (its artefacts and
+     sensor grain cost bits); test fetching lossless, light denoising before encode, and putting fine
+     grain back with the detail layer (3.4).
+  4. *Pyramid redundancy*: levels 12–10 are ~33 % on top of L13. Test a residual pyramid (each level stored
+     as the difference from the upsampled coarser level) or a progressive codec whose first bytes are the
+     coarse level.
+  5. *Our own codec (experiment, time-boxed to 2 sessions)*: a learned image codec trained on NAIP itself
+     (public domain, so unlimited training data), with its decoder in WGSL running on the GPU while
+     streaming. Published learned codecs beat AVIF by ~20–30 % on general photos; a codec trained only on
+     aerial imagery should do better. Adopt only if it beats step 2 by >= 30 % at equal SSIMULACRA2 and
+     decodes a 256² tile in < 2 ms on the M1.
+- **Validate**: `region.py validate --checks size,quality` reports bytes per layer and SSIMULACRA2 of each
+  colour level against the source mosaic; decode time per tile in a browser worker; 8 m / 60 m / 400 m shots
+  before vs after (0.2 metrics) must not change.
+- **Done when**: pax <= 1.0 GB and boulder <= 2.5 GB with 0.3 m everywhere in the region; colour
+  SSIMULACRA2 no worse than today's WebP q82; tile decode <= 4 ms in a worker; shot metrics within the
+  repeatability of 0.2. (Steps 1–2 alone are expected to give pax ~0.95 GB and boulder ~2.2 GB.)
 
 ### 3.1 Uniform levels across the region
 - **Do**: drop the ring/hero distinction in the runtime. Every point of the region streams to its finest
@@ -540,9 +586,39 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
 
 ---
 
+### 4.8 Forest from altitude: the photo's crowns, not dots
+Why trees look wrong today: they are scattered at random density from a vegetation mask, every crown is a
+round lollipop from one generator, and from the air each one is drawn as a separate blob on top of a photo
+that already shows the real trees, so the scene reads as evenly spaced polka dots, never as a canopy.
+- **Do**: every 3D tree stands on a crown found in the lidar (4.1), with that crown's own outline
+  (watershed polygon, not a circle) and its colour sampled from the photo under it, so the 3D crowns and
+  the photo's crowns coincide. Neighbouring crowns interlock (crown radius from the outline, not a minimum
+  spacing). Past a distance where single trees are below a few pixels, stop drawing instances and shade the
+  forest as a canopy material on the terrain, lit by view and sun direction (hot spot, self-shadowing, gaps
+  from the CHM), as in Bruneton & Neyret 2012 "Real-time realistic rendering and lighting of forests";
+  cross-fade the two.
+- **Validate**: 400 m, 1500 m and 5000 m shots of R1 and R2 forest vs NAIP crops at the same scale (0.2);
+  the transition band in a slow climb video.
+- **Done when**: 4.7's criteria at 400 and 1500 m; no visible band where instances stop (frame ΔE < 2 in the
+  climb video); no round or evenly spaced crowns in a 1 km² scan.
+
 ## Phase 5: Realistic tree assets built in Blender
 
-Replaces `tools/make_trees.py` (formula-drawn leaves and bark, one atlas, lollipop forms).
+Replaces `tools/make_trees.py` (formula-drawn leaves and bark, one atlas, lollipop forms). Starts right
+after 3.0, in parallel with Phase 4 (it needs no region data).
+
+### 5.0 What others do (survey 2026-12-16)
+- Nobody publishes an end-to-end "lidar → photoreal individual trees in a browser" pipeline; research tools
+  (CAMP3D, Southampton's forest generator) make forests for training data, not real-time flight.
+- Generators to learn from (parameters, branching, LOD), not to ship as-is: EZ-Tree (MIT, three.js, dozens of
+  parameters and LOD generation), Modular Tree / MTree (Blender), Blender's Sapling (Weber–Penn), the Blender
+  Studio geometry-nodes tree example. Their looks are clean-stylised; photoreal comes from measured species
+  form, scanned leaves and bark, and leaf clustering, which is where 5.2–5.4 spend the effort.
+- Distance representation: octahedral impostors (Ryan Brucks' method; three.js: agargaro/octahedral-impostor,
+  shown with 200k trees; Godot-Octahedral-Impostors; Unity IMP), and for far forest the Bruneton & Neyret
+  canopy shading (Proland). Industry standard is SpeedTree (commercial, not used).
+- Licences: code read for ideas only; nothing copied from repos without a permissive licence; textures
+  CC0/PD only (5.1).
 
 ### 5.1 Sources and ledger
 - **Do**: CC0 photo-scanned bark and leaf/needle textures (ambientCG, Poly Haven) and CC0 reference tree
@@ -608,9 +684,11 @@ Replaces `tools/make_trees.py` (formula-drawn leaves and bark, one atlas, lollip
 
 ---
 
-## Phase 6: Ground, roads and buildings up close
+## Phase 6: Cultural features up close
 
-These carry over the open items from GOALS.md.
+These carry over the open items from GOALS.md, and treat every man-made feature the way Phase 5 treats
+trees: a review sheet per feature (8 m, 30 m, 150 m, 400 m) next to reference photos of the same feature
+type, with numbers where they can be measured.
 
 ### 6.1 Road and parking markings
 - **Do**: markings from TIGER road class (centre lines, edge lines) and detected parking stalls; car
@@ -626,7 +704,25 @@ These carry over the open items from GOALS.md.
 - **Done when**: no doubled roofs (photo roof beside 3D roof) in a 1 km² scan; facade luminance within 15%
   of references.
 
-### 6.3 Water
+### 6.3 Fields, fences and hedgerows
+- **Do**: crop rows and tillage direction from the photo's dominant texture orientation; field edges,
+  fence lines and hedgerows (lidar 0.5–4 m linear features); bare-soil and stubble materials by season.
+- **Done when**: at 30 m and 150 m, row direction matches the photo in >= 90 % of fields; hedgerows present
+  where the lidar shows them.
+
+### 6.4 Power lines, towers and obstacles
+- **Do**: towers, masts and stacks from the FAA Digital Obstacle File (public domain, with heights);
+  transmission lines from public-domain federal data (licence checked per source) or the lidar (wires show as
+  linear returns); pylons and sagging catenary wires; aviation lighting.
+- **Done when**: every DOF obstacle in the region exists at its height ± 2 m; lines follow their corridor in
+  the photo within 3 m.
+
+### 6.5 Cars, bridges, small structures
+- **Do**: parked cars on detected stalls (and the photo's cars removed), moving traffic later; bridges as
+  decks from road class and lidar; light poles, signs, piers and docks where the data has them.
+- **Done when**: no photo-car smears at < 30 m; bridges have open space beneath them in the 8 m shots.
+
+### 6.6 Water
 - **Done when**: shoreline matches the water mask within 2 m; reflections and colour within 15% of
   reference photos at 300 m.
 
@@ -703,9 +799,11 @@ attitude. The F/A-18 flight model becomes just one source.
 
 ### Order
 ```
-0 Harness ─┬─> 1 Portable ─> 2 Region builder ─┬─> 3 Terrain full-res ─┐
-           │                                   └─> 4 Trees from lidar ─┼─> 6 Ground/bldgs ─> 7 Biomes ─> 8 Package
-           └─> 5.1–5.3 Blender trees (can start right away, in parallel) ┘
+0 Harness ─> 1 Portable ─> 2 Region builder ─> 3.0 Format v2 ─┬─> 4 Trees from lidar ─┐
+                                                               ├─> 5 Blender trees ─────┼─> 6 Cultural ─> 7 Biomes ─> 8 Package
+                                                               └─> 3.1–3.5 Rendering ───┘
+Revised 2026-12-16: 3.0 first (it changes the region format, so regions are rebuilt once), then trees are
+the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's sharp imagery.
 9.1–9.2 any time (small); 9.3 after 8.
 ```
 
@@ -724,7 +822,7 @@ attitude. The F/A-18 flight model becomes just one source.
 | 0 | 1–2 |
 | 1 | 1–2 |
 | 2 | 4–6 |
-| 3 | 2–4 |
+| 3 | 2–4 for 3.0 (more if the own-codec experiment is adopted), 2–4 for 3.1–3.5 |
 | 4 | 3–4 |
 | 5 | 6–10 (the hardest to get to photo level) |
 | 6 | 3–5 |
@@ -737,14 +835,18 @@ attitude. The F/A-18 flight model becomes just one source.
 |---|---|---|
 | Lidar is old or missing in places (R1 is 2014) | new buildings missing; tree fallback | flag in plan stage; fallback 4.6; newest project per tile |
 | NAIP mixes years/seasons across strips | colour seams | seam balancing (2.2) with a hard ΔE criterion |
-| 8 GB Air memory with 0.3 m everywhere | stalls or crashes | GPU budget + compressed textures (3.2); 0.6 m option |
+| 8 GB Air memory with 0.3 m everywhere | stalls or crashes | GPU budget + compressed textures (3.2); compact format (3.0) |
 | Photo-level trees up close | the most iteration-heavy part | per-species review sheets and blind A/B; ship LOD1+ first, LOD0 last |
 | Download servers slow or rate-limited | long cold builds | shared source cache; alternative NAIP source (2.2) |
 | Licence creep (CC BY/ODbL data looks tempting) | can't ship freely | PD/CC0 only unless you decide otherwise, per source |
 | UTM zone edges | distorted or rejected regions | refuse at first, handle in 2.9 |
 
 ### Decisions needed from you
-1. Imagery resolution default: 0.3 m where available (~2.5 GB per region) or 0.6 m (~1 GB)?
+1. ~~Imagery resolution default~~ Decided 2026-12-16: 0.3 m everywhere in the region; size comes from 3.0.
 2. Surroundings out to ~150 km: OK at ~300 MB per region?
 3. Test regions R2–R5: keep the suggestions or pick your own?
 4. Any non-PD data allowed (e.g. CC BY canopy-height maps for no-lidar areas)? Default: no.
+5. Dense lidar (2.11): coarser read everywhere, full density only near the centre, or accept ~3 h?
+   Default if not decided: full density within 3 km of the centre, capped density beyond.
+6. Share lidar between overlapping regions by snapping region centres to a 1,280 m grid (centres move up to
+   640 m)? Default: yes.

@@ -1,3 +1,5 @@
+> **Superseded for planning by WORKPLAN.md** (2026-12-14). Kept for the platform rationale.
+
 # FlightSim: web-native F/A-18 sim over real terrain
 > **Read GOALS.md first**: generic pipeline, fast iteration on small look-dev sites, honest comparison to real photos.
 
