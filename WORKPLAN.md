@@ -498,6 +498,14 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **Done when**: pax <= 1.0 GB and boulder <= 2.5 GB with 0.3 m everywhere in the region; colour
   SSIMULACRA2 no worse than today's WebP q82; tile decode <= 4 ms in a worker; shot metrics within the
   repeatability of 0.2. (Steps 1–2 alone are expected to give pax ~0.95 GB and boulder ~2.2 GB.)
+- **Status (2026-12-16): steps 1–2 built.** AVIF colour (q60 4:4:4, speed 8, one thread per worker) and masks at
+  L11/L10 only, upsampled per page on the GPU guided by the colour (`src/shaders/mask_up.wgsl`). pax_north:
+  976 → 413 MB (masks 440 → 40 MB, colour 469 → 382 MB: less than the 69 % measured on land crops, to look at on
+  pax_dev); 13 shots unchanged in mean luminance (±0.5); browser decode 2.4 ms a tile (WebP 1.7). Bake is
+  slower (AVIF encoding): pax_north imagery 34 min vs ~17. Steps 3–5 not started.
+- **How we iterate from here**: look-dev and format work on `pax_dev` (D1, a 5 km square inside pax: suburb,
+  forest, roads, commercial; full bake 7 min, imagery re-bake 4.5 min). Full regions (pax, boulder) are rebuilt
+  only for gate checks, run in the background or overnight.
 
 ### 3.1 Uniform levels across the region
 - **Do**: drop the ring/hero distinction in the runtime. Every point of the region streams to its finest
