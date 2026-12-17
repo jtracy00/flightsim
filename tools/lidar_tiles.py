@@ -65,9 +65,10 @@ def land_tiles(w: dict) -> set[str]:
     import region
     idx = region.index(region.load(w["name"]))
     out = set()
+    ext = region.load(w["name"])["layers"]["colour"]["ext"]
     for k in idx.get("mask", {}).get("10", {}):
-        im = np.asarray(Image.open(region.region_dir(w["name"]) / "c" / "10" / f"{k}.webp"))
-        # alpha is the water mask (255 = water); WebP drops a fully opaque alpha, so no alpha = all water
+        im = np.asarray(Image.open(region.region_dir(w["name"]) / "c" / "10" / f"{k}{ext}"))
+        # alpha is the water mask (255 = water); the encoders drop a fully opaque alpha, so no alpha = all water
         if im.ndim == 3 and im.shape[2] == 4 and (im[..., 3] < 128).mean() > 0.01:
             i, j = map(int, k.split("_"))
             out.add(f"{i // 2}_{j // 2}")

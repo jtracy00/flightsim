@@ -452,6 +452,8 @@ def _weights(X0: float, Y1: float, n: int, present: list[int]) -> dict[int, np.n
 
 
 WEBP_METHOD = 2                   # encoder effort: 2.5x faster than 4 for 4-5% larger tiles (measured on pax)
+MASK_L = 11                       # format v2: material weights stored at 1.25 m (L11) and L10 only; the runtime
+                                  # upsamples them to the 0.3 m colour, guided by it (WORKPLAN 3.0)
 BLOCK_L = 10                      # work unit: one level-10 tile (640 m, 2048 px at level 13); ~1 GB per worker
 
 
@@ -461,7 +463,7 @@ def _bake_block(job):
     import sys
     sys.path.insert(0, str(ROOT_DIR / "tools"))
     from PIL import Image
-    from webtiles import classify, dehaze, haze_at, water_mask
+    from webtiles import classify, dehaze, haze_at, save_colour, water_mask
     import shapely
     i9, j9 = job
     S9 = ROOT / 2 ** BLOCK_L
@@ -517,6 +519,7 @@ def _bake_block(job):
     a = rgbn
     m = M
     px11 = None
+    mf = None                                              # material weights (float), classified at the finest level
     for L in range(13, BLOCK_L - 1, -1):
         r = ROOT / 2 ** L / 256
         ntile = 2 ** (L - BLOCK_L)
@@ -536,16 +539,16 @@ def _bake_block(job):
         col = np.empty_like(a)
         col[..., :3] = dehaze(a[..., :3], D)
         col[..., 3] = (water_mask(a) * 255).astype(np.uint8)
-        mask = classify(a, r) if r <= 2.5 else None
-        (out / "c" / str(L)).mkdir(parents=True, exist_ok=True)
+        if mf is None:
+            mf = classify(a, r).astype(np.float32)
+        mask = np.clip(np.round(mf), 0, 255).astype(np.uint8) if L <= MASK_L else None
         if mask is not None:
             (out / "m" / str(L)).mkdir(parents=True, exist_ok=True)
         for tj in range(ntile):
             for ti in range(ntile):
                 i, j = i9 * ntile + ti, j9 * ntile + (ntile - 1 - tj)
                 r0, c0 = m + tj * 256 - 1, m + ti * 256 - 1
-                Image.fromarray(np.ascontiguousarray(col[r0:r0 + 258, c0:c0 + 258]), "RGBA").save(
-                    out / "c" / str(L) / f"{i}_{j}.webp", "WEBP", quality=82, method=WEBP_METHOD, exact=True)
+                save_colour(out / "c" / str(L) / f"{i}_{j}", col[r0:r0 + 258, c0:c0 + 258])
                 index["colour"].setdefault(str(L), {})[f"{i}_{j}"] = 1
                 if mask is not None:
                     Image.fromarray(np.ascontiguousarray(mask[r0:r0 + 258, c0:c0 + 258]), "RGBA").save(
@@ -554,6 +557,7 @@ def _bake_block(job):
         if L > BLOCK_L:
             f = a.astype(np.uint16)
             a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            mf = (mf[0::2, 0::2] + mf[1::2, 0::2] + mf[0::2, 1::2] + mf[1::2, 1::2]) / 4
             m //= 2
     # level-10 pixels of the block (256 x 256, no margin), raw RGBN, for the coarser levels
     return (i9, j9), index, np.ascontiguousarray(a[m:m + 256, m:m + 256]), coverage, px11

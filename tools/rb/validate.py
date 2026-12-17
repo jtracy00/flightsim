@@ -61,6 +61,10 @@ class Heights:
         return None
 
 
+
+def _colour_ext(d: Path) -> str:
+    return json.loads((d / "manifest.json").read_text())["layers"]["colour"].get("ext", ".webp")
+
 def heights(r: Region) -> dict:
     from pyproj import Transformer
     x0, y0, x1, y1 = r.box_lonlat()
@@ -183,7 +187,7 @@ def _colour_raster(slug: str, L: int, x0: float, y0: float, x1: float, y1: float
     out = np.zeros(((j1 - j0 + 1) * CELLS, (i1 - i0 + 1) * CELLS, 3), np.uint8)
     for j in range(j0, j1 + 1):
         for i in range(i0, i1 + 1):
-            p = d / "c" / str(L) / f"{i}_{j}.webp"
+            p = d / "c" / str(L) / f"{i}_{j}{_colour_ext(d)}"
             if p.exists():
                 a = np.asarray(Image.open(p).convert("RGB"))[1:-1, 1:-1]
                 rr = (j1 - j) * CELLS

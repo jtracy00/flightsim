@@ -202,7 +202,7 @@ def reindex_imagery(r: Region) -> dict:
         tiles = {}
         for Ld in sorted((d / folder).iterdir()):
             if Ld.is_dir() and Ld.name.isdigit():
-                tiles[Ld.name] = {f.stem: 1 for f in Ld.glob("*.webp")}
+                tiles[Ld.name] = {f.stem: 1 for f in Ld.iterdir() if f.suffix in (".webp", ".avif")}
         for L, tt in cidx.items():
             if name == "colour":
                 tiles.setdefault(L, {}).update(tt)
@@ -276,6 +276,7 @@ def composite_coarse(r: Region, coarse: np.ndarray, spacing: float, hz: dict) ->
     surroundings ring outside, so the level-of-detail switch inside the region never changes the source."""
     from PIL import Image
     import region as reg
+    import webtiles
     from webtiles import dehaze, haze_at, water_mask
     d = surround.cache_dir(r.slug)
     s10 = json.loads((d / "colour_s10.json").read_text())
@@ -311,9 +312,7 @@ def composite_coarse(r: Region, coarse: np.ndarray, spacing: float, hz: dict) ->
             col = np.empty_like(tile)
             col[..., :3] = dehaze(tile[..., :3], haze_at(hz, xs[None, :], ys[:, None]))
             col[..., 3] = (water_mask(tile) * 255).astype(np.uint8)
-            p = out / "c" / str(L) / f"{i}_{j}.webp"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            Image.fromarray(col, "RGBA").save(p, "WEBP", quality=82, method=imagery.WEBP_METHOD, exact=True)
+            webtiles.save_colour(out / "c" / str(L) / f"{i}_{j}", col)
             idx.setdefault(str(L), {})[f"{i}_{j}"] = 1
     return idx
 
@@ -342,6 +341,12 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
             raise SystemExit(f"unknown stage '{x}' (stages: {', '.join(names)})")
     t0 = time.time()
     print(f"build {r.slug}: {r.title}, square {2 * r.half / 1000:.2f} km, EPSG:{r.epsg}", flush=True)
+    if force:                                  # forced stages are stale from the start: stages before them that
+        st = load_state(r.slug)                # check another stage's record (bake_terrain checks bake_imagery) see it
+        for x in force:
+            if x in st:
+                st[x] = {**st[x], "done": False, "forced": True}
+        save_state(r.slug, st)
 
     def pending(name: str) -> bool:
         if only and name not in only:

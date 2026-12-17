@@ -334,6 +334,19 @@ def _ss(x, a, b):
     return t * t * (3 - 2 * t)
 
 
+# Region format v2 (WORKPLAN 3.0): colour tiles are AVIF (q60 4:4:4 matched WebP q82 on SSIMULACRA2, 82.5 vs
+# 81.9, at 69 % of the bytes; speed 8 on one thread per bake worker: 30 ms a tile, +1.6 % bytes). Pre-v2 worlds (knhk) keep .webp; readers take the extension from the manifest.
+COLOUR_EXT = ".avif"
+
+
+def save_colour(stem: Path, rgba: np.ndarray) -> Path:
+    """Write one colour tile (RGB + water alpha, RGB kept under alpha 0) at `stem` + COLOUR_EXT."""
+    p = stem.with_suffix(COLOUR_EXT)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.ascontiguousarray(rgba), "RGBA").save(p, "AVIF", quality=60, subsampling="4:4:4", speed=8, max_threads=1)
+    return p
+
+
 def classify(rgbn: np.ndarray, spacing: float) -> np.ndarray:
     from scipy import ndimage
     r, g, b, n = (rgbn[..., k].astype(np.float32) for k in range(4))
@@ -401,9 +414,7 @@ def colour_insets(w: dict, out: Path, index: dict, hz: dict):
                 rgba = np.empty((CELLS + 2, CELLS + 2, 4), np.uint8)
                 rgba[..., :3] = dehaze(rgbn[..., :3], haze_at(hz, xs[None, :], ys[:, None]))
                 rgba[..., 3] = (water_mask(rgbn) * 255).astype(np.uint8)
-                p = out / "c" / str(L) / f"{i}_{j}.webp"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                Image.fromarray(rgba, "RGBA").save(p, "WEBP", quality=82, method=4, exact=True)
+                save_colour(out / "c" / str(L) / f"{i}_{j}", rgba)
                 save_mask(out, L, i, j, rgbn, r, index)
                 lv[f"{i}_{j}"] = 1
                 count += 1
@@ -468,9 +479,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
                             D = haze_at(hz, xs[None, :], ys[:, None])
                             rgba[..., :3] = dehaze(win[..., :3], D)
                             rgba[..., 3] = (water_mask(win) * 255).astype(np.uint8)
-                            path = out / "c" / str(L) / f"{i}_{j}.webp"
-                            path.parent.mkdir(parents=True, exist_ok=True)
-                            Image.fromarray(rgba, "RGBA").save(path, "WEBP", quality=82, method=4, exact=True)   # alpha is the water mask: keep RGB under a=0
+                            save_colour(out / "c" / str(L) / f"{i}_{j}", rgba)   # alpha is the water mask
                             if r <= MASK_MAX_SPACING:
                                 save_mask(out, L, i, j, win, r, index)
                             lv[f"{i}_{j}"] = 1

@@ -43,6 +43,13 @@
    "lon": -76.43,
    "radius_mi": 3.0,
    "note": "WORKPLAN 2.10 overlap test: about half of its square lies inside pax"
+  },
+  "pax_dev": {
+   "id": "D1",
+   "title": "Lexington Park look-dev site (inside pax): suburb, forest, roads, commercial",
+   "lat": 38.268,
+   "lon": -76.447,
+   "radius_mi": 0.8
   }
  }
 }

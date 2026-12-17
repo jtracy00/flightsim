@@ -44,7 +44,7 @@ MANIFEST = "manifest.json"
 FILES = "files.sha256"
 
 # layer -> (folder, file extension); the tile index lives in manifest["layers"][layer]["tiles"]
-LAYERS = {"height": ("h", ".h16z"), "colour": ("c", ".webp"), "mask": ("m", ".webp"),
+LAYERS = {"height": ("h", ".h16z"), "colour": ("c", ".avif"), "mask": ("m", ".webp"),
           "veg": ("v", ".webp"), "buildings": ("b", ".json"), "roads": ("r", ".json")}
 
 
@@ -323,7 +323,7 @@ def migrate(src: Path, slug: str) -> None:
                    "centre (hero 0.31-0.625 m within ~5 km, 2.5 m within 20 km, coarser to 330 km); Phase 2 rebuilds it as a region"}
     m["layers"] = {}
     m["layers"]["height"] = {"dir": "h", "ext": ".h16z", "levels": w["levels"]["height"], "tiles": idx["height"]}
-    m["layers"]["colour"] = {"dir": "c", "ext": ".webp", "levels": w["levels"]["colour"], "tiles": idx["colour"]}
+    m["layers"]["colour"] = {"dir": "c", "ext": LAYERS["colour"][1], "levels": w["levels"]["colour"], "tiles": idx["colour"]}
     if "mask" in idx:
         m["layers"]["mask"] = {"dir": "m", "ext": ".webp", "levels": w["levels"]["mask"], "channels": w["mask_channels"], "tiles": idx["mask"]}
     if veg:

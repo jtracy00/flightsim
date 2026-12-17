@@ -8,6 +8,7 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { boxVisible, frustumPlanes } from "./terrain";
 import type { FrameContext } from "./renderer";
 import worldWGSL from "./shaders/world.wgsl?raw";
+import maskUpWGSL from "./shaders/mask_up.wgsl?raw";
 
 /** The region manifest (src/region.ts) is the world's metadata: grid, layers with tile indexes, sources. */
 export type WorldMeta = RegionManifest;
@@ -55,6 +56,12 @@ export class World {
   private cTex!: GPUTexture;
   /** ground material weights (asphalt, concrete, grass, forest floor), same layers as the colour pages */
   private mTex!: GPUTexture;
+  private cExt = ".webp";                       // colour tile format, from the manifest (format v2: .avif)
+  private mStage!: GPUTexture;                  // one coarse (level 11) mask tile on its way to a finer page
+  private upPipe!: GPUComputePipeline;
+  private upU!: GPUBuffer;
+  private upGroup!: GPUBindGroup;
+  private maskBlobs = new Map<string, Promise<Blob | null>>();   // recent level-11 mask files (shared by 4-16 pages)
   private h = new PageCache(H_LAYERS);
   private c = new PageCache(C_LAYERS);
   private wants = new Map<string, number>();   // "h:L/i_j" -> priority (lower first)
@@ -103,6 +110,7 @@ export class World {
     this.meta = await loadManifest(this.slug);
     const L = this.meta.layers;
     this.index = { height: L.height.tiles as Index["height"], colour: L.colour.tiles as Index["colour"], mask: L.mask?.tiles as Index["mask"] };
+    this.cExt = (L.colour as { ext?: string }).ext ?? ".webp";
     this.hTex = d.createTexture({ size: [HN, HN, H_LAYERS], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "height pages" });
     this.cTex = d.createTexture({
       size: [CN, CN, C_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: 9, label: "colour pages",
@@ -110,8 +118,20 @@ export class World {
     });
     this.mTex = d.createTexture({
       size: [CN, CN, C_LAYERS], format: "rgba8unorm", mipLevelCount: 9, label: "material pages",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.STORAGE_BINDING,
     });
+    // format v2 stores material weights at 1.25 m only: finer pages get them upsampled on the GPU (mask_up.wgsl)
+    this.mStage = d.createTexture({ size: [CN, CN], format: "rgba8unorm", label: "coarse mask stage",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    this.upPipe = d.createComputePipeline({ layout: "auto", compute: { module: shader(d, maskUpWGSL, "mask_up"), entryPoint: "main" } });
+    this.upU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.upGroup = d.createBindGroup({ layout: this.upPipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: this.upU } },
+      { binding: 1, resource: this.mStage.createView() },
+      { binding: 2, resource: this.cTex.createView({ dimension: "2d-array" }) },
+      { binding: 3, resource: d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" }) },
+      { binding: 4, resource: this.mTex.createView({ dimension: "2d-array", baseMipLevel: 0, mipLevelCount: 1 }) },
+    ] });
     for (let l = 0; l <= LMAX; l++) this.ranges.push(this.lodDetail * 2 ** (LMAX - l));
     const u = new Float32Array(8 + 16 + 16 * 4);
     u.set([this.meta.height_scale, this.meta.height_offset, EARTH_R, GRID], 0);
@@ -245,7 +265,7 @@ export class World {
         this.device.queue.writeTexture({ texture: this.hTex, origin: [0, 0, layer] }, heights, { bytesPerRow: HN * 2, rowsPerImage: HN }, [HN, HN, 1]);
         cache.pages.set(k, { layer, used: this.frame, pinned, heights, born: performance.now() });
       } else {
-        const r = await fetch(`${this.base}/c/${k}.webp`);
+        const r = await fetch(`${this.base}/c/${k}${this.cExt}`);
         if (!r.ok) throw new Error(`${k}: ${r.status}`);
         const blob = await r.blob();
         this.bytes += blob.size;
@@ -258,12 +278,33 @@ export class World {
         // material weights for the same tile, where the bake classified it (fine levels only)
         const [L, ij] = k.split("/");
         let mask = false;
+        const lv = +L, [ti, tj] = ij.split("_").map(Number);
+        const opts: ImageBitmapOptions = { colorSpaceConversion: "none", premultiplyAlpha: "none" };
         if (this.index.mask?.[L]?.[ij]) {
           const mr = await fetch(`${this.base}/m/${k}.webp`);
           if (mr.ok) {
-            const mb = await createImageBitmap(await mr.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+            const mb = await createImageBitmap(await mr.blob(), opts);
             this.device.queue.copyExternalImageToTexture({ source: mb }, { texture: this.mTex, origin: [0, 0, layer] }, [CN, CN]);
             mb.close();
+            generateMips(this.device, this.mTex, false, layer);
+            mask = true;
+          }
+        } else if (lv > 11 && lv <= 13 && this.index.mask?.["11"]?.[`${ti >> (lv - 11)}_${tj >> (lv - 11)}`]) {
+          const blob = await this.coarseMask(`11/${ti >> (lv - 11)}_${tj >> (lv - 11)}`);
+          if (blob) {
+            const mb = await createImageBitmap(blob, opts);
+            const n = 1 << (lv - 11);
+            // stage, then upsample into the page (queue order keeps the shared stage and uniforms safe)
+            this.device.queue.copyExternalImageToTexture({ source: mb }, { texture: this.mStage }, [CN, CN]);
+            mb.close();
+            this.device.queue.writeBuffer(this.upU, 0, new Uint32Array([layer, ti & (n - 1), n - 1 - (tj & (n - 1)), lv - 11]));
+            const enc = this.device.createCommandEncoder();
+            const cp = enc.beginComputePass();
+            cp.setPipeline(this.upPipe);
+            cp.setBindGroup(0, this.upGroup);
+            cp.dispatchWorkgroups(Math.ceil(CN / 8), Math.ceil(CN / 8));
+            cp.end();
+            this.device.queue.submit([enc.finish()]);
             generateMips(this.device, this.mTex, false, layer);
             mask = true;
           }
@@ -277,6 +318,17 @@ export class World {
       cache.pending.delete(k);
       this.inflight--;
     }
+  }
+
+  /** A level-11 mask file, kept for the next few pages that share it. */
+  private coarseMask(k: string): Promise<Blob | null> {
+    let p = this.maskBlobs.get(k);
+    if (!p) {
+      p = fetch(`${this.base}/m/${k}.webp`).then((r) => (r.ok ? r.blob() : null), () => null);
+      this.maskBlobs.set(k, p);
+      if (this.maskBlobs.size > 48) this.maskBlobs.delete(this.maskBlobs.keys().next().value!);
+    }
+    return p;
   }
 
   private pump() {
