@@ -463,6 +463,13 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   or accept the time (decision 5 below). Then finish boulder's lidar and buildings.
 - Hand checks still open: 30 trees and 20 buildings (2.4), the 300-point mask confusion matrix (2.5).
 - **Done when**: pax and boulder rebuilt in the v2 format pass every 2.10 check, boulder's seam included.
+- **Status (2026-12-16):** pax done (see 3.0). Boulder: 10 m ring now from the Planetary Computer, 221 NAIP
+  quarter-quads, primary year first, 0 % USGS fill (73–81 s). Finding: neighbouring quarter-quads are cut from
+  one statewide mosaic, so their overlaps are identical pixels (763 overlaps, median log ratio 0.000); per-quad
+  gains do nothing and the cutline score passes by construction. The seams that remain are flight-date lines
+  inside that mosaic (boulder: 21 Aug vs 19 Oct 2023). Lidar: full density within 1.5 km of the centre (a
+  full-density tile takes ~18 min on this machine), capped beyond; it streams in the background and resumes
+  where it stopped.
 
 ## Phase 3: Compact region format, then terrain rendering at full resolution
 
@@ -506,6 +513,10 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **How we iterate from here**: look-dev and format work on `pax_dev` (D1, a 5 km square inside pax: suburb,
   forest, roads, commercial; full bake 7 min, imagery re-bake 4.5 min). Full regions (pax, boulder) are rebuilt
   only for gate checks, run in the background or overnight.
+- **pax rebuilt in v2 (2026-12-16): 0.98 GB, passes every check** (was 2.6 GB): colour 725 MB, masks 125 MB,
+  heights 112 MB; heights RMS 0.20 m; cutlines ΔE 0.07; imagery bake 69 min on a busy machine. Water-containing
+  tiles now smooth the RGB under clear water before encoding (22 % fewer bytes on those tiles); pax was baked
+  just before that change, so its next rebuild will be a little smaller again.
 
 ### 3.1 Uniform levels across the region
 - **Do**: drop the ring/hero distinction in the runtime. Every point of the region streams to its finest
@@ -513,6 +524,11 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **Validate**: debug overlay coloured by level and by texels per pixel, at 60 m, 300 m, 1500 m.
 - **Done when**: everywhere in the region, texels per pixel <= 1.5 down to the source limit; no
   region of 2.5 m imagery at low altitude.
+- **Status (2026-12-16): done for the median, not the tail.** Colour is now resolved at the patch's own level
+  (was one coarser), patches are 32² cells (was 64²), the finest level is L14 (0.3 m colour stays at L13) and the
+  page cache holds 512 colour pages. `sim.stats.texelsPerPx` reports it per frame. pax_north shots: median
+  1.33–1.48 texels per pixel (was ~3); p95 2–3 on close shots; top-down zooms read 2.7–2.9, which is the
+  source's 0.3 m. Detail measure (Laplacian) up 40–90 % across shots. Texture memory 583 MB.
 
 ### 3.2 Memory and streaming budget
 - **Do**: LRU tile cache with a GPU budget; prefetch along the velocity vector; decode in workers.
@@ -521,6 +537,13 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
   resident memory and tile misses.
 - **Done when**: GPU memory < 1.5 GB, no frame > 50 ms from streaming, < 1% of frames show a coarser
   level than wanted at 150 m AGL; first frame < 5 s after load on a warm disk.
+- **Status (2026-12-16): built; the numbers wait for an idle machine.** The selection also runs from where the
+  camera will be in 1.5 s and queues those tiles behind the visible ones; a request for a level two or more
+  below what's loaded also asks for the wanted level directly (was one level at a time); 16 requests in flight
+  (was 8). The flythrough reports `coarseFramePct` (frames where >10 % of patches wait on imagery). pax_north,
+  150 m AGL, 250 m/s, with a bake and lidar running: 10.6 % → 4.3 % on one leg; a 7-leg, 5-minute run gave
+  0.9–3.7 % per leg, 0.6–1.2 % of frames over 50 ms, GPU textures 583 MB. Not yet: the 10-minute run on an
+  idle machine, workers for decode (`createImageBitmap` already decodes off the main thread), KTX2.
 
 ### 3.3 Level transitions and the eye-level seam
 - **Do**: fix GOALS.md open item 1 (patches differing in material weights); geomorph height between
@@ -528,6 +551,12 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **Validate**: frame-difference video of a slow descent and a slow pan; 2 m and 8 m shots straddling
   tile edges.
 - **Done when**: no pop larger than ΔE 2 between consecutive frames; no visible tile edge at eye level.
+- **Status (2026-12-16): colour blend built; the descent test waits.** Each patch blends its imagery toward
+  the parent level's across the morph zone, matching the height geomorph, so the 2× texel step at a ring
+  boundary is spread out instead of a line. On the pax_north shots it changes nothing visible (the ring-line
+  measure moves by < 0.05): with mipmaps the step was already below what shows. Material weights per patch
+  (GOALS open item 1) now come from one upsampled L11 source everywhere, which removes that cause of patch
+  edges. The frame-difference descent needs an idle machine to be meaningful.
 
 ### 3.4 Close-range detail retuned for a sharper base
 - **Do**: retune the detail-texture blend (ambientCG sets) so it only adds detail below the photo's
@@ -535,10 +564,14 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
 - **Validate**: power spectrum (0.2) of 8 m and 60 m shots vs reference photos at the same distance.
 - **Done when**: texture energy at 0.1–2 m feature sizes within 30% of the photos; median luminance within
   10%; asphalt p5/p95 spread within 20% of the measured lot (GOALS.md anchors: 64/113/149).
+- **Status (2026-12-16): not started.** Do it on pax_dev with trees in (Phase 4/5), since forest and roadside
+  views are where it shows; pax_north has no trees, so its eye-level shots read as bare ground.
 
 ### 3.5 Performance
 - **Done when** (reference machine, 1440p window): >= 60 fps at 1500 m, >= 45 fps at 60–300 m over dense
   forest with trees on, terrain pass < 4 ms.
+- **Status (2026-12-16): not measured.** Every perf number tonight was taken with a region bake and lidar
+  running, so none counts. Run `sim.perf` on an idle machine before Phase 4.
 
 ### 3.6 Seam check (validation only)
 Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so
@@ -884,6 +917,7 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 3. Test regions R2–R5: keep the suggestions or pick your own?
 4. Any non-PD data allowed (e.g. CC BY canopy-height maps for no-lidar areas)? Default: no.
 5. Dense lidar (2.11): coarser read everywhere, full density only near the centre, or accept ~3 h?
-   Default if not decided: full density within 3 km of the centre, capped density beyond.
+   Default if not decided: full density within 1.5 km of the centre, capped density beyond (3 km measured at
+   ~13 tiles x 20 min on boulder, so it was halved).
 6. Share lidar between overlapping regions by snapping region centres to a 1,280 m grid (centres move up to
    640 m)? Default: yes.

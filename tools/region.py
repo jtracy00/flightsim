@@ -48,6 +48,15 @@ LAYERS = {"height": ("h", ".h16z"), "colour": ("c", ".avif"), "mask": ("m", ".we
           "veg": ("v", ".webp"), "buildings": ("b", ".json"), "roads": ("r", ".json")}
 
 
+
+def colour_tile(wdir, L, k):
+    """A colour tile's path: AVIF in v2 regions, WebP in v1 (WORKPLAN 3.0)."""
+    for ext in (".avif", ".webp"):
+        p = Path(wdir) / "c" / str(L) / f"{k}{ext}"
+        if p.exists():
+            return p
+    return Path(wdir) / "c" / str(L) / f"{k}.avif"
+
 def region_dir(slug: str) -> Path:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_\-]{0,63}", slug):
         raise SystemExit(f"bad region slug {slug!r}: lower-case letters, digits, - and _")

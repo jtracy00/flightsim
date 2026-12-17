@@ -23,7 +23,7 @@ const LMAX = 14;              // finest node level (40 m patches, 1.25 m vertice
 const HD = 3;                 // a level-L patch's vertex spacing is height level L - HD's (GRID 32 = 2^5, 256 = 2^8)
 const CMAX = 13;              // finest colour level (0.3125 m)
 const MAX_INST = 6000;
-const INST_FLOATS = 20;
+const INST_FLOATS = 24;
 const FADE_S = 0.6;
 const H_LAYERS = 320;
 const C_LAYERS = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
@@ -537,6 +537,9 @@ export class World {
       page(hA, this.meta.cells, 1, 4);
       page(hB, this.meta.cells, 1, 8);
       page(cA, this.meta.cells, 1, 12);
+      // parent-level colour for the morph-zone blend (same page where the patch is past the finest colour level)
+      const cB = L <= CMAX && cA.L === Math.min(L, CMAX) && cA.L > 0 ? (this.resolve("c", cA.L - 1, cx, cy, dist) ?? cA) : cA;
+      page(cB, this.meta.cells, 1, 20);
       const age = (now - (hA.p.born ?? 0)) / 1000;
       out[o + 16] = hB !== hA && age < FADE_S ? 1 - age / FADE_S : 0;
       out[o + 17] = cA.p.mask ? 1 : 0;

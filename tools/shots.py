@@ -62,7 +62,7 @@ def load_layers(wdir: Path, centre: tuple[float, float], radius: float):
         for i in range(i0, i1 + 1):
             k = f"{i}_{j}"
             r0, c0 = (j1 - j) * px, (i - i0) * px           # row 0 = north
-            pm, pc = wdir / "m" / str(L) / f"{k}.webp", wdir / "c" / str(L) / f"{k}.webp"
+            pm, pc = wdir / "m" / str(L) / f"{k}.webp", region.colour_tile(wdir, L, k)
             if k in mkeys and pm.exists():
                 mask[r0:r0 + px, c0:c0 + px] = np.asarray(Image.open(pm).convert("RGBA"))[1:-1, 1:-1]
                 have[r0:r0 + px, c0:c0 + px] = True

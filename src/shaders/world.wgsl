@@ -10,6 +10,7 @@ struct Inst {
   hB: vec4f,    // coarse height page, same layout
   cA: vec4f,    // colour page: layer, texel x of node SW corner, texel y (from the north edge), texels per grid unit
   ex: vec4f,    // x: fade toward the coarse data while a just-arrived fine tile blends in; y: 1 if the colour page has material weights
+  cB: vec4f,    // the parent level's colour page, same layout: blended in across the morph zone (WORKPLAN 3.3)
 };
 struct WorldP {
   dec: vec4f,                 // x: metres per height unit, y: offset units, z: earth radius m, w: grid cells per patch
@@ -67,6 +68,9 @@ struct VOut {
   @location(4) @interpolate(flat) clayer: i32,
   @location(5) gridM: f32,                      // metres per grid unit (for detail fade)
   @location(6) @interpolate(flat) hasMat: f32,
+  @location(7) cuvB: vec2f,
+  @location(8) @interpolate(flat) clayerB: i32,
+  @location(9) kc: f32,                         // colour morph: 0 own level, 1 parent level (at the ring's outer edge)
 };
 
 fn gridHeight(I: Inst, g: vec2f, k: f32) -> f32 {
@@ -86,7 +90,8 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
   let r0 = I.rel.xy + grid * gm;
   let z0 = hPage(i32(I.hA.x), pageCoord(I.hA, grid));
   let d0 = length(vec3f(r0, z0 - F.camPos.z));
-  let k = max(saturate((d0 - m.x) / max(m.y - m.x, 1e-3)), I.ex.x);
+  let km = saturate((d0 - m.x) / max(m.y - m.x, 1e-3));
+  let k = max(km, I.ex.x);
   let fr = fract(grid * 0.5) * 2.0;
   let g = grid - fr * k;
   let rel2 = I.rel.xy + g * gm;
@@ -106,6 +111,9 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
   o.world = vec3f(F.camPos.xy + rel2, z);
   o.cuv = vec2f(I.cA.y + g.x * I.cA.w, I.cA.z - g.y * I.cA.w) / CN;
   o.clayer = i32(I.cA.x);
+  o.cuvB = vec2f(I.cB.y + g.x * I.cB.w, I.cB.z - g.y * I.cB.w) / CN;
+  o.clayerB = i32(I.cB.x);
+  o.kc = km;
   o.gridM = gm;
   o.hasMat = I.ex.y;
   return o;
@@ -405,7 +413,9 @@ struct FOut { @location(0) c: vec4f };
 
 @fragment
 fn fs(i: VOut) -> FOut {
-  let c = textureSample(cPages, csmp, i.cuv, i.clayer);
+  // the ring's own imagery, blended toward the parent level's toward its outer edge, so the sharpness step at
+  // a ring boundary (texels 2x larger outside) is spread over the morph zone instead of a line (3.3)
+  let c = mix(textureSample(cPages, csmp, i.cuv, i.clayer), textureSample(cPages, csmp, i.cuvB, i.clayerB), i.kc);
   for (var h = 0u; h < u32(P.dbg.y); h++) {
     let r = P.holes[h];
     if (all(i.world.xy > r.xy) && all(i.world.xy < r.zw)) { discard; }

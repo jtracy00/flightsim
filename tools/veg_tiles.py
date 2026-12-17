@@ -33,6 +33,38 @@ def srgb_to_lin(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
+def forest_clean(wdir: Path, k: str, f10: np.ndarray) -> np.ndarray:
+    """Forest weight for tree placement, without the thin false-forest lines that a 0.3 m classification leaves
+    along shadowed edges (ditches, field borders, taxiway shoulders), judged at 1.25 m (L11) by shape: long thin
+    components go, compact crowns and stands stay; then averaged back to 2.5 m."""
+    from scipy import ndimage
+    i, j = map(int, k.split("_"))
+    up = np.kron(f10, np.ones((2, 2), np.float32))               # fallback where an L11 tile is missing
+    for dy in (0, 1):
+        for dx in (0, 1):
+            p = wdir / "m" / "11" / f"{2 * i + dx}_{2 * j + dy}.webp"
+            if p.exists():
+                t = np.asarray(Image.open(p).convert("RGBA"))[1:-1, 1:-1, 3].astype(np.float32)
+                r0, c0 = (1 - dy) * 256, dx * 256                # row 0 = north
+                up[r0:r0 + 256, c0:c0 + 256] = t
+    # thin elongated forest (up to ~7.5 m wide, much longer than wide) is an edge artefact, not crowns: open
+    # with a 7.5 m disc, then of what the opening removed keep the compact pieces (lone trees, small groups) and
+    # drop the elongated ones (area > 3 x pi r^2 for the piece's largest inscribed radius r)
+    bw = up > 128
+    yy, xx = np.mgrid[-3:4, -3:4]
+    disc = xx * xx + yy * yy <= 9
+    kept = ndimage.binary_opening(bw, disc)
+    rest = bw & ~kept
+    lab, n = ndimage.label(rest, np.ones((3, 3), bool))
+    if n:
+        idx = np.arange(1, n + 1)
+        r = ndimage.maximum(ndimage.distance_transform_edt(rest), lab, idx)
+        area = ndimage.sum(rest, lab, idx)
+        thin = area > 3.0 * np.pi * np.maximum(r, 1.0) ** 2
+        up = np.where(np.concatenate([[False], thin])[lab], 0.0, up)
+    return up.reshape(256, 2, 256, 2).mean((1, 3))
+
+
 def main(name: str) -> None:
     import region
     wdir = region.region_dir(name)
@@ -42,9 +74,10 @@ def main(name: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     tiles, dense = [], []
     for n, k in enumerate(keys):
-        c = np.asarray(Image.open(wdir / "c" / str(L) / f"{k}.webp").convert("RGBA")).astype(np.float32)
+        c = np.asarray(Image.open(region.colour_tile(wdir, L, k)).convert("RGBA")).astype(np.float32)
         m = np.asarray(Image.open(wdir / "m" / str(L) / f"{k}.webp").convert("RGBA")).astype(np.float32)
         c, m = c[1:-1, 1:-1], m[1:-1, 1:-1]          # drop the one-pixel apron: 256 x 256 covering the tile
+        m[..., 3] = forest_clean(wdir, k, m[..., 3])
         dens = (m[..., 3] / 255.0) * (1.0 - c[..., 3] / 255.0)
         if dens.max() < 0.08:
             continue

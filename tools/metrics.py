@@ -210,7 +210,7 @@ def ortho(world: str, x: float, y: float, w_m: float, h_m: float, size: tuple[in
         mos = np.zeros(((j1 - j0 + 1) * 256, (i1 - i0 + 1) * 256, 3), np.uint8)
         for j in range(j0, j1 + 1):
             for i in range(i0, i1 + 1):
-                t = np.asarray(Image.open(wdir / "c" / str(L) / f"{i}_{j}.webp").convert("RGB"))[1:-1, 1:-1]
+                t = np.asarray(Image.open(region.colour_tile(wdir, L, f"{i}_{j}")).convert("RGB"))[1:-1, 1:-1]
                 r0, c0 = (j1 - j) * 256, (i - i0) * 256
                 mos[r0:r0 + 256, c0:c0 + 256] = t
         ox, oy = -half + i0 * S, -half + (j1 + 1) * S          # world x of column 0 edge, y of row 0 edge
