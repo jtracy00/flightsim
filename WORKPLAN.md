@@ -470,6 +470,12 @@ source tile in a shared cache (`cache/sources/`), so a second region that overla
   inside that mosaic (boulder: 21 Aug vs 19 Oct 2023). Lidar: full density within 1.5 km of the centre (a
   full-density tile takes ~18 min on this machine), capped beyond; it streams in the background and resumes
   where it stopped.
+- **Boulder rebuilt in v2 (2026-12-17): 1.67 GB (was 5.58), passes every check, the edge seam included**:
+  region-edge ΔE mean 1.8, p95 3.2–3.7 per side (was 6.3, failing); cutlines 0.08; heights RMS 0.40 m; bake
+  85 min. The seam scan's top candidates are ridge shading, roads and suburb edges (no imagery joins). The tree
+  fix shows here too: the v1 masks had put a forest on a sports field.
+  **Not done: lidar.** 30 of 256 tiles; 226 failed on a network outage overnight and were restarted (they
+  resume); ~6 h at 3 jobs. Then rerun `veg,buildings,finalize`.
 
 ## Phase 3: Compact region format, then terrain rendering at full resolution
 
@@ -517,6 +523,11 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
   heights 112 MB; heights RMS 0.20 m; cutlines ΔE 0.07; imagery bake 69 min on a busy machine. Water-containing
   tiles now smooth the RGB under clear water before encoding (22 % fewer bytes on those tiles); pax was baked
   just before that change, so its next rebuild will be a little smaller again.
+  Forest masks changed character with the 0.3 m classification: the v1 masks (classified at 2.5 m) called mown
+  dark grass around the airfield forest and planted a forest on it; the v2 ones are right there but drew thin
+  forest lines along shadowed edges, which became rows of trees. The tree stage now drops thin elongated forest
+  (opened with a 7.5 m disc; removed pieces kept only if compact, i.e. lone trees). Phase 4's hand labels will
+  measure this properly.
 
 ### 3.1 Uniform levels across the region
 - **Do**: drop the ring/hero distinction in the runtime. Every point of the region streams to its finest
