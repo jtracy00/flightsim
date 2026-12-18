@@ -31,13 +31,6 @@
    "lon": -112.383,
    "radius_mi": 5.6
   },
-  "baltimore": {
-   "id": "R5",
-   "title": "Downtown Baltimore, MD",
-   "lat": 39.287,
-   "lon": -76.612,
-   "radius_mi": 5.6
-  },
   "pax_north": {
    "id": "T1",
    "title": "Patuxent River north (overlap test with pax)",
@@ -54,6 +47,16 @@
    "lon": -76.447,
    "radius_mi": 0.8,
    "snap_to": "pax"
+  },
+  "nyc": {
+   "id": "R5",
+   "title": "Lower Manhattan, NY (towers, setbacks, street canyons)",
+   "lat": 40.708,
+   "lon": -74.011,
+   "radius_mi": 1.9,
+   "snap_m": 10,
+   "note": "WORKPLAN 5B.1: ~3 km radius, Jersey City and Brooklyn waterfronts in view. USGS lidar NY_CMPG_2013.",
+   "dense_urban": true
   }
  }
 }

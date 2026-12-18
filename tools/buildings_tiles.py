@@ -39,6 +39,8 @@ from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, wor
 
 L = 9
 RES = 1.0
+MAX_HAG = 600                  # tallest building height kept (m); lidar_tiles.MAX_HAG
+DENSE_URBAN = False             # set from tools/regions.json in main()
 MARGIN = 80                     # metres of neighbouring tiles around a tile, so edge buildings are whole
 MIN_H, MAX_NDVI, MAX_ROUGH, MIN_AREA, RECT_FIT = 2.5, 0.35, 0.8, 30.0, 0.65
 
@@ -96,7 +98,7 @@ class Naip:
 def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float):
     """Footprints (world-frame polygons) from an nDSM window and NAIP on the same grid."""
     nd = nd.copy()
-    nd[(nd < -1) | (nd > 80)] = 0
+    nd[(nd < -1) | (nd > MAX_HAG)] = 0
     nd = ndimage.grey_closing(nd, size=3)       # fill dropouts between returns
     m = ndimage.uniform_filter(nd, 3)
     rough = np.sqrt(np.maximum(ndimage.uniform_filter(nd * nd, 3) - m * m, 0))   # roofs smooth, crowns not
@@ -177,9 +179,11 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         ridge = max(ridge, eave)
         # Lidar without a building class puts canopy into the nDSM: a small footprint with 12 m+ eaves is a
         # crown (or a house hidden under one). House-sized footprints are capped at two storeys.
-        if g.area < 1500 and eave > 12.0:
+        # Off in dense cities (regions.json "dense_urban"), where small tall footprints are real; 5B.2 replaces
+        # these guards with a roof/crown test.
+        if not DENSE_URBAN and g.area < 1500 and eave > 12.0:
             continue
-        if g.area < 400 and eave > 6.5:
+        if not DENSE_URBAN and g.area < 400 and eave > 6.5:
             eave, ridge = 6.0, (min(ridge, 9.0) if pitched else 6.0)
         # vehicles and sign gantries: small, low, on pavement
         if g.area < 60 and ridge < 4.5:
@@ -214,6 +218,9 @@ def main():
     a = ap.parse_args()
     w = world(a.world)
     lid = cache_dir(w) / "lidar"
+    global DENSE_URBAN
+    spec = json.loads((Path(__file__).parent / "regions.json").read_text())["regions"].get(w["name"], {})
+    DENSE_URBAN = bool(spec.get("dense_urban"))
     import region
     out = region.region_dir(w["name"]) / "b"
     out.mkdir(parents=True, exist_ok=True)

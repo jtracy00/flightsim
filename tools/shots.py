@@ -241,6 +241,7 @@ def main() -> None:
     ap.add_argument("--centre", default="0,0", help="world metres x,y (default: the world origin)")
     ap.add_argument("--radius", type=float, default=9080.0, help="metres (default 9080 = 100 sq mi circle)")
     ap.add_argument("--review", action="store_true", help="also write renders/targets_<set>.jpg: each target on the imagery")
+    ap.add_argument("--buildings", action="store_true", help="the building shot set (WORKPLAN 5B.1) instead of the look-dev set")
     a = ap.parse_args()
     wdir = region.region_dir(a.world)
     centre = tuple(float(v) for v in a.centre.split(","))
@@ -267,6 +268,14 @@ def main() -> None:
         if kind == "nadir" and nadir_sun:
             shots[name]["sun"] = nadir_sun          # lit like the ortho it is compared with (4.7)
 
+    if a.buildings:
+        building_set(P, recs, add, front, targets, to_sun, centre, a.radius, lay, wdir)
+    else:
+        lookdev_set(P, recs, add, front, targets, to_sun, centre, a, lay, wdir, openg, origin)
+    finish(a, centre, lay, targets, shots)
+
+
+def lookdev_set(P, recs, add, front, targets, to_sun, centre, a, lay, wdir, openg, origin):
     # --- overview (always): oblique from the sun side, and a top-down view of the centre
     cx, cy = centre
     add("region_1500m", "overview", (*front(cx, cy, 5000), 1500), (cx, cy, 0), 60)
@@ -426,6 +435,9 @@ def main() -> None:
         add("suburb_top_400m", "nadir", (x, y - 3.5, 400), (x, y, 0), 40, "near-nadir, north up: compare with the ortho")
         add("suburb_150m", "suburb", (*front(x, y, 400), 150), (x, y, 0), 60)
 
+
+
+def finish(a, centre, lay, targets, shots):
     out = {"version": 1, "world": a.world, "set": a.set, "centre": list(centre), "radius_m": a.radius,
            "sun": SUN, "exposure": EXPOSURE, "size": SIZE, "time": 0,
            "source": "tools/shots.py (picked from m/10, c/10 alpha, b/, airfield.json)", "forest_source": lay["forest_src"],
@@ -435,11 +447,131 @@ def main() -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(json.dumps(out, indent=1))
     print(f"{dst.relative_to(ROOT)}: {len(shots)} shots, targets: {', '.join(targets)}")
-    missing = {"forest_interior", "forest_edge", "field", "road", "lot", "house", "commercial", "shore", "runway", "suburb"} - set(targets)
+    want = BUILDING_TARGETS if a.buildings else {"forest_interior", "forest_edge", "field", "road", "lot", "house", "commercial", "shore", "runway", "suburb"}
+    missing = want - set(targets)
     if missing:
         print("  not found in this region:", ", ".join(sorted(missing)))
     if a.review:
         review(a.world, a.set, out["targets"])
+
+
+BUILDING_TARGETS = {"house", "suburb", "hangar", "dense", "street", "towers"}
+
+
+def building_set(P, recs, add, front, targets, to_sun, centre, radius, lay, wdir=None):
+    """WORKPLAN 5B.1: one shot set that serves a suburb (pax) and a downtown (nyc); a target the region lacks is
+    skipped. house 8/30 m, suburb 150 m, hangar 30 m, densest block 400 m nadir, a street with buildings on both
+    sides at 2 and 30 m, the tallest towers from a rooftop 150 m and a 1500 m skyline oblique."""
+    cx, cy = centre
+    near = lambda b: math.hypot(b["c"][0] - cx, b["c"][1] - cy) < radius
+    # building height grid (max ridge per GRID cell), for streets and towers
+    img = Image.new("I", (P.b.shape[1], P.b.shape[0]), 0)
+    d = ImageDraw.Draw(img)
+    for b in sorted(recs, key=lambda b: b["ridge"]):
+        d.polygon([((x - P.origin[0]) / GRID, (P.origin[1] - y) / GRID) for x, y in b["ring"]], fill=int(b["ridge"] * 10))
+    H = np.asarray(img, np.float32) / 10.0
+
+    # suburb: most houses per hectare over 300 m
+    hc = np.zeros_like(P.b)
+    for b in recs:
+        if b["kind"] == 0:
+            r, c = int((P.origin[1] - b["c"][1]) / GRID), int((b["c"][0] - P.origin[0]) / GRID)
+            if 0 <= r < hc.shape[0] and 0 <= c < hc.shape[1]:
+                hc[r, c] += 1
+    houses_ha = ndi.uniform_filter(hc, 60, mode="constant") * 60 * 60 / 9.0
+    sb = P.best(np.minimum(houses_ha, 10) / 10, (houses_ha > 4) & (P.frac("water", 300) < 0.1))
+    if sb:
+        x, y, _ = sb
+        targets["suburb"] = {"x": x, "y": y}
+        add("suburb_150m", "suburb", (*front(x, y, 400), 150), (x, y, 0), 60)
+        add("suburb_top_400m", "nadir", (x, y - 3.5, 400), (x, y, 0), 40, "near-nadir, north up: compare with the ortho")
+
+    # house: front-lit wall from open ground, at 8 m and 30 m
+    hx, hy = (targets["suburb"]["x"], targets["suburb"]["y"]) if "suburb" in targets else (cx, cy)
+    for b in sorted((b for b in recs if b["rect"] and b["kind"] == 0 and 80 < b["area"] < 400 and 5 < b["ridge"] < 12 and near(b)),
+                    key=lambda b: math.hypot(b["c"][0] - hx, b["c"][1] - hy))[:400]:
+        hit = False
+        for sgn, ax, h in ((1, "v", "hw"), (-1, "v", "hw"), (1, "u", "hl"), (-1, "u", "hl")):
+            nrm = (sgn * b[ax][0], sgn * b[ax][1])
+            if nrm[0] * to_sun[0] + nrm[1] * to_sun[1] < 0.2:
+                continue
+            wx, wy = b["c"][0] + nrm[0] * b[h], b["c"][1] + nrm[1] * b[h]
+            line = [(wx + nrm[0] * s, wy + nrm[1] * s) for s in np.linspace(3, 25, 6)]
+            if all(P.at(P.b, *q) < 0.05 and P.at(lay["forest"], *q) < 0.3 and P.at(lay["water"], *q) < 0.1 for q in line):
+                targets["house"] = {"x": b["c"][0], "y": b["c"][1], "area_m2": round(b["area"]), "ridge_m": b["ridge"]}
+                add("house_8m", "building", (wx + nrm[0] * 22, wy + nrm[1] * 22, 8), (wx, wy, b["eave"] * 0.6), 60)
+                add("house_30m", "building", (wx + nrm[0] * 55, wy + nrm[1] * 55, 30), (b["c"][0], b["c"][1], 2), 55)
+                hit = True
+                break
+        if hit:
+            break
+
+    # hangar: the biggest low, wide building (pax's hangars), seen from the sun side across open apron
+    rws = json.loads((wdir / "airfield.json").read_text())["runways"] if wdir and (wdir / "airfield.json").exists() else []
+    def to_rwy(x, y):
+        best_d = float("inf")
+        for r in rws:
+            (ax_, ay_), (bx_, by_) = r["a"], r["b"]
+            vx, vy = bx_ - ax_, by_ - ay_
+            t = max(0.0, min(1.0, ((x - ax_) * vx + (y - ay_) * vy) / max(vx * vx + vy * vy, 1e-6)))
+            best_d = min(best_d, math.hypot(x - ax_ - t * vx, y - ay_ - t * vy))
+        return best_d
+    big = [b for b in recs if 1500 < b["area"] < 40000 and 8 < b["ridge"] < 30 and near(b) and 150 < to_rwy(*b["c"]) < 900]
+    if big:
+        # hangars open onto a concrete apron: open concrete (concrete minus roofs, which the mask also calls
+        # concrete) around them; an office block is ringed by roofs and parking instead
+        apron = P.frac("concrete", 300) - P.frac("building", 300)
+        b = max(big, key=lambda b: math.sqrt(b["area"]) * np.nan_to_num(max(P.at(apron, *b["c"]), 0.0)))
+        dist = math.sqrt(b["area"]) * 1.6 + 40
+        targets["hangar"] = {"x": b["c"][0], "y": b["c"][1], "area_m2": round(b["area"]), "ridge_m": b["ridge"]}
+        add("hangar_30m", "building", (*front(b["c"][0], b["c"][1], dist), 30), (b["c"][0], b["c"][1], b["ridge"] * 0.4), 60)
+
+    # dense: the most built-up 400 m square, straight down
+    dn = P.best(P.frac("building", 400), (P.frac("building", 400) > 0.15) & (P.frac("water", 400) < 0.3))
+    if dn:
+        x, y, s = dn
+        targets["dense"] = {"x": x, "y": y, "built_400m": round(s, 3)}
+        add("dense_top_400m", "nadir", (x, y - 3.5, 400), (x, y, 0), 40, "near-nadir, north up: compare with the ortho")
+
+    # street: open pavement with buildings close on both sides, the taller the better; look along it
+    tall = ndi.maximum_filter(H, 5)
+    best = None
+    rr, cc = np.nonzero((P.b < 0.05) & (P.frac("building", 40) > 0.3) & P.inside & (P.frac("water", 300) < 0.02)
+                        & (P.frac("asphalt", 20) > 0.3))
+    sel = slice(None, None, max(1, len(rr) // 20000))
+    for r, c in zip(rr[sel], cc[sel]):
+        x, y = float(P.X[r, c]), float(P.Y[r, c])
+        for k in range(8):
+            t = k * math.pi / 8
+            dv = (math.sin(t), math.cos(t))
+            nv = (-dv[1], dv[0])
+            along = [P.at(P.b, x + s * dv[0], y + s * dv[1]) for s in range(-120, 121, 10)]
+            if not along or max(along) > 0.1:
+                continue                      # the street must stay clear 120 m each way
+            side = []
+            for sg in (1, -1):
+                hs = [max(P.at(tall, x + s * dv[0] + sg * o * nv[0], y + s * dv[1] + sg * o * nv[1]) for o in (8, 12, 16, 20)) for s in range(-60, 61, 20)]
+                side.append(float(np.nanmean(hs)))
+            if min(side) < 6:
+                continue                      # buildings on both sides
+            sc = math.log1p(min(side)) - 0.3 * P.dist[r, c] / radius
+            if best is None or sc > best[0]:
+                best = (sc, x, y, dv, min(side))
+    if best:
+        _, x, y, dv, h = best
+        targets["street"] = {"x": x, "y": y, "dir": [round(dv[0], 3), round(dv[1], 3)], "wall_m": round(h, 1)}
+        add("street_2m", "street", (x - 40 * dv[0], y - 40 * dv[1], 2.0), (x + 120 * dv[0], y + 120 * dv[1], 6), 70)
+        add("canyon_30m", "street", (x - 80 * dv[0], y - 80 * dv[1], 30), (x + 150 * dv[0], y + 150 * dv[1], 0), 70)
+
+    # towers: where the tallest buildings stand (only if any reach 60 m)
+    t = ndi.uniform_filter(H, int(200 / GRID))
+    if H.max() >= 60:
+        tw = P.best(t / max(t.max(), 1e-6), t > 0)
+        if tw:
+            x, y, _ = tw
+            targets["towers"] = {"x": x, "y": y, "max_m": round(float(H.max()), 1)}
+            add("rooftop_150m", "building", (*front(x, y, 350), 150), (x, y, 40), 60)
+            add("skyline_1500m", "overview", (*front(x, y, 4500), 1500), (x, y, 100), 50)
 
 
 def review(world: str, set_: str, targets: dict) -> None:

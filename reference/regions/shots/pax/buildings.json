@@ -1,0 +1,182 @@
+{
+ "version": 1,
+ "world": "pax",
+ "set": "buildings",
+ "centre": [
+  0.0,
+  0.0
+ ],
+ "radius_m": 9080.0,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 10.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "source": "tools/shots.py (picked from m/10, c/10 alpha, b/, airfield.json)",
+ "forest_source": "lidar (> 5.0 m and green; no returns = water) where covered (61%), imagery masks elsewhere",
+ "targets": {
+  "suburb": {
+   "x": -7692.5,
+   "y": 642.5
+  },
+  "house": {
+   "x": -7685.6,
+   "y": 661.4,
+   "area_m2": 152,
+   "ridge_m": 6.0
+  },
+  "hangar": {
+   "x": -1421.3,
+   "y": 540.2,
+   "area_m2": 9346,
+   "ridge_m": 16.0
+  },
+  "dense": {
+   "x": 77.5,
+   "y": -1262.5,
+   "built_400m": 0.3
+  },
+  "street": {
+   "x": 192.5,
+   "y": -1327.5,
+   "dir": [
+    1.0,
+    0.0
+   ],
+   "wall_m": 14.1
+  }
+ },
+ "shots": {
+  "suburb_150m": {
+   "kind": "suburb",
+   "at": [
+    -7861.55,
+    279.98,
+    150
+   ],
+   "look": [
+    -7692.5,
+    642.5,
+    0
+   ],
+   "fov": 60
+  },
+  "suburb_top_400m": {
+   "kind": "nadir",
+   "at": [
+    -7692.5,
+    639.0,
+    400
+   ],
+   "look": [
+    -7692.5,
+    642.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 142.1,
+    "el": 66.5
+   }
+  },
+  "house_8m": {
+   "kind": "building",
+   "at": [
+    -7703.2,
+    641.64,
+    8
+   ],
+   "look": [
+    -7688.59,
+    658.08,
+    3.6
+   ],
+   "fov": 60
+  },
+  "house_30m": {
+   "kind": "building",
+   "at": [
+    -7725.13,
+    616.97,
+    30
+   ],
+   "look": [
+    -7685.64,
+    661.4,
+    2
+   ],
+   "fov": 55
+  },
+  "hangar_30m": {
+   "kind": "building",
+   "at": [
+    -1503.55,
+    363.75,
+    30
+   ],
+   "look": [
+    -1421.27,
+    540.19,
+    6.41
+   ],
+   "fov": 60
+  },
+  "dense_top_400m": {
+   "kind": "nadir",
+   "at": [
+    77.5,
+    -1266.0,
+    400
+   ],
+   "look": [
+    77.5,
+    -1262.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 142.1,
+    "el": 66.5
+   }
+  },
+  "street_2m": {
+   "kind": "street",
+   "at": [
+    152.5,
+    -1327.5,
+    2.0
+   ],
+   "look": [
+    312.5,
+    -1327.5,
+    6
+   ],
+   "fov": 70
+  },
+  "canyon_30m": {
+   "kind": "street",
+   "at": [
+    112.5,
+    -1327.5,
+    30
+   ],
+   "look": [
+    342.5,
+    -1327.5,
+    0
+   ],
+   "fov": 70
+  }
+ }
+}

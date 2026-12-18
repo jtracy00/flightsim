@@ -32,6 +32,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).parent))
 from webtiles import ROOT, ROOT_DIR, cache_dir, world  # noqa: E402
 
+MAX_HAG = 600                 # metres; tallest kept return (One WTC with spire is 541 m; was 80, cut every tower)
 L = 9                         # world quadtree level of a lidar tile (1280 m)
 RES = 1.0
 BUF = 20.0                    # metres of overlap, so crowns and roofs on a tile edge are whole
@@ -140,7 +141,7 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = 
         {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},
         {"type": "filters.reprojection", "out_srs": f"EPSG:{w['epsg']}"},
         {"type": "filters.hag_nn"},
-        {"type": "filters.range", "limits": "HeightAboveGround[-1:80]"},
+        {"type": "filters.range", "limits": f"HeightAboveGround[-1:{MAX_HAG}]"},
         {"type": "writers.gdal", "filename": str(nd) + ".part", **grid},
         {"type": "filters.expression", "expression": CANOPY},
         {"type": "writers.gdal", "filename": str(ch) + ".part", **grid_chm},

@@ -1053,6 +1053,78 @@ Why they look cartoonish:
   Licences: a build-time tool's licence doesn't reach the shipped data, but record it anyway.
 - **Done when**: a page of notes with the chosen method per step below.
 
+**Notes (2026-12-18)**
+- **3DBAG / roofer** (TU Delft; github.com/3DBAG/roofer). Input: a footprint and its lidar points. Output:
+  LoD1.2, 1.3 and 2.2 for all 10 M Dutch buildings, no hand work.
+  - Method: detect roof planes by region growing; detect lines where planes meet and at step edges; cut the
+    footprint into faces along those lines; label each face with one plane by graph cut. The data term is the
+    volume between the points and the plane; the smoothness term is the length of the cuts (after Zebedin et
+    al. 2008). Then extrude.
+  - The roof comes out data-driven, so odd shapes survive. Dormers and step edges come out as faces.
+  - Needs good footprints. The Dutch BAG footprints are surveyed; ours come from the nDSM, so 5B.2 must do
+    that job.
+  - C++ tool. Its licence binds only the tool, not our output data, but check it before we run it.
+- **CityGML LoD2, German state agencies** (e.g. NRW, Bavaria). These fit a library of roof models to lidar
+  over cadastral footprints: flat, shed, gable, hip, half-hip, mansard, pyramid, and cross forms for L/T
+  plans.
+  - Robust on houses and gives clean, symmetric roofs.
+  - Fails on unusual roofs, which a data-driven step handles.
+- **Microsoft Flight Simulator** (outside its photogrammetry cities). Footprints come from machine learning on
+  aerial images, heights are estimated, and the result is procedural: a small roof set and regional facade
+  textures. People call them generic boxes. The photogrammetry cities look "melted" up close. Lessons:
+  - from 150 m up, the roof colour matching the photo matters most;
+  - at street level, facade variety and depth matter most;
+  - avoid photogrammetry-style melting: build clean geometry and drape the photo onto it (5B.5).
+- **X-Plane autogen and facades** (.fac). Footprints are extruded with facade kits. A kit is a wall made of
+  floor-high modules (bottom, middle and top floors, corners) plus a roof texture, picked by height and region.
+  Lesson: modules at real floor heights, chosen per building, read as believable at 30 m and up. Repeated
+  textures give the game away.
+- **CityEngine CGA** (Müller et al. 2006). Split grammars:
+  - a facade splits into floors, a floor into tiles, a tile into window, sill and frame;
+  - the ground floor and top floor get their own rules.
+  This is the standard way to make varied facades from a few rules.
+- **Glass and interiors**: interior mapping (van Dongen 2008) fakes rooms behind windows at the cost of one
+  texture lookup.
+- **Leaning in NAIP**: NAIP is an ortho, but not a true ortho, so tall buildings lean away from the camera.
+  The lean is the building height times the ground distance from the nadir point, divided by the camera's
+  flying height. NAIP flies ~6-9 km up, so a 300 m tower leans by tens of metres. Measure the lean per
+  building as the shift between its 3D footprint and the photo's roof.
+
+**Chosen method per step**
+- 5B.2 footprints:
+  - segment the nDSM;
+  - square up to the building's main directions (right angles kept, small jogs merged);
+  - split blocks into buildings and parts at height jumps (watershed on the nDSM inside each block).
+  - Prove it at 0.5 m.
+- 5B.3 roofs: roofer's method, plane detection plus a graph-cut partition of the footprint. Then a fitting step
+  that snaps near-symmetric planes to library forms (equal slopes, level ridges, as the German LoD2 does), and
+  tags the form for 5B.4.
+  - Try roofer itself first (build-time tool; licence to check).
+  - Reimplement in Python only if roofer won't build or won't run here.
+- 5B.4 walls: CGA-style split rules in `buildings_worker.ts` (floors, bays, ground floor, top floor) over CC0
+  materials. The window, door and rooftop modules come from a Blender kit. Interior mapping behind the glass.
+- 5B.5 roofs from above: drape the photo per roof, shifted by the measured lean. Rebuild the ground under 3D
+  buildings from masks and TIGER.
+- 5B.6 light: per-vertex baked AO and sky visibility from the nDSM height field (cheap, fits canyons). The
+  shadow cascades already reach far enough for long tower shadows.
+- 5B.7 speed: GPU culling and LODs as for trees. Hi-Z occlusion culling in Manhattan.
+
+**Data found for R5 (2026-12-18)**
+- USGS EPT `NY_NewYorkCity` (the plan picks it, "year unknown"). GPS times in the points date it to
+  2013-08 to 2014-04: the CMGP Sandy collection, public domain.
+  - About 4 pts/m².
+  - **No building class**: buildings are class 1. The CHM therefore holds buildings too, and the
+    house-height guards in `buildings_tiles.py` would delete Manhattan's mid-rises. They are off for regions
+    flagged `dense_urban` until 5B.2.
+- USGS `NJ_NE6County_B23` (2023, LAZ only, published 2026-09) covers the New Jersey waterfront only, not
+  Manhattan. `discover.lidar` misses it as "newer": it reads no year from the `B23` suffix. Fix in 5B.2.
+- Newer for Manhattan, licence not confirmed:
+  - 2017 NYC topobathy lidar (NYC; NOAA InPort 64728);
+  - NYC building footprints with heights (NYC Open Data).
+
+  NYC's open data law (Local Law 11 of 2012) says city datasets carry no licence or use restrictions, but
+  nothing labels them public domain or CC0. **Your call.**
+
 ### 5B.1 Test regions, shots and references
 - **Do**:
   - Build R5 as a region: about 3 km radius centred near Lower Manhattan (40.708, -74.011), with Jersey City
