@@ -25,20 +25,27 @@ API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "building-reference-fetch/1.0"}
 WIDTH = 1600
 
-# type -> Commons categories (subcategories one level down are searched too)
+# type -> sources: ("cat", category, subcategory depth) or ("highsmith", title regex) over the Carol M. Highsmith
+# archive (Library of Congress, public domain). Only photos dated MIN_YEAR or later (the sim shows today's
+# buildings), and none whose title says interior, detail, drawing, portrait and the like.
+YEARS = range(2008, 2027)
 TYPES = {
-    "pax_base": ["Naval Air Station Patuxent River", "Aerial photographs of Naval Air Station Patuxent River",
-                 "Buildings in Naval Air Station Patuxent River"],
-    "hangar": ["Aircraft hangars in Maryland", "Hangars of the United States Navy", "Aircraft hangars in the United States"],
-    "md_house": ["Houses in St. Mary's County, Maryland", "Houses in Calvert County, Maryland", "Houses in Charles County, Maryland",
-                 "Houses in Anne Arundel County, Maryland"],
-    "md_commercial": ["Lexington Park, Maryland", "California, Maryland", "Shopping centers in Maryland", "Strip malls in the United States"],
-    "nyc_aerial": ["Aerial photographs of Lower Manhattan", "Aerial photographs of Manhattan", "Lower Manhattan skyline"],
-    "nyc_street": ["Streets in the Financial District, Manhattan", "Wall Street", "Broadway (Manhattan)", "Streets in Tribeca"],
-    "nyc_tower": ["Skyscrapers in Lower Manhattan", "Skyscrapers in the Financial District, Manhattan",
-                  "Historic American Buildings Survey of New York City"],
-    "nyc_rooftop": ["Water towers in Manhattan", "Water towers in New York City", "Rooftops of Manhattan", "Rooftops in New York City"],
+    "pax_base": [("cat", "Naval Air Station Patuxent River", 2), ("cat", "Lexington Park, Maryland", 1)],
+    "hangar": [("highsmith", r"hangar"), ("cat", "Naval Air Station Patuxent River", 2)],
+    "md_house": [("highsmith", r"maryland.*\b(house|home|homes|neighborhood|street|residential|subdivision)\b|\b(house|home|homes|neighborhood|residential)\b.*maryland")],
+    "md_commercial": [("cat", "Lexington Park, Maryland", 1),
+                      ("highsmith", r"maryland.*\b(shopping|strip|store|mall|commercial|main street|downtown|diner|gas station)\b")],
+    "nyc_aerial": [("cat", "Aerial photographs of Manhattan, New York City", 1),
+                   ("highsmith", r"(aerial|from above|skyline).*(manhattan|new york city)|(manhattan|new york city).*(aerial|skyline)")],
+    "nyc_street": [("cat", f"Financial District, Manhattan in {y}", 0) for y in reversed(YEARS)],
+    "nyc_tower": [("cat", f"Lower Manhattan in {y}", 0) for y in reversed(YEARS)],
+    "nyc_rooftop": [("cat", "Water towers in New York City", 1), ("highsmith", r"(rooftop|roof|water tower).*(manhattan|new york city)")],
 }
+MIN_YEAR = YEARS[0]
+SKIP = re.compile(r"interior|\broom\b|hallway|stair|attic|detail|drawing|painting|portrait|plan\b|elevation|campaign|patch|"
+                  r"emblem|logo|ceremony|speaks|change of command|award|map\b|diagram|night|parade|museum|exhibit|statue|"
+                  r"memorial|plaque|sign\b|aircraft|helicopter|f-35|f-18|f/a-18|p-8", re.I)
+HIGHSMITH = "Photographs by Carol M. Highsmith"
 OK = re.compile(r"^(public domain|pd\b|pd-|cc0)", re.I)
 
 
@@ -66,9 +73,33 @@ def members(cat: str, kind: str, limit: int = 500) -> list[str]:
     return out
 
 
+_HS: list[str] = []
+
+
+def highsmith() -> list[str]:
+    """Every file title in the Highsmith category (~31k), cached for the run and in cache/."""
+    cache = ROOT / "cache" / "commons_highsmith_titles.json"
+    if not _HS:
+        if cache.exists() and time.time() - cache.stat().st_mtime < 30 * 86400:
+            _HS.extend(json.loads(cache.read_text()))
+        else:
+            _HS.extend(members(HIGHSMITH, "file", 100000))
+            cache.write_text(json.dumps(_HS))
+    return _HS
+
+
+def year_of(m: dict, title: str) -> int:
+    for v in (m.get("DateTimeOriginal", {}).get("value", ""), m.get("DateTime", {}).get("value", ""), title):
+        ys = [int(y) for y in re.findall(r"(?<!\d)(18\d\d|19\d\d|20[0-2]\d)(?!\d)", clean(v))]
+        if ys:
+            return min(ys)
+    nv = re.search(r"\b(\d{2})(\d{2})(\d{2})-[NFDAMG]-", title)       # US military photo id: yymmdd-N-...
+    return 2000 + int(nv.group(1)) if nv else 0
+
+
 def info(titles: list[str]) -> list[dict]:
     out = []
-    for k in range(0, min(len(titles), 600), 40):
+    for k in range(0, min(len(titles), 1200), 40):
         d = api(action="query", titles="|".join(titles[k:k + 40]), prop="imageinfo",
                 iiprop="url|extmetadata|size|mime", iiurlwidth=WIDTH)
         for p in d.get("query", {}).get("pages", []):
@@ -92,15 +123,20 @@ def main():
     for t in ([a.type] if a.type else TYPES):
         got = sum(1 for e in ledger if e["type"] == t)
         cand: list[tuple[str, str]] = []
-        for cat in TYPES[t]:
+        for kind, what, *rest in TYPES[t]:
             try:
-                files = members(cat, "file")
-                for sub in members(cat, "subcat", 50)[:20]:
-                    files += members(sub.split(":", 1)[1], "file", 200)
+                if kind == "highsmith":
+                    rx = re.compile(what, re.I)
+                    cand += [(f, HIGHSMITH) for f in highsmith() if rx.search(f)]
+                    continue
+                cats = [what]
+                for _ in range(rest[0]):
+                    cats += [c.split(":", 1)[1] for cc in list(cats) for c in members(cc, "subcat", 100)[:30]]
+                for c in dict.fromkeys(cats):
+                    cand += [(f, c) for f in members(c, "file", 500)]
             except requests.HTTPError as e:
-                print(f"  {cat}: {e}")
-                continue
-            cand += [(f, cat) for f in files]
+                print(f"  {what}: {e}")
+        cand = [(f, c) for f, c in cand if not SKIP.search(f)]
         seen, uniq = set(), []
         for f, c in cand:
             if f not in seen:
@@ -116,7 +152,7 @@ def main():
             page = ii["descriptionurl"]
             if not OK.match(lic) or page in have or ii.get("mime") not in ("image/jpeg", "image/png", "image/tiff"):
                 continue
-            if ii.get("width", 0) < 1000:
+            if ii.get("width", 0) < 1000 or year_of(m, ii["title"]) < MIN_YEAR:
                 continue
             name = re.sub(r"[^A-Za-z0-9._-]+", "_", ii["title"].split(":", 1)[1])[:120]
             name = re.sub(r"\.(tiff?|png)$", ".jpg", name, flags=re.I) if ii.get("thumburl") else name

@@ -73,6 +73,15 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
 - Coarse mask levels 5-9 (`region.py mask-pyramid`) were added to pax, boulder and pax_dev. Not to knhk,
   pax_north or the `_v1` archives; new builds get them automatically.
 
+**Phase 5B in progress (2026-12-18)**
+- R5 `nyc` build was running (lidar stage); rerun `region.py build nyc` to resume, then `region.py seal`/`verify`,
+  `tools/shots.py nyc --buildings --set buildings --review`, and capture the NYC baseline sheet.
+- Pax baseline captured: `renders/b0_pax_base/`, sheet `renders/b0_pax_base_sheet.jpg`. Not yet shown next to references.
+- Reference photos: `tools/building_refs.py` (PD/CC0 only, 2008+). 15 each for pax_base, hangar, nyc_* types; md_house
+  only 2 and md_commercial 1: they need more sources. None triaged by eye yet (the ledger is
+  `reference/regions/buildings_refs_ledger.json`). The unusable first batch is in `photos/buildings_v0/`.
+- The look-dev shot list (`shots.py pax`) no longer finds a forest interior on pax, even with the old code: inputs changed.
+
 **Region data, not finished**
 - 2.4 hand checks: 30 trees, 20 buildings (heights). 2.5: the 300-point mask confusion matrix.
 - 2.7 building precision/recall against 200 hand-traced footprints, the TIGER road filter and the old-lidar flag:
@@ -1123,7 +1132,10 @@ Why they look cartoonish:
   - NYC building footprints with heights (NYC Open Data).
 
   NYC's open data law (Local Law 11 of 2012) says city datasets carry no licence or use restrictions, but
-  nothing labels them public domain or CC0. **Your call.**
+  nothing labels them public domain or CC0. **Decided 2026-12-18: public domain only.** R5 uses the 2013-14
+  USGS lidar, so towers built since then are missing.
+- National lidar: USGS 3DEP is the one source for every region, with the newest project per tile, EPT or
+  LAZ-only (5B.2).
 
 ### 5B.1 Test regions, shots and references
 - **Do**:

@@ -47,7 +47,10 @@ def builds_dir(slug: str) -> Path:
 
 
 def _years(name: str) -> list[int]:
-    return [int(y) for y in re.findall(r"(?<!\d)(19[89]\d|20[0-4]\d)(?!\d)", name)]
+    ys = [int(y) for y in re.findall(r"(?<!\d)(19[89]\d|20[0-4]\d)(?!\d)", name)]
+    # newer USGS work units end in a letter and a two-digit year: NJ_NE6County_B23, MD_4County_2_D24
+    ys += [2000 + int(y) for y in re.findall(r"_[A-Z](\d{2})(?=$|_|/)", name)]
+    return ys
 
 
 # ------------------------------------------------------------------ NAIP
