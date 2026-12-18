@@ -815,6 +815,8 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
     canopy is detected but tops are sparse.
   - Found: a marsh opening in the 2023 photo still has trees in the 2014 lidar (likely dieback). Old lidar is
     flagged under 2.7.
+  - Frame time (rAF, 1280 x 800): forest_150m 24.9-25.1 ms (24.7 before), forest_canopy_60m 26.8 ms (25.4).
+    The LOD choice uses the unstretched crown radius; using the stretched one cost ~1.5 ms.
   - Next: the far canopy (stop instances past a few pixels per tree, shade the photo as canopy with view and sun
     dependence, dithered cross-fade, check the climb video), then crown outlines from the watershed polygons if
     the ellipses aren't enough.
