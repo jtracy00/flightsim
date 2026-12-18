@@ -44,13 +44,15 @@ fn shadowAt(world: vec3f, n: vec3f) -> f32 {
   let uv = s.xy * vec2f(0.5, -0.5) + 0.5;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || s.z > 1.0) { return 1.0; }
   let ts = 1.0 / vec2f(textureDimensions(shadowMap));
+  // 4 bilinear compare taps half a texel either side: a smooth 3-texel tent (the 3 x 3 grid it replaced spread
+  // over 4 texels at more than twice the fetches)
   var sum = 0.0;
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      sum += textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2f(f32(x), f32(y)) * ts, c, s.z);
+  for (var y = 0; y < 2; y++) {
+    for (var x = 0; x < 2; x++) {
+      sum += textureSampleCompareLevel(shadowMap, shadowSmp, uv + (vec2f(f32(x), f32(y)) - 0.5) * ts, c, s.z);
     }
   }
-  let sh = sum / 9.0;
+  let sh = sum * 0.25;
   // fade out over the last 10% of the last cascade
   let fade = saturate((F.cascadeSplits.z - d) / (0.1 * F.cascadeSplits.z));
   return mix(1.0, sh, fade);

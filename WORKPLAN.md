@@ -608,6 +608,16 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
   - **Still open.** The 45 fps (22 ms) target at 60-300 m over forest: trees and their shadow cascades are now the
     main cost (~7 ms of shadows at 150 m). Next: tree shadow casters by distance (impostors or none past cascade 1),
     and cascade update rates. Not yet run at 1440p on the reference machine.
+  - **Tree shadows (same day).** At forest_150m the shadows cost ~6 ms: ~3 ms trees casting (cascades 0-1;
+    terrain and buildings casting cost nothing measurable) and ~3 ms the 9-tap lookups while shading. The lookup is
+    now 4 bilinear compare taps at +-0.5 texel (a 3-texel tent instead of 4): 27.4 -> 25.6 ms. Tried and dropped:
+    discarding empty leaf-card fragments early (no change; flat-colour leaves save only ~3.5 ms, so leaf shading
+    is not the bottleneck); staggering cascade 0 (would make the jet's own shadow lag); skipping far slots in
+    the shadow culls (~0.3 ms).
+  - **The remaining lever is the mesh LOD split** (`scatter.ts` lodScreen[0], crown radius as a fraction of half
+    the screen height where LOD0 gives way to LOD1): 0.3 now; 0.45 gives forest_150m 24.1 ms and
+    forest_canopy_60m 26.4; 0.6 gives 24.2 and 22.4. LOD1 crowns read slightly softer and darker, with fewer crisp
+    sunlit clumps, so this is a look call, not taken yet. All-impostor near trees look visibly flat (rejected).
 
 ### 3.6 Seam check (validation only)
 Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so
