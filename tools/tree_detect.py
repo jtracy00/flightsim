@@ -32,6 +32,7 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chm as chmlib  # noqa: E402
+import tree_exclude as exclude  # noqa: E402
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ROOT = 655360.0
@@ -238,6 +239,7 @@ def footprints(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray:
 
 VEG_MIN = 0.35
 MIN_R = 1.2                                      # m, equal-area crown radius
+ROAD_SHIFT_MAX = 4.0                             # m a trunk may move off a road (4.5)
 ROUGH_MIN = 1.3                                  # m; roofs 0.45-0.65 (higher where footprints cut them), crowns 2.2+ (p10) on pax
 
 
@@ -291,8 +293,30 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
         vr = np.clip(((d["row"] - B) * RES / 1.25).astype(int), 0, veg.shape[0] - 1)
         vc = np.clip(((d["col"] - B) * RES / 1.25).astype(int), 0, veg.shape[1] - 1)
         keep &= veg[vr, vc] >= VEG_MIN
-    x = (d["col"][keep] - B + 0.5) * RES
-    y = (n - (d["row"][keep] - B) - 0.5) * RES
+    # 4.5: no trunk on a road, runway, water or roof (tools/tree_exclude.py). A crown over a road is real (lanes and
+    # drives run under canopy), so its trunk moves to the nearest roadside cell and the crown stays where it was;
+    # if that is more than ROAD_SHIFT_MAX or most of the crown's radius away, the tree goes. Water and runways drop.
+    row, col = d["row"].copy(), d["col"].copy()
+    cr = cr.copy()
+    ex = exclude.masks(slug, i, j, B, n, RES)
+    keep &= ~(ex["water"] | ex["runway"] | ex["building"])[row, col]
+    on = keep & ex["road"][row, col]
+    if on.any():
+        dist, (ir, ic) = ndimage.distance_transform_edt(ex["road"], return_indices=True)
+        q = np.flatnonzero(on)
+        sh = dist[row[q], col[q]] * RES
+        ok = sh <= np.minimum(ROAD_SHIFT_MAX, 0.8 * cr[q, 0])
+        keep[q[~ok]] = False
+        q = q[ok]
+        nr, nc = ir[row[q], col[q]], ic[row[q], col[q]]
+        dn, de = (row[q] - nr) * RES, (nc - col[q]) * RES          # metres the trunk moves north, east
+        cr[q, 1] -= dn; cr[q, 3] += dn; cr[q, 2] -= de; cr[q, 4] += de
+        row[q], col[q] = nr, nc
+        # the new spot must itself be allowed (a causeway's roadside is water) and inside this tile
+        bad = (ex["water"] | ex["runway"] | ex["building"])[nr, nc] | (nr < B) | (nr >= B + n) | (nc < B) | (nc >= B + n)
+        keep[q[bad]] = False
+    x = (col[keep] - B + 0.5) * RES
+    y = (n - (row[keep] - B) - 0.5) * RES
     rec = np.zeros(int(keep.sum()), REC)
     rec["x"], rec["y"] = np.round(x * 50), np.round(y * 50)
     rec["h"] = np.clip(np.round(d["h"][keep] / 0.25), 0, 255)

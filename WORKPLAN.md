@@ -657,6 +657,15 @@ far. This adds a whole-region check so a new region can't regress silently.
 ### 4.5 Keep trees where trees are
 - **Do**: exclude building footprints, road corridors (2.6), water and runways.
 - **Done when**: zero trees on roofs, roads or water in a full-region scan.
+- **Status (2026-12-17): done for pax, pax_dev and Boulder.** `tools/tree_exclude.py` rasterises the exclusions
+  per lidar tile at 0.5 m: road corridors (TIGER width + 0.5 m), runways (FAA width + 20 m each side, 60 m past
+  each end), water (colour-tile alpha >= 0.5) and footprints. `tree_detect.py` drops crown tops on water, runways
+  and roofs; a top over a road keeps its crown (lanes and drives run under canopy in the photo) and moves its trunk
+  to the nearest roadside cell, unless that is > 4 m or 0.8 x the crown radius away, or the roadside is water or
+  outside the tile. `tree_exclude.py scan <slug>` is the check. Before: pax 12,445 trees on roads and 1,352 in
+  water, Boulder 11,793 and 5,145, pax_dev 792 and 1. After: 0 on roads, runways, water and roofs in all three
+  (pax 1,457,987 -> 1,453,595 trees, Boulder 1,972,135 -> 1,962,749). Open: TIGER centreline offsets (2.6) are
+  unmeasured, so a road drawn a few metres off can still put trunks at the real road's edge.
 
 ### 4.6 No-lidar fallback
 - **Do**: where there's no lidar (or it's very old), the current scatter (`src/scatter.ts`), with heights
