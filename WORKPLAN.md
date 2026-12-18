@@ -653,6 +653,18 @@ far. This adds a whole-region check so a new region can't regress silently.
 - **Validate**: 2 m and 8 m shots at forest edges vs reference photos.
 - **Done when**: at an edge viewed from 50 m, foliage covers >= 80% of the height band 0–5 m (real edges);
   no "rows of bare poles".
+- **Status (2026-12-17): edges built; understory and the measure open.** `src/scatter_worker.ts` rasterises the
+  lidar crowns (this and the neighbouring tiles) at 2 m and calls a tree an edge tree when two neighbouring of 8
+  directions are open at r + 4 and r + 10 m. Edge trees take an open-grown variant of their kind (crowns to the
+  ground on the lit side) and get 3-5 saplings and shrubs (1.3-6.5 m) under and beyond the crown's outer half,
+  spread along the edge; far tiles get one. `tools/edge_shots.py pax` found 4 straight lidar edges (closed canopy
+  >= 40 m, open land >= 80 m) and wrote `reference/regions/shots/pax/edges.json` (50 m, 8 m and 150 m views each).
+  By eye the rows of bare poles are gone (renders/report_forest_edges.jpg). pax near-field instances 149k -> 179k;
+  frame time unchanged (p50 33.5 ms, p95 52 ms). Open: (1) the "foliage >= 80 % of 0-5 m" number: the pixel test
+  in `tools/edge_cover.py` scores 92-99 % after but also 68-95 % before, because the dark interior between
+  stems reads as foliage; it needs the depth buffer (foliage within 15 m of the edge line). (2) Shrubs where the
+  CHM is 0.5-4 m (the detector's MIN_H is 3 m, so low growth isn't in t/ yet). (3) Edge shrubs use the old
+  library's shrub and sapling models until Blender ones exist.
 
 ### 4.5 Keep trees where trees are
 - **Do**: exclude building footprints, road corridors (2.6), water and runways.

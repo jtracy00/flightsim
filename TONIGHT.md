@@ -17,3 +17,11 @@ Long jobs that don't need Jay's eye. Kept current during the day; started at bed
    Done today: forked open oaks, denser foliage, crossed pine tufts, darker bark, twig tubes dropped at LOD1.
 4. **LOD switch checks (5.5)**: render each LOD at its switch distance from 8 directions; IoU and ΔE.
 5. **Full pax + Boulder sheets** with the new trees (`sim.sheet`), plus a frame-time run on pax.
+
+Added 2026-12-17 evening:
+- **4.4 understory**: shrubs where the CHM is 0.5-4 m (detector MIN_H is 3 m today); rerun pax, pax_dev, Boulder.
+- **4.4 measure**: a depth-aware edge cover test (foliage within 15 m of the edge line, 0-5 m band, from 50 m)
+  for the 4 pax edges in reference/regions/shots/pax/edges.json; tools/edge_cover.py's pixel test can't tell
+  shaded interior from foliage.
+- **Blender shrubs and saplings** (spicebush/holly/dogwood understory) to replace the old library's edge shrubs.
+

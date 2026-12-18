@@ -2,7 +2,7 @@
 // and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
 // tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
 
-export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number }
+export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; open?: boolean }
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
@@ -18,6 +18,10 @@ const GRID = 92;   // near grid per tile side: 640 / 92 = 6.96 m, about one cano
 
 let cfg: ScatterInit;
 const byForm: Record<string, number[]> = {};
+// open-grown variants (crowns to the ground, tools/blender/trees "open" forms) for trees on a forest edge (4.4)
+const openVars: Record<string, number[]> = { deciduous: [], evergreen: [] };
+// 8 directions for the edge test
+const DIRS = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
 
 function hash(a: number, b: number, c: number) {
   let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x7f4a7c15, 0xc2b2ae35) ^ Math.imul(c + 0x165667b1, 0x27d4eb2f);
@@ -101,6 +105,40 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const lidar = treeSet.has(`${job.i >> 1}_${job.j >> 1}`);
   const [veg, hts, blds, found] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j),
     footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([])]);
+  // canopy occupancy (crown discs at 2 m) over this tile plus a 30 m margin, from this and the neighbouring
+  // lidar tiles: a tree with open ground beside it stands on a forest edge (4.4)
+  const OG = 2, OM = 30, ON = Math.ceil((S + 2 * OM) / OG);
+  let occ: Uint8Array | null = null;
+  if (lidar) {
+    occ = new Uint8Array(ON * ON);
+    const i9 = job.i >> 1, j9 = job.j >> 1, near: Promise<LidarTree[]>[] = [];
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (di === 0 && dj === 0) near.push(Promise.resolve(found));
+      else if (treeSet.has(`${i9 + di}_${j9 + dj}`)) near.push(lidarTrees(i9 + di, j9 + dj));
+    }
+    for (const ts of await Promise.all(near)) for (const t of ts) {
+      const cx = (t.x - (x0 - OM)) / OG, cy = (y1 + OM - t.y) / OG, rr = Math.max(1, t.r / OG);
+      if (cx < -rr || cy < -rr || cx > ON + rr || cy > ON + rr) continue;
+      for (let r = Math.max(0, Math.floor(cy - rr)); r <= Math.min(ON - 1, Math.ceil(cy + rr)); r++)
+        for (let c = Math.max(0, Math.floor(cx - rr)); c <= Math.min(ON - 1, Math.ceil(cx + rr)); c++)
+          if ((c - cx) ** 2 + (r - cy) ** 2 <= rr * rr) occ[r * ON + c] = 1;
+    }
+  }
+  const canopyAt = (x: number, y: number) => {
+    const c = Math.floor((x - (x0 - OM)) / OG), r = Math.floor((y1 + OM - y) / OG);
+    return c < 0 || r < 0 || c >= ON || r >= ON ? 1 : occ![r * ON + c];
+  };
+  /** outward unit vector if open ground lies beside this crown (two neighbouring directions open at r + 4 and
+   *  r + 10 m), else null */
+  const edgeOut = (t: LidarTree): number[] | null => {
+    let ox = 0, oy = 0, nOpen = 0, run = 0, best = 0;
+    const open = DIRS.map(([dx, dy]) => !canopyAt(t.x + dx * (t.r + 4), t.y + dy * (t.r + 4)) && !canopyAt(t.x + dx * (t.r + 10), t.y + dy * (t.r + 10)));
+    for (let k = 0; k < 16; k++) { run = open[k % 8] ? run + 1 : 0; best = Math.max(best, Math.min(run, 8)); }
+    if (best < 2) return null;
+    open.forEach((o, k) => { if (o) { ox += DIRS[k][0]; oy += DIRS[k][1]; nOpen++; } });
+    const L = Math.hypot(ox, oy);
+    return L < 1e-3 ? null : [ox / L, oy / L, nOpen];
+  };
   // no tree grows through a roof (lidar building footprints, 1.5 m clearance)
   const onRoof = (x: number, y: number) => {
     for (const b of blds) {
@@ -121,7 +159,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     return false;
   };
   const N = cfg.vegPx, px = S / N, hs = S / cfg.cells;
-  const out = new Float32Array(job.cap * 12);
+  const out_ = new Float32Array(job.cap * 12);
   let n = 0;
   const dens = (x: number, y: number) => {   // bilinear forest density
     const cx = Math.min(N - 1.001, Math.max(0, (x - x0) / px - 0.5)), cy = Math.min(N - 1.001, Math.max(0, (y1 - y) / px - 0.5));
@@ -175,6 +213,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const edge = 1 - sstep(0.45, 0.85, d);       // 0 deep in the forest, 1 at a thin edge or a lone tree
     const u = hash(gx, gy, 4);
     let form: string;
+    const out = lt && occ ? edgeOut(lt) : null;
     if (lt) {
       // from the measured tree: low ones are saplings, isolated wide crowns open-grown, narrow ones tall
       const slender = lt.h / Math.max(lt.r, 0.5);
@@ -188,7 +227,12 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else if (rim > 0.4 && hash(gx, gy, 24) < 0.12 && byForm.cedar) form = "cedar";
     else if (edge > 0.25 && hash(gx, gy, 6) < 0.3 * edge) form = "sapling";
     else { const w = hash(gx, gy, 7); form = w < 0.3 ? "broad" : w < 0.45 ? "tall" : "round"; }
-    const list = byForm[form] ?? byForm.round;
+    let list = byForm[form] ?? byForm.round;
+    // a forest-edge tree gets the open-grown form of its kind: branches low on the lit side, no bare bole
+    if (out && lt!.h >= 7) {
+      const ol = openVars[form === "pine" ? "evergreen" : "deciduous"];
+      if (ol.length) list = ol;
+    }
     const vi = list[Math.floor(hash(gx, gy, 8) * list.length) % list.length];
     const V = cfg.variants[vi];
     // height: stand-scale variation, shorter at edges; crown radius sized to close the canopy at this spacing
@@ -212,12 +256,34 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const g = mixc(1);
     const tint = [base[0] * Math.min(mixc(0), g * 1.1), base[1] * g, base[2] * Math.min(mixc(2), g * 1.1)];
     const k = n * 12;
-    out[k] = x; out[k + 1] = y; out[k + 2] = ground(x, y) - 0.3; out[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
-    out[k + 4] = sxy; out[k + 5] = sz; out[k + 6] = vi; out[k + 7] = hash(gx, gy, 13);
-    out[k + 8] = tint[0]; out[k + 9] = tint[1]; out[k + 10] = tint[2];
+    out_[k] = x; out_[k + 1] = y; out_[k + 2] = ground(x, y) - 0.3; out_[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
+    out_[k + 4] = sxy; out_[k + 5] = sz; out_[k + 6] = vi; out_[k + 7] = hash(gx, gy, 13);
+    out_[k + 8] = tint[0]; out_[k + 9] = tint[1]; out_[k + 10] = tint[2];
     if (++n >= job.cap) break grid;
-    // forest edge: a wall of saplings and shrubs in the edge light, leafy to the ground (near tiles only)
-    if (!job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
+    // lidar forest edge (4.4): saplings and shrubs under the crown's outer half and beyond it, along the edge
+    if (out && byForm.shrub && byForm.sapling) {
+      const [nx, ny] = out, tx = -ny, ty = nx;
+      const m = job.far ? 1 : 3 + Math.floor(2 * hash(gx, gy, 30)) + (lt!.r > 4 ? 1 : 0);
+      for (let s = 0; s < m; s++) {
+        const sap = hash(gx, gy, 31 + s) < 0.4;
+        const sl = sap ? byForm.sapling : byForm.shrub;
+        const si = sl[Math.floor(hash(gx, gy, 41 + s) * sl.length) % sl.length];
+        const SV = cfg.variants[si];
+        const along = (hash(gx, gy, 51 + s) - 0.5) * 2.2 * Math.max(lt!.r, 3);
+        const off = lt!.r * (0.35 + 0.75 * hash(gx, gy, 61 + s));
+        const ex = x + nx * off + tx * along, ey = y + ny * off + ty * along;
+        const sh = sap ? 3 + 3.5 * hash(gx, gy, 71 + s) : 1.3 + 2.4 * hash(gx, gy, 71 + s);
+        const ssz = sh / SV.height_m;
+        const q = n * 12;
+        out_[q] = ex; out_[q + 1] = ey; out_[q + 2] = ground(ex, ey) - 0.2; out_[q + 3] = hash(gx, gy, 81 + s) * Math.PI * 2;
+        out_[q + 4] = ssz * (1.0 + 0.5 * hash(gx, gy, 91 + s)); out_[q + 5] = ssz; out_[q + 6] = si; out_[q + 7] = hash(gx, gy, 101 + s);
+        const sb = cfg.tints.deciduous;
+        out_[q + 8] = sb[0] * tint[0] / base[0]; out_[q + 9] = sb[1] * tint[1] / base[1]; out_[q + 10] = sb[2] * tint[2] / base[2];
+        if (++n >= job.cap) break grid;
+      }
+    }
+    // photo forest edge (no lidar): a wall of saplings and shrubs in the edge light, leafy to the ground (near tiles only)
+    if (!lt && !job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
       const sap = hash(gx, gy, 15) < 0.45;
       const sl = sap ? byForm.sapling : byForm.shrub;
       const si = sl[Math.floor(hash(gx, gy, 16) * sl.length) % sl.length];
@@ -226,21 +292,24 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const sh = sap ? 4 + 3.5 * hash(gx, gy, 19) : 2 + 2.5 * hash(gx, gy, 19);
       const ssz = sh / SV.height_m;
       const q = n * 12;
-      out[q] = ex; out[q + 1] = ey; out[q + 2] = ground(ex, ey) - 0.2; out[q + 3] = hash(gx, gy, 20) * Math.PI * 2;
-      out[q + 4] = ssz * (0.9 + 0.4 * hash(gx, gy, 21)); out[q + 5] = ssz; out[q + 6] = si; out[q + 7] = hash(gx, gy, 22);
+      out_[q] = ex; out_[q + 1] = ey; out_[q + 2] = ground(ex, ey) - 0.2; out_[q + 3] = hash(gx, gy, 20) * Math.PI * 2;
+      out_[q + 4] = ssz * (0.9 + 0.4 * hash(gx, gy, 21)); out_[q + 5] = ssz; out_[q + 6] = si; out_[q + 7] = hash(gx, gy, 22);
       const sb = cfg.tints.deciduous;
-      out[q + 8] = sb[0] * tint[0] / base[0]; out[q + 9] = sb[1] * tint[1] / base[1]; out[q + 10] = sb[2] * tint[2] / base[2];
+      out_[q + 8] = sb[0] * tint[0] / base[0]; out_[q + 9] = sb[1] * tint[1] / base[1]; out_[q + 10] = sb[2] * tint[2] / base[2];
       if (++n >= job.cap) break grid;
     }
   }
-  return { type: "done", id: job.id, data: out, count: n };
+  return { type: "done", id: job.id, data: out_, count: n };
 }
 
 self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
   const m = e.data;
   if (m.type === "init") {
     cfg = m;
-    m.variants.forEach((v, i) => (byForm[v.form] ??= []).push(i));
+    m.variants.forEach((v, i) => {
+      (byForm[v.form] ??= []).push(i);
+      if (v.open && !v.form.startsWith("replaced")) openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);
+    });
     return;
   }
   try {

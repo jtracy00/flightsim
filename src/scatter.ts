@@ -85,7 +85,7 @@ export class Scatter implements Drawable {
       // ?lidartrees=0 falls back to the scatter (A/B against the lidar trees)
       treeTiles: new URLSearchParams(location.search).get("lidartrees") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).trees?.tiles ?? {}),
-      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m })),
+      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, open: /_open(_|$)/.test(v.name) })),
     };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });
