@@ -25,3 +25,17 @@ Added 2026-12-17 evening:
   shaded interior from foliage.
 - **Blender shrubs and saplings** (spicebush/holly/dogwood understory) to replace the old library's edge shrubs.
 
+
+Done overnight 2026-12-17/18 (details in WORKPLAN 3.5, 4.2, 4.4):
+- 4.4 understory (u/ layer) on pax, pax_dev, Boulder; `sim.edgeCover` built; Blender understory saplings and
+  shrubs replace the old ones.
+- 4.2 canopy check (`tools/canopy_check.py`, mesh height maps from `tools/canopy_maps.py`); gap trees in the
+  detector, crowns sized by covered area, wide crowns open-grown; pax and Boulder rerun and resealed.
+- Blender sweetgum, red maple, Virginia pine (renders/report_three_species_vs_photos.jpg).
+- Idle frame-time run on pax: targets not met (15 fps at 150 m), not caused by the new trees.
+
+Still open for a later night:
+- 4.4: edge cover 44.5 / 72.5 % on pax edges 1 and 2 (target 80 %).
+- 4.2: Boulder cover 6 points short; Front Range species (ponderosa, cottonwood, juniper) for Boulder.
+- 3.5: rerun perf in a focused Chrome window at 1440p and check the GPU timestamp queries.
+- Southern red oak, beech, red cedar, black gum; items 3-5 above.
