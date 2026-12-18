@@ -34,6 +34,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chm as chmlib  # noqa: E402
 import tree_exclude as exclude  # noqa: E402
+import bldg  # noqa: E402
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ROOT = 655360.0
@@ -173,7 +174,8 @@ def detect(h: np.ndarray) -> dict:
     # plateaus (equal neighbours) give several tops: keep one per connected group
     lab, n = ndimage.label(top, np.ones((3, 3), bool))
     if n == 0:
-        return {"row": np.zeros(0), "col": np.zeros(0), "h": np.zeros(0), "labels": np.zeros(h.shape, np.int32)}
+        return {"row": np.zeros(0, int), "col": np.zeros(0, int), "h": np.zeros(0), "labels": np.zeros(h.shape, np.int32),
+                "n": 0, "rough": np.zeros(0)}
     pos = np.array(ndimage.center_of_mass(top, lab, range(1, n + 1)))
     rr, cc = np.round(pos[:, 0]).astype(int), np.round(pos[:, 1]).astype(int)
     markers = np.zeros(h.shape, np.int32)
@@ -284,14 +286,7 @@ def footprints(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray:
             if not f.exists():
                 continue
             for b in json.loads(f.read_text())["b"]:
-                sh = b[8:]
-                if sh[0] == 0:
-                    cx, cy, hl, hs_, a = sh[1:6]
-                    ca, sa = math.cos(a), math.sin(a)
-                    pts = [px(cx + ca * u - sa * v, cy + sa * u + ca * v) for u, v in ((hl, hs_), (-hl, hs_), (-hl, -hs_), (hl, -hs_))]
-                else:
-                    xy = sh[1:]
-                    pts = [px(xy[k], xy[k + 1]) for k in range(0, len(xy) - 1, 2)]
+                pts = [px(x, y) for x, y in bldg.rec_ring(b)]
                 if len(pts) >= 3:
                     d.polygon(pts, fill=255)
     m = np.asarray(img) > 0

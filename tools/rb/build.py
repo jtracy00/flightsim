@@ -286,7 +286,9 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
     s10["path"] = str(surround.cache_dir(r.slug) / "colour_s10.raw")
     state = {"epsg": r.epsg, "names": [q["name"] for q in sel["quads"]], "footprints": [list(q["footprint"].exterior.coords) for q in sel["quads"]],
              "gains": an["gains"], "tone_lut": an.get("tone_lut"), "finest": sel["finest_level"], "centroids": an["centroids"], "centre": r.centre, "half": r.half, "blend_m": elevation.BLEND_M,
-             "haze": hz, "s10": s10, "out": str(reg.region_dir(r.slug))}
+             "haze": hz, "s10": s10, "out": str(reg.region_dir(r.slug)),
+             "dem": {**json.loads((surround.cache_dir(r.slug) / "height_region.json").read_text()),
+                     "path": str(surround.cache_dir(r.slug) / "height_region.raw")}}
     BL = imagery.BLOCK_L
     blocks = r.tiles(BL)
     nb = int(round(2 * r.half / (ROOT / 2 ** BL / 256)))      # the region at the block level's spacing (2.5 m)

@@ -85,7 +85,11 @@ function footprints(i: number, j: number): Promise<Foot[]> {
   if (!footCache.has(k)) {
     if (footCache.size > 64) footCache.delete(footCache.keys().next().value!);
     footCache.set(k, fetch(`${cfg.base}/b/${k}.json`).then((r) => (r.ok ? r.json() : { b: [] })).catch(() => ({ b: [] })).then((d) =>
-      (d.b as number[][]).map((r) => {
+      (d.b as (number[] | { o: number[] })[]).map((r) => {
+        if (!Array.isArray(r)) {     // record format v2 (tools/buildings_tiles.py): outer ring in "o"
+          const q = r.o, xs = q.filter((_, n) => n % 2 === 0), ys = q.filter((_, n) => n % 2 === 1);
+          return { minx: Math.min(...xs) - 2, miny: Math.min(...ys) - 2, maxx: Math.max(...xs) + 2, maxy: Math.max(...ys) + 2, ring: q };
+        }
         const s = r.slice(8);
         if (s[0] === 0) {
           const [, cx, cy, hl, hw, a] = s, e = hl + hw + 2;

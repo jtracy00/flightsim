@@ -2,17 +2,19 @@
 // meshes by a worker (src/buildings_worker.ts) for every level-9 tile within RANGE_M of the camera. A tile's
 // GPU buffers are dropped when it leaves range and regenerated (identically) when it comes back.
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
-import { buffer, shader } from "./gpu";
+import { buffer, generateMips, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
-import type { BInit, BJob, BResult } from "./buildings_worker";
+import { DRAPE_N, type BInit, type BJob, type BResult } from "./buildings_worker";
 import meshWGSL from "./shaders/meshes.wgsl?raw";
 
 const L = 9;
 const RANGE_M = 7000, MAX_AGL = 9000;
 const WORKERS = 2;
+const DRAPE_LAYERS = 24, DRAPE_RANGE_M = 3500;   // roof drapes (5B.5): ~5.6 MB each with mips, nearest tiles only
+const DRAPE_MIPS = Math.log2(DRAPE_N) + 1;
 
-interface Tile { key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number }
+interface Tile { zmin?: number; zmax?: number; drapeReq?: boolean; key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number; slot: number }
 
 export class BuildingTiles implements Drawable {
   visible = true;
@@ -24,6 +26,10 @@ export class BuildingTiles implements Drawable {
   private pipe!: GPURenderPipeline;
   private shadowPipe!: GPURenderPipeline;
   private group!: GPUBindGroup;
+  private drapeTex!: GPUTexture;
+  private tinfo!: GPUBuffer;
+  private freeSlots: number[] = [];
+  private zero?: Uint8Array<ArrayBuffer>;
   stats = { tiles: 0, buildings: 0, tris: 0, pending: 0, missing: 0 };
 
   private base: string;
@@ -37,8 +43,22 @@ export class BuildingTiles implements Drawable {
     const d = this.device;
     const params = buffer(d, new Float32Array([...tone, 0, 0, 0, 0, 0]), GPUBufferUsage.UNIFORM);
     const mod = shader(d, SCENE_PRELUDE + meshWGSL, "meshes.wgsl");
-    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
-    this.group = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: params } }] });
+    const l1 = d.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+    ] });
+    this.drapeTex = d.createTexture({ size: [DRAPE_N, DRAPE_N, DRAPE_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: DRAPE_MIPS,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "roof drapes" });
+    // per slot: tile west edge, north edge, size (m), layer (-1: none); the last entry is the no-drape slot
+    const ti = new Float32Array((DRAPE_LAYERS + 1) * 4);
+    for (let k = 0; k <= DRAPE_LAYERS; k++) ti.set([0, 0, 1, -1], k * 4);
+    this.tinfo = buffer(d, ti, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.freeSlots = Array.from({ length: DRAPE_LAYERS }, (_, k) => k);
+    const smp = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
+    this.group = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: this.tinfo } },
+      { binding: 2, resource: this.drapeTex.createView({ dimension: "2d-array" }) }, { binding: 3, resource: smp }] });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, l1] });
     const vbufs: GPUVertexBufferLayout[] = [{
       arrayStride: 48, attributes: [
@@ -61,7 +81,8 @@ export class BuildingTiles implements Drawable {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2 },
     });
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
-    const init: BInit = { type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset, holes };
+    const init: BInit = { type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset, holes,
+      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp" };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./buildings_worker.ts", import.meta.url), { type: "module" });
       wk.postMessage(init);
@@ -73,11 +94,38 @@ export class BuildingTiles implements Drawable {
   private done(r: BResult) {
     this.busy--;
     const t = [...this.tiles.values()].find((x) => x.id === r.id);
-    if (!t || !r.idx.length) { if (t) t.n = -1; return; }
+    if (r.type === "drape") {
+      if (t) { t.drapeReq = false; this.applyDrape(t, r); } else r.tex?.forEach((p) => p.bmp.close());
+      return;
+    }
+    if (!t || !r.idx.length) { r.tex?.forEach((p) => p.bmp.close()); if (t) t.n = -1; return; }
     t.vb = buffer(this.device, r.v, GPUBufferUsage.VERTEX);
     t.ib = buffer(this.device, r.idx, GPUBufferUsage.INDEX);
     t.n = r.idx.length;
     t.count = r.count;
+    let zmin = Infinity, zmax = -Infinity;
+    for (let k = 2; k < r.v.length; k += 12) { const z = r.v[k]; if (z < zmin) zmin = z; if (z > zmax) zmax = z; }
+    t.zmin = zmin; t.zmax = zmax;
+    this.applyDrape(t, r);
+  }
+
+  private applyDrape(t: Tile, r: BResult) {
+    if (r.tex && this.freeSlots.length && t.slot >= DRAPE_LAYERS) {
+      const slot = this.freeSlots.pop()!;
+      const q = this.device.queue;
+      this.zero ??= new Uint8Array(DRAPE_N * DRAPE_N * 4);
+      q.writeTexture({ texture: this.drapeTex, origin: [0, 0, slot] }, this.zero, { bytesPerRow: DRAPE_N * 4, rowsPerImage: DRAPE_N }, [DRAPE_N, DRAPE_N, 1]);
+      for (const p of r.tex) {
+        q.copyExternalImageToTexture({ source: p.bmp, origin: { x: 1, y: 1 } },
+          { texture: this.drapeTex, origin: { x: p.ti * 256, y: p.tj * 256, z: slot } }, [256, 256, 1]);
+        p.bmp.close();
+      }
+      generateMips(this.device, this.drapeTex, false, slot);
+      const S = this.world.meta.root / 2 ** L, half = this.world.meta.root / 2;
+      const [i, j] = t.key.split("_").map(Number);
+      q.writeBuffer(this.tinfo, slot * 16, new Float32Array([-half + i * S, -half + (j + 1) * S, S, slot]));
+      t.slot = slot;
+    } else r.tex?.forEach((p) => p.bmp.close());
   }
 
   private update(cam: ArrayLike<number>) {
@@ -96,20 +144,34 @@ export class BuildingTiles implements Drawable {
         if (d <= RANGE_M) want.set(key, d);
       }
     }
+    // drape slots follow the camera: far tiles give theirs back, near tiles without one ask for their ortho
+    for (const [k, t] of this.tiles) {
+      const d = want.get(k);
+      if (t.slot < DRAPE_LAYERS && (d === undefined || d > DRAPE_RANGE_M * 1.3)) { this.freeSlots.push(t.slot); t.slot = DRAPE_LAYERS; }
+    }
+    for (const [k, d] of [...want].sort((a, b) => a[1] - b[1])) {
+      const t = this.tiles.get(k);
+      if (!t || t.n <= 0 || t.slot < DRAPE_LAYERS || t.drapeReq || d > DRAPE_RANGE_M || !this.freeSlots.length || this.busy >= WORKERS * 2) continue;
+      if ([...this.tiles.values()].filter((x) => x.drapeReq).length >= this.freeSlots.length) break;
+      const [i, j] = k.split("_").map(Number);
+      t.drapeReq = true;
+      this.workers[t.id % WORKERS].postMessage({ type: "drape", key: k, i, j, id: t.id } as BJob);
+      this.busy++;
+    }
     for (const [k, t] of this.tiles) {
       if (want.has(k)) continue;
       t.vb?.destroy(); t.ib?.destroy();
+      if (t.slot < DRAPE_LAYERS) this.freeSlots.push(t.slot);
       this.tiles.delete(k);
     }
     for (const [key, d] of [...want].sort((a, b) => a[1] - b[1])) {
-      void d;
       if (this.busy >= WORKERS * 2) break;
       if (this.tiles.has(key)) continue;
       const [i, j] = key.split("_").map(Number);
       const x0 = -half + i * S, y0 = -half + j * S;
       const id = this.nextId++;
-      this.tiles.set(key, { key, id, n: 0, count: 0, minx: x0 - 30, miny: y0 - 30, maxx: x0 + S + 30, maxy: y0 + S + 30 });
-      const job: BJob = { type: "gen", key, i, j, id };
+      this.tiles.set(key, { key, id, n: 0, count: 0, minx: x0 - 30, miny: y0 - 30, maxx: x0 + S + 30, maxy: y0 + S + 30, slot: DRAPE_LAYERS });
+      const job: BJob = { type: "gen", key, i, j, id, drape: d <= DRAPE_RANGE_M };
       this.workers[id % WORKERS].postMessage(job);
       this.busy++;
     }
@@ -120,20 +182,39 @@ export class BuildingTiles implements Drawable {
     this.stats = { tiles: ready, buildings: b, tris, pending: this.busy, missing };
   }
 
+  private ctx?: FrameContext;
   prepare(_enc: GPUCommandEncoder, ctx: FrameContext) {
+    this.ctx = ctx;
     if (this.visible) this.update(ctx.cam.pos);
   }
 
-  draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {
+  /** false when a tile's box lies wholly outside one side of a (camera-relative) view-projection's clip volume:
+   * the camera frustum in the main pass, a cascade's square in the shadow passes (5B.7) */
+  private inView(t: Tile, m: Float32Array, cam: ArrayLike<number>, shadow: boolean): boolean {
+    if (t.zmin === undefined) return true;
+    const out = [0, 0, 0, 0, 0];
+    for (let c = 0; c < 8; c++) {
+      const x = (c & 1 ? t.maxx : t.minx) - cam[0], y = (c & 2 ? t.maxy : t.miny) - cam[1], z = (c & 4 ? t.zmax! : t.zmin) - cam[2];
+      const cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const cw = shadow ? 1 : m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (cx < -cw) out[0]++; if (cx > cw) out[1]++; if (cy < -cw) out[2]++; if (cy > cw) out[3]++; if (cw <= 0) out[4]++;
+    }
+    return !out.some((n) => n === 8);
+  }
+
+  draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade = 0) {
     if (!this.visible) return;
     pass.setPipeline(mode === "main" ? this.pipe : this.shadowPipe);
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.group);
+    const ctx = this.ctx;
+    const m = ctx ? (mode === "main" ? ctx.viewProj : ctx.shadowVP[cascade]) : undefined;
     for (const t of this.tiles.values()) {
       if (!t.vb || t.n <= 0) continue;
+      if (m && ctx && !this.inView(t, m, ctx.cam.pos, mode === "shadow")) continue;
       pass.setVertexBuffer(0, t.vb);
       pass.setIndexBuffer(t.ib!, "uint32");
-      pass.drawIndexed(t.n);
+      pass.drawIndexed(t.n, 1, 0, 0, mode === "main" ? t.slot : 0);
     }
   }
 }

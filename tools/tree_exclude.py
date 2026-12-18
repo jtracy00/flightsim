@@ -21,6 +21,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bldg  # noqa: E402
+
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ROOT = 655360.0
 S9 = ROOT / 2 ** 9
@@ -111,14 +115,7 @@ def buildings(slug: str, i: int, j: int, B: int, n: int, res: float) -> np.ndarr
             if not f.exists():
                 continue
             for b in json.loads(f.read_text())["b"]:
-                sh = b[8:]
-                if sh[0] == 0:
-                    cx, cy, hl, hs_, a = sh[1:6]
-                    ca, sa = math.cos(a), math.sin(a)
-                    pts = [px(cx + ca * u - sa * v, cy + sa * u + ca * v) for u, v in ((hl, hs_), (-hl, hs_), (-hl, -hs_), (hl, -hs_))]
-                else:
-                    xy = sh[1:]
-                    pts = [px(xy[k], xy[k + 1]) for k in range(0, len(xy) - 1, 2)]
+                pts = [px(x, y) for x, y in bldg.rec_ring(b)]
                 if len(pts) >= 3:
                     d.polygon(pts, fill=255)
     return np.asarray(img) > 0

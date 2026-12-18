@@ -35,11 +35,13 @@ from scipy import ndimage
 from shapely.geometry import shape
 
 sys.path.insert(0, str(Path(__file__).parent))
+import bldg  # noqa: E402
 from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, world  # noqa: E402
 
 L = 9
 RES = 1.0
 MAX_HAG = 600                  # tallest building height kept (m); lidar_tiles.MAX_HAG
+DROPS: dict = {}                # why blocks/parts were dropped (debug counts)
 DENSE_URBAN = False             # set from tools/regions.json in main()
 MARGIN = 80                     # metres of neighbouring tiles around a tile, so edge buildings are whole
 MIN_H, MAX_NDVI, MAX_ROUGH, MIN_AREA, RECT_FIT = 2.5, 0.35, 0.8, 30.0, 0.65
@@ -50,29 +52,46 @@ def tile_origin(w, i, j):
     return -ROOT / 2 + i * S, -ROOT / 2 + j * S, S          # world frame (relative to the centre)
 
 
-def mosaic(lid: Path, i: int, j: int) -> np.ndarray | None:
-    """nDSM of tile (i, j) plus MARGIN metres of its neighbours (rows north-down), or None if not streamed."""
-    S = int(ROOT / 2 ** L / RES)
-    m = int(MARGIN / RES)
+def mosaic(lid: Path, i: int, j: int, product: str = "ndsm", res: float = RES) -> np.ndarray | None:
+    """A lidar product of tile (i, j) plus MARGIN metres of its neighbours (rows north-down), or None if missing."""
+    S = int(round(ROOT / 2 ** L / res))
+    m = int(MARGIN / res)
     out = np.full((S + 2 * m, S + 2 * m), -9999, np.float32)
     have = False
     for dj in (-1, 0, 1):
         for di in (-1, 0, 1):
-            p = lid / f"{i + di}_{j + dj}_ndsm.tif"
+            p = lid / f"{i + di}_{j + dj}_{product}.tif"
             if not p.exists():
                 if di == 0 and dj == 0:
                     return None
                 continue
-            with rasterio.open(p) as s:
-                a = s.read(1)
+            with rasterio.open(p) as src:
+                a = src.read(1)
+            if a.shape != (S, S):
+                continue
             have = True
-            # destination rows: north first, so the tile to the north (dj = +1) is on top
             r0 = m + (-dj) * S
             c0 = m + di * S
             rs, re = max(r0, 0), min(r0 + S, out.shape[0])
             cs, ce = max(c0, 0), min(c0 + S, out.shape[1])
             out[rs:re, cs:ce] = a[rs - r0:re - r0, cs - c0:ce - c0]
     return out if have else None
+
+
+def roof_surface(lid: Path, i: int, j: int, nd: np.ndarray) -> np.ndarray:
+    """Height above ground at 0.5 m: the 0.5 m canopy grid where it holds roofs (lidar without a building class),
+    else the 1 m nDSM; gaps filled from the nearest return."""
+    nd2 = np.repeat(np.repeat(nd, 2, 0), 2, 1)
+    chm = mosaic(lid, i, j, "chm", bldg.RES)
+    if chm is None or chm.shape != nd2.shape:
+        D = nd2.copy()
+    else:
+        D = np.where((chm > -1) & (chm > nd2 - 1.5), chm, nd2)
+    bad = (D < -1) | (D > MAX_HAG)
+    if bad.any() and (~bad).any():
+        _, idx = ndimage.distance_transform_edt(bad, return_indices=True)
+        D = D[idx[0], idx[1]]
+    return D.astype(np.float32)
 
 
 class Naip:
@@ -95,7 +114,7 @@ class Naip:
         return np.stack([ndimage.map_coordinates(blk[..., k], [R, C], order=1, mode="nearest") for k in range(4)], -1)
 
 
-def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float):
+def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bool = False):
     """Footprints (world-frame polygons) from an nDSM window and NAIP on the same grid."""
     nd = nd.copy()
     nd[(nd < -1) | (nd > MAX_HAG)] = 0
@@ -107,13 +126,21 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float):
     cand = (nd >= MIN_H) & (ndvi < MAX_NDVI) & (rough < MAX_ROUGH)
     cand = ndimage.binary_opening(cand, iterations=2)
     cand = ndimage.binary_closing(cand, iterations=2)
-    cand = ndimage.binary_fill_holes(cand)
+    holes = ndimage.binary_fill_holes(cand) & ~cand
+    hl, hn = ndimage.label(holes)
+    if hn:
+        hs = ndimage.sum(holes, hl, np.arange(1, hn + 1)) * RES * RES
+        hm = np.asarray(ndimage.median(nd, hl, np.arange(1, hn + 1)))
+        # courtyards (ground level, 25 m2+) stay open; pinholes and gaps up on the roof fill
+        cand |= np.isin(hl, np.nonzero((hs < bldg.MIN_HOLE_M2) | (hm >= MIN_H))[0] + 1)
     lab, n = ndimage.label(cand)
     if not n:
-        return [], nd
+        return (np.zeros(nd.shape, bool) if mask_only else []), nd
     sizes = ndimage.sum(cand, lab, index=np.arange(1, n + 1)) * RES * RES
     keep = np.isin(lab, np.nonzero(sizes >= MIN_AREA)[0] + 1)
     lab = np.where(keep, lab, 0).astype(np.int32)
+    if mask_only:
+        return lab > 0, nd
     tr = from_origin(x0, y1, RES, RES)
     out = []
     for gj, _ in shapes(lab, mask=lab > 0, transform=tr):
@@ -149,101 +176,261 @@ def values(a: np.ndarray, g, x0, y1, erode=0.0):
 
 
 def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
+    """Record format v2 (WORKPLAN 5B.2/5B.3): one dict per building part, see block_parts()."""
     tx0, ty0, S = tile_origin(w, i, j)
     nd = mosaic(lid, i, j)
     if nd is None:
         return None
     x0, y1 = tx0 - MARGIN, ty0 + S + MARGIN
     rgbn = naip.grid(x0, y1, nd.shape[0], RES)
-    polys, ndc = detect(nd, rgbn, x0, y1)
+    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True)
+    D = roof_surface(lid, i, j, nd)
+    r5 = bldg.RES
+    cand = np.repeat(np.repeat(cand1, 2, 0), 2, 1) & (D >= MIN_H - 0.5)
+    cand = ndimage.binary_opening(cand, iterations=1)
+    rgb5 = naip.grid(x0, y1, D.shape[0], r5)
+    roads = road_mask(w, i, j, x0, y1, D.shape[0], r5)
+    lab, n = ndimage.label(cand, np.ones((3, 3), bool))
     recs = []
-    for g in polys:
-        c = g.centroid
-        if not (tx0 <= c.x < tx0 + S and ty0 <= c.y < ty0 + S):
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        if sl is None:
+            continue
+        pad = 6
+        r0, r1 = max(0, sl[0].start - pad), min(D.shape[0], sl[0].stop + pad)
+        c0, c1 = max(0, sl[1].start - pad), min(D.shape[1], sl[1].stop + pad)
+        M = lab[r0:r1, c0:c1] == k
+        area = M.sum() * r5 * r5
+        if area < MIN_AREA:
+            DROPS["min_area"] = DROPS.get("min_area", 0) + 1; continue
+        rc = np.argwhere(M).mean(0)
+        cx, cy = x0 + (c0 + rc[1] + 0.5) * r5, y1 - (r0 + rc[0] + 0.5) * r5
+        if not (tx0 <= cx < tx0 + S and ty0 <= cy < ty0 + S):
             continue            # belongs to a neighbouring tile
-        if any(h[0] <= c.x <= h[2] and h[1] <= c.y <= h[3] for h in hero):
-            continue            # the hero AOI carries its own buildings
-        hv = values(ndc, g, x0, y1, 1.0)
-        if hv.size == 0 or (hv > 2.0).mean() < 0.4:
+        if any(h[0] <= cx <= h[2] and h[1] <= cy <= h[3] for h in hero):
             continue
-        ridge, eave = float(np.percentile(hv, 92)), float(np.percentile(hv, 25))
-        rect = g.minimum_rotated_rectangle
-        rectness = g.area / max(rect.area, 1e-6)
-        # small ragged blobs are tree crowns that slipped past the 2.5 m NDVI (real small buildings square up)
-        if (rectness < 0.8 and g.area < 250) or (rectness < 0.7 and g.area < 500):
-            continue
-        pitched = (ridge - eave) > 1.2 and rectness > 0.8 and g.area < 900
-        if not pitched:
-            eave = ridge = float(np.percentile(hv, 60))
-        eave = max(eave, 2.5)
-        ridge = max(ridge, eave)
-        # Lidar without a building class puts canopy into the nDSM: a small footprint with 12 m+ eaves is a
-        # crown (or a house hidden under one). House-sized footprints are capped at two storeys.
-        # Off in dense cities (regions.json "dense_urban"), where small tall footprints are real; 5B.2 replaces
-        # these guards with a roof/crown test.
-        if not DENSE_URBAN and g.area < 1500 and eave > 12.0:
-            continue
-        if not DENSE_URBAN and g.area < 400 and eave > 6.5:
-            eave, ridge = 6.0, (min(ridge, 9.0) if pitched else 6.0)
-        # vehicles and sign gantries: small, low, on pavement
-        if g.area < 60 and ridge < 4.5:
-            continue
-        cv = values(rgbn, g, x0, y1, 0.6)
-        if len(cv) > 2:
-            med = np.median(cv[:, :3], axis=0)
-            rgb = dehaze(med[None, :].round().astype(np.uint8), haze_at(hz, np.array([c.x]), np.array([c.y])))[0]
-        else:
-            rgb = np.array([110, 110, 110])
-        kind = 0 if g.area < 350 else 1
-        seed = int(abs(hash((i, j, round(c.x), round(c.y)))) % 65536)
-        rec = [kind, round(eave, 2), round(ridge, 2), int(pitched), *[int(v) for v in rgb], seed]
-        if rectness > 0.97 or pitched:
-            cs = np.array(rect.exterior.coords)[:4]
-            e0, e1 = cs[1] - cs[0], cs[2] - cs[1]
-            long, short = (e0, e1) if np.linalg.norm(e0) >= np.linalg.norm(e1) else (e1, e0)
-            ang = math.atan2(long[1], long[0])
-            rc = rect.centroid
-            rec += [0, round(rc.x, 2), round(rc.y, 2), round(np.linalg.norm(long) / 2, 2), round(np.linalg.norm(short) / 2, 2), round(ang, 4)]
-        else:
-            ring = shapely.geometry.polygon.orient(g, 1.0).exterior.coords[:-1]
-            rec += [1, *[round(v, 2) for p in ring for v in p]]
-        recs.append(rec)
+        recs += block_parts(D[r0:r1, c0:c1], M, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k),
+                            roads[r0:r1, c0:c1])
     return recs
 
 
+def road_mask(w, i, j, x0, y1, n, res) -> np.ndarray:
+    """TIGER roads (regions/<r>/r, the roads layer) drawn at their width on the window grid."""
+    from PIL import Image, ImageDraw
+    img = Image.new("L", (n, n), 0)
+    d = ImageDraw.Draw(img)
+    rdir = region_dir_of(w) / "r"
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            f = rdir / f"{i + di}_{j + dj}.json"
+            if not f.exists():
+                continue
+            for r in json.loads(f.read_text())["r"]:
+                width, xy = r[1], r[2:]
+                pts = [((xy[k] - x0) / res, (y1 - xy[k + 1]) / res) for k in range(0, len(xy) - 1, 2)]
+                if len(pts) >= 2:
+                    d.line(pts, fill=255, width=max(1, int(round(width / res))))
+    return np.asarray(img) > 0
+
+
+def region_dir_of(w):
+    import region
+    return region.region_dir(w["name"])
+
+
+def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None) -> list:
+    """Parts of one block. D, M, rgb: the block's crop at 0.5 m whose NW corner is (cx0, cy1)."""
+    r5 = bldg.RES
+    phi = bldg.dominant_angle(M)
+    F = bldg.Frame(M.shape, phi)
+    Da = F.to_aligned(np.where(M, D, 0), 1)
+    Ma = F.to_aligned(M.astype(np.float32), 1) > 0.5
+    rgba = np.stack([F.to_aligned(rgb[..., c], 1) for c in range(3)], -1)
+    Ra = F.to_aligned(roads.astype(np.float32), 1) > 0.5 if roads is not None else np.zeros(Ma.shape if False else F.shape, bool)
+    # block-level checks (tree crowns that slipped through, vehicles)
+    bb = np.argwhere(Ma)
+    if len(bb) == 0:
+        return []
+    bp = bldg.outline(Ma)
+    if bp is None:
+        return []
+    bx = bp.bounds
+    area = bp.area * r5 * r5
+    rectness = bp.area / max((bx[2] - bx[0]) * (bx[3] - bx[1]), 1e-6)
+    if (rectness < 0.7 and area < 250) or (rectness < 0.6 and area < 500):
+        DROPS["ragged"] = DROPS.get("ragged", 0) + 1; return []
+    hv = Da[Ma]
+    if (hv > 2.0).mean() < 0.4:
+        DROPS["low"] = DROPS.get("low", 0) + 1; return []
+    lab = bldg.split_parts(Da, Ma)
+    ids = [k for k in np.unique(lab) if k]
+    u = (math.cos(phi), -math.sin(phi))               # aligned +col direction in the world (x east, y north)
+
+    def world(rc: np.ndarray) -> np.ndarray:          # aligned centre coords (r, c) -> world (x, y)
+        ic = F.back(rc)
+        return np.stack([cx0 + (ic[:, 1] + 0.5) * r5, cy1 - (ic[:, 0] + 0.5) * r5], 1)
+
+    def ring_world(coords) -> list:                   # aligned corner coords (x = col, y = row) -> flat world list
+        a = np.array(coords, float)
+        w = world(np.stack([a[:, 1] - 0.5, a[:, 0] - 0.5], 1))
+        return [round(float(v), 2) for xy in w for v in xy]
+
+    out = []
+    for k in ids:
+        P = lab == k
+        poly = bldg.outline(P)
+        if poly is None or poly.area * r5 * r5 < 12:
+            DROPS["no_outline"] = DROPS.get("no_outline", 0) + 1; continue
+        inner = ndimage.binary_erosion(P, iterations=2)
+        if inner.sum() < 8:
+            inner = P
+        hv = Da[inner]
+        area = poly.area * r5 * r5
+        if Ra[P].mean() > 0.45 and np.median(hv) < 25:
+            DROPS["road"] = DROPS.get("road", 0) + 1; continue                  # an elevated road, ramp or bridge deck (TIGER road under most of it)
+        bx = poly.bounds
+        rect_frac = poly.area / max((bx[2] - bx[0]) * (bx[3] - bx[1]), 1e-6)
+        vault = bldg.vault_bays(Da, P)
+        if vault:
+            form, pitch, axis = bldg.ARCHED, vault[2], vault[0]
+        else:
+            form, pitch, axis = bldg.classify(Da, inner, rect_frac, area)
+        ridge = float(np.percentile(hv, 97))
+        eave = float(np.percentile(hv, 8)) if form != bldg.FLAT else float(np.median(hv))
+        if form == bldg.FLAT:
+            ridge = eave
+        eave, ridge = max(eave, 2.5), max(ridge, max(eave, 2.5))
+        if not DENSE_URBAN:
+            if area < 1500 and eave > 12.0:
+                DROPS["crown_guard"] = DROPS.get("crown_guard", 0) + 1; continue              # a crown (or a house hidden under one): small footprint, 12 m+ eaves
+            if area < 400 and eave > 6.5:
+                eave, ridge = 6.0, min(ridge, 9.0)
+        if area < 60 and ridge < 4.5:
+            DROPS["vehicle"] = DROPS.get("vehicle", 0) + 1; continue                  # vehicles and sign gantries
+        # neighbours that share a wall (rowhouses, city blocks)
+        nb = len([q for q in np.unique(lab[ndimage.binary_dilation(P, iterations=2) & ~P]) if q and q != k])
+        btype = bldg.building_type(form, eave, ridge, area, nb, DENSE_URBAN)
+        # bridges and long sheds: very long, thin parts are dropped (the 2.7 TIGER filter's job, done by shape)
+        if min(bx[2] - bx[0], bx[3] - bx[1]) * r5 < 25 and max(bx[2] - bx[0], bx[3] - bx[1]) / max(min(bx[2] - bx[0], bx[3] - bx[1]), 1) > 8:
+            DROPS["bridge_shape"] = DROPS.get("bridge_shape", 0) + 1; continue
+        # roof colour: median dehazed NAIP over the part
+        cv = rgba[inner]
+        if len(cv) > 2:
+            med = np.median(cv[:, :3], 0)
+            c = world(np.array([[np.argwhere(P).mean(0)[0], np.argwhere(P).mean(0)[1]]]))[0]
+            rgb = dehaze(med[None, :].round().clip(0, 255).astype(np.uint8), haze_at(hz, np.array([c[0]]), np.array([c[1]])))[0]
+        else:
+            rgb = np.array([110, 110, 110])
+        rec = {"t": btype, "f": form, "e": round(eave, 2), "r": round(ridge, 2), "p": round(pitch, 3),
+               "a": round(math.atan2(u[1], u[0]), 4), "c": [int(v) for v in rgb],
+               "s": int(abs(hash((*key, int(k)))) % 65536), "n": nb,
+               "o": ring_world(poly.exterior.coords[:-1])}
+        if poly.interiors:
+            rec["h"] = [ring_world(h.coords[:-1]) for h in poly.interiors]
+        # pitched: rectangles with their own ridge, extended into neighbours along the ridge
+        if vault:
+            ax_, bays, _ = vault
+            pr, pc = np.nonzero(P)
+            q = []
+            for a_, b_ in bays:
+                if ax_ == 0:     # bays split along rows: each bay spans the part's cols, ridge along cols
+                    x0r, x1r, y0r, y1r = pc.min(), pc.max() + 1, a_, b_
+                else:
+                    x0r, x1r, y0r, y1r = a_, b_, pr.min(), pr.max() + 1
+                ctr = world(np.array([[(y0r + y1r) / 2 - 0.5, (x0r + x1r) / 2 - 0.5]]))[0]
+                q.append([round(float(ctr[0]), 2), round(float(ctr[1]), 2), round((x1r - x0r) * r5 / 2, 2),
+                          round((y1r - y0r) * r5 / 2, 2), bldg.ARCHED, ax_])
+            rec["q"] = q
+            rec["e"] = round(float(np.percentile(hv, 5)), 2)
+        elif form != bldg.FLAT:
+            rects = bldg.rectangles(poly)
+            q = []
+            for x0r, y0r, x1r, y1r in rects[:6]:
+                w_, h_ = x1r - x0r, y1r - y0r                 # along cols (u), along rows (v)
+                if w_ * r5 < 2.0 or h_ * r5 < 2.0:
+                    continue
+                if len(rects) > 1:
+                    ra = 0 if w_ >= h_ else 1                  # each wing: ridge along its long side
+                    if len(rects) > 1:                          # reach into the neighbour up to its ridge
+                        for other in rects:
+                            if other is None or other == [x0r, y0r, x1r, y1r]:
+                                continue
+                            ow, oh = other[2] - other[0], other[3] - other[1]
+                            if ra == 0 and other[1] - 1e-6 <= y0r and y1r <= other[3] + 1e-6:
+                                if abs(other[0] - x1r) < 1e-6:
+                                    x1r += min(ow, oh) / 2
+                                if abs(other[2] - x0r) < 1e-6:
+                                    x0r -= min(ow, oh) / 2
+                            if ra == 1 and other[0] - 1e-6 <= x0r and x1r <= other[2] + 1e-6:
+                                if abs(other[1] - y1r) < 1e-6:
+                                    y1r += min(ow, oh) / 2
+                                if abs(other[3] - y0r) < 1e-6:
+                                    y0r -= min(ow, oh) / 2
+                else:
+                    ra = axis
+                ctr = world(np.array([[(y0r + y1r) / 2 - 0.5, (x0r + x1r) / 2 - 0.5]]))[0]
+                q.append([round(float(ctr[0]), 2), round(float(ctr[1]), 2), round(w_ * r5 / 2, 2) if len(rects) == 1 else round((x1r - x0r) * r5 / 2, 2),
+                          round(h_ * r5 / 2, 2) if len(rects) == 1 else round((y1r - y0r) * r5 / 2, 2), form, ra])
+            if q:
+                rec["q"] = q
+            else:
+                rec["f"], rec["r"] = bldg.FLAT, rec["e"]
+        if rec["f"] == bldg.FLAT:
+            objs = bldg.rooftop_objects(Da, inner, eave, DENSE_URBAN)
+            if objs:
+                rec["x"] = []
+                for kind_, rr_, cc_, hh_, ww_, h_ in objs:
+                    ctr = world(np.array([[rr_, cc_]]))[0]
+                    rec["x"].append([kind_, round(float(ctr[0]), 2), round(float(ctr[1]), 2), round(ww_ / 2, 2), round(hh_ / 2, 2), round(h_, 2)])
+        out.append(rec)
+    return out
+
+
+_W: dict = {}
+
+
+def _init(name: str, dense: bool):
+    global DENSE_URBAN
+    DENSE_URBAN = dense
+    w = world(name)
+    _W.update(w=w, lid=cache_dir(w) / "lidar", naip=Naip(w), hz=haze_field(w))
+
+
+def _one(k: str):
+    i, j = map(int, k.split("_"))
+    return k, tile(_W["w"], _W["lid"], _W["naip"], _W["hz"], i, j, [])
+
+
 def main():
+    from concurrent.futures import ProcessPoolExecutor
     ap = argparse.ArgumentParser()
     ap.add_argument("world")
     ap.add_argument("--only")
+    ap.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()
     w = world(a.world)
     lid = cache_dir(w) / "lidar"
-    global DENSE_URBAN
     spec = json.loads((Path(__file__).parent / "regions.json").read_text())["regions"].get(w["name"], {})
-    DENSE_URBAN = bool(spec.get("dense_urban"))
+    dense = bool(spec.get("dense_urban"))
     import region
     out = region.region_dir(w["name"]) / "b"
     out.mkdir(parents=True, exist_ok=True)
-    naip, hz = Naip(w), haze_field(w)
     # every tile gets its buildings, hero area included: the runtime hides them under an AOI that brings its own
-    hero: list = []
     keys = a.only.split(",") if a.only else sorted(p.name[:-9] for p in lid.glob("*_ndsm.tif"))
     m = region.load_or_new(w["name"])
     idx = {"level": L, "tiles": dict(m.get("layers", {}).get("buildings", {}).get("tiles", {}))}
-    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"])
+    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2)
     t0 = time.time()
-    for n, k in enumerate(keys):
-        i, j = map(int, k.split("_"))
-        recs = tile(w, lid, naip, hz, i, j, hero)
-        if recs is None:
-            continue
-        (out / f"{k}.json").write_text(json.dumps({"b": recs}, separators=(",", ":")))
-        idx["tiles"][k] = len(recs)
-        if n % 20 == 0 or n == len(keys) - 1:
-            save_idx()
-            print(f"  {n + 1}/{len(keys)} {k}: {len(recs)} buildings ({time.time() - t0:.0f}s)", flush=True)
+    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(w["name"], dense)) as ex:
+        for n, (k, recs) in enumerate(ex.map(_one, keys)):
+            if recs is None:
+                continue
+            (out / f"{k}.json").write_text(json.dumps({"v": 2, "b": recs}, separators=(",", ":")))
+            idx["tiles"][k] = len(recs)
+            if n % 20 == 0 or n == len(keys) - 1:
+                save_idx()
+                print(f"  {n + 1}/{len(keys)} {k}: {len(recs)} parts ({time.time() - t0:.0f}s)", flush=True)
     save_idx()
-    print(f"buildings: {sum(idx['tiles'].values())} in {len(idx['tiles'])} tiles")
+    print(f"buildings: {sum(idx['tiles'].values())} parts in {len(idx['tiles'])} tiles, {time.time() - t0:.0f}s")
 
 
 if __name__ == "__main__":

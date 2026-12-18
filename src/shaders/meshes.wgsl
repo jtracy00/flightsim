@@ -4,6 +4,11 @@
 struct MeshP { tone: vec4f, lift: vec4f };
 @group(1) @binding(0) var<uniform> MP: MeshP;
 
+// roof drapes (buildings only, WORKPLAN 5B.5): per slot (draw's first instance) tile west, north, size, layer
+@group(1) @binding(1) var<storage, read> TI: array<vec4f>;
+@group(1) @binding(2) var drapeTex: texture_2d_array<f32>;
+@group(1) @binding(3) var drapeSmp: sampler;
+
 struct VI { @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @location(3) col: vec4f };
 struct VO {
   @builtin(position) pos: vec4f,
@@ -11,10 +16,12 @@ struct VO {
   @location(1) nrm: vec3f,
   @location(2) uv: vec2f,
   @location(3) col: vec4f,
+  @location(4) @interpolate(flat) slot: u32,
 };
 
-@vertex fn vs(v: VI) -> VO {
+@vertex fn vs(v: VI, @builtin(instance_index) inst: u32) -> VO {
   var o: VO;
+  o.slot = inst;
   let world = v.pos + vec3f(0.0, 0.0, MP.lift.x);
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;
@@ -61,7 +68,8 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f) ->
   let brick = (VC.r > VC.g * 1.08 && VC.g > VC.b * 1.05 && typ < 2.5) || (VC.r > VC.g * 1.22 && VC.r > VC.b * 1.3);
 
   if (isRoof) {
-    if (style < 0.5 && Nz < 0.97) {
+    let rs = style - 2.0 * floor(style / 2.0);
+    if (rs < 0.5 && Nz < 0.97) {
       let course = fract(UV.y * 16.0);
       let tab = fract(UV.x * 3.0 + floor(UV.y * 16.0) * 0.5);
       let shl = (1.0 - smoothstep(0.0, 0.12 + w.y * 16.0, course)) * 0.35
@@ -221,15 +229,35 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f) ->
   let V = normalize(F.camPos - i.world);
   let dist = length(F.camPos - i.world);
   let fres = 1.0 - saturate(dot(n, V));
-  let s = facade(i.uv, i.col, dist * 100.0, fres, n.z, wUV);
+  var vc = i.col;
+  // draped roof (style 2/3): the ortho's own roof where the tile has one resident; sRGB like the vertex colour
+  let ti = TI[i.slot];
+  let duv = vec2f(i.world.x - ti.x, ti.y - i.world.y) / ti.z;
+  let gx = dpdx(duv);
+  let gy = dpdy(duv);
+  let t4 = vc.a * 255.0 / 64.0 + 0.002;
+  if (floor(t4) > 2.5 && fract(t4) * 4.0 > 1.99 && ti.w >= 0.0 && all(duv >= vec2f(0.0)) && all(duv <= vec2f(1.0))) {
+    let ph = textureSampleGrad(drapeTex, drapeSmp, duv, i32(ti.w), gx, gy);
+    let has = step(0.004, max(ph.r, max(ph.g, ph.b)));     // a missing colour tile leaves the layer black
+    vc = vec4f(mix(vc.rgb, pow(max(ph.rgb, vec3f(0.0)), vec3f(1.0 / 2.2)), has), vc.a);
+  }
+  let s = facade(i.uv, vc, dist * 100.0, fres, n.z, wUV);
   let sh = shadowAt(i.world, n);
   // Walls see half the ground: sunlit ground (albedo ~0.18) bounces E*sin(sun)*0.18 back up, and half the
   // sky dome. Real shaded facades sit at ~25-35% of their sunlit side; without this they go near-black.
   let vert = saturate(1.0 - abs(n.z));
   let Ew = sunLight(i.world.z);
-  let bounce = s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
-             + s.col * atmo.skyAmbient.rgb * 0.5 * vert;
-  return vec4f(shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) + bounce, 1.0);
+  // Street-canyon sky occlusion (WORKPLAN 5B.6): low on a wall the opposite buildings and the street hide most of
+  // the sky; it opens over the first ~10 floors (UV y counts floors). Houses only get a contact band at the base.
+  let typW = floor(i.col.a * 255.0 / 64.0 + 0.002);
+  var ao = 1.0;
+  if (vert > 0.5 && typW < 2.5) {
+    ao = select(0.45 + 0.55 * smoothstep(0.0, 10.0, i.uv.y), 0.7 + 0.3 * smoothstep(0.0, 0.6, i.uv.y), typW < 0.5);
+  }
+  let bounce = (s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
+             + s.col * atmo.skyAmbient.rgb * 0.5 * vert) * ao;
+  let lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
+  return vec4f(lit + bounce, 1.0);
 }
 
 // ---- roads: UV x = metres left of the centerline, y = metres along. VC: r paint, g half-width/12.75,

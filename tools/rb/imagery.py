@@ -457,6 +457,38 @@ MASK_L = 11                       # format v2: material weights stored at 1.25 m
 BLOCK_L = 10                      # work unit: one level-10 tile (640 m, 2048 px at level 13); ~1 GB per worker
 
 
+WATER_FLAT_M = 0.05       # hydro-flattened water: the bare-earth DEM is exactly level across the window
+WATER_WIN_M = 25.0        # window; streets measured 0.4-1.1 m of relief over it (nyc), open water 0.00
+
+
+def water_allowed(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """1 where open water may be drawn: the 3DEP DEM is hydro-flattened, so water surfaces are exactly level.
+    Shadowed street canyons look like water to NAIP (dark, low NIR) but slope; this vetoes them (WORKPLAN 5B.5).
+    The level area is grown back by half the window so the shoreline band keeps its water. xs, ys: pixel
+    centres (world metres, relative to the region centre) of the block grid."""
+    from scipy import ndimage
+    d = _W.get("dem")
+    if not d:
+        return np.ones((len(ys), len(xs)), np.float32)
+    A = np.memmap(d["path"], dtype=np.float32, mode="r", shape=(d["n"], d["n"]))
+    sp, half = d["spacing"], d["half"]
+    c = np.floor((xs + half) / sp).astype(int)
+    r = np.floor((half - ys) / sp).astype(int)
+    inside = ((c >= 0) & (c < d["n"]))[None, :] & ((r >= 0) & (r < d["n"]))[:, None]
+    k = int(round(WATER_WIN_M / sp)) | 1
+    pad = k
+    c0, c1 = max(0, c.min() - pad), min(d["n"], c.max() + pad + 1)
+    r0, r1 = max(0, r.min() - pad), min(d["n"], r.max() + pad + 1)
+    if c0 >= c1 or r0 >= r1:
+        return np.ones((len(ys), len(xs)), np.float32)
+    sub = np.asarray(A[r0:r1, c0:c1])
+    flat = (ndimage.maximum_filter(sub, k) - ndimage.minimum_filter(sub, k)) < WATER_FLAT_M
+    flat = ndimage.binary_dilation(flat, iterations=k // 2 + 1)
+    out = flat[np.clip(r - r0, 0, sub.shape[0] - 1)][:, np.clip(c - c0, 0, sub.shape[1] - 1)].astype(np.float32)
+    out[~inside] = 1.0
+    return out
+
+
 def _bake_block(job):
     """One level-10 block: mosaic, dehaze, water, masks; write c/m tiles for levels 13..10; return the index,
     the block's raw RGBN at 2.5 m (level 10, for levels 9..5) and at 1.25 m (for the building detector)."""
@@ -516,6 +548,7 @@ def _bake_block(job):
         rgbn = np.clip(np.round(rgbn * wr + sur * (1 - wr)), 0, 255).astype(np.uint8)
     out = Path(_W["out"])
     index = {"colour": {}, "mask": {}}
+    allowed = water_allowed(xs, ys)
     a = rgbn
     m = M
     px11 = None
@@ -528,6 +561,7 @@ def _bake_block(job):
         if L > _W.get("finest", 13):                       # coarser imagery: no tiles finer than its GSD
             f = a.astype(np.uint16)
             a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            allowed = (allowed[0::2, 0::2] + allowed[1::2, 0::2] + allowed[0::2, 1::2] + allowed[1::2, 1::2]) / 4
             m //= 2
             continue
         # the haze field varies over kilometres: evaluate it every 8 pixels and repeat
@@ -538,7 +572,7 @@ def _bake_block(job):
         D = np.repeat(np.repeat(D, st, 0), st, 1)[:a.shape[0], :a.shape[1]]
         col = np.empty_like(a)
         col[..., :3] = dehaze(a[..., :3], D)
-        col[..., 3] = (water_mask(a) * 255).astype(np.uint8)
+        col[..., 3] = (water_mask(a) * allowed * 255).astype(np.uint8)
         if mf is None:
             mf = classify(a, r).astype(np.float32)
         mask = np.clip(np.round(mf), 0, 255).astype(np.uint8) if L <= MASK_L else None
@@ -557,6 +591,7 @@ def _bake_block(job):
         if L > BLOCK_L:
             f = a.astype(np.uint16)
             a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            allowed = (allowed[0::2, 0::2] + allowed[1::2, 0::2] + allowed[0::2, 1::2] + allowed[1::2, 1::2]) / 4
             mf = (mf[0::2, 0::2] + mf[1::2, 0::2] + mf[0::2, 1::2] + mf[1::2, 1::2]) / 4
             m //= 2
     # level-10 pixels of the block (256 x 256, no margin), raw RGBN, for the coarser levels

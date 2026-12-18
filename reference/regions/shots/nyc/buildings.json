@@ -1,0 +1,210 @@
+{
+ "version": 1,
+ "world": "nyc",
+ "set": "buildings",
+ "centre": [
+  0.0,
+  0.0
+ ],
+ "radius_m": 3000.0,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 10.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "source": "tools/shots.py (picked from m/10, c/10 alpha, b/, airfield.json)",
+ "forest_source": "lidar (> 5.0 m and green; no returns = water) where covered (77%), imagery masks elsewhere",
+ "targets": {
+  "suburb": {
+   "x": 2462.5,
+   "y": 522.5
+  },
+  "house": {
+   "x": 2349.8,
+   "y": 645.0,
+   "area_m2": 126,
+   "ridge_m": 6.1
+  },
+  "dense": {
+   "x": -2217.5,
+   "y": 2017.5,
+   "built_400m": 0.6
+  },
+  "street": {
+   "x": 2112.5,
+   "y": -1642.5,
+   "dir": [
+    0.0,
+    1.0
+   ],
+   "wall_m": 60.9
+  },
+  "towers": {
+   "x": 337.5,
+   "y": 2267.5,
+   "max_m": 223.8
+  }
+ },
+ "shots": {
+  "suburb_150m": {
+   "kind": "suburb",
+   "at": [
+    2293.45,
+    159.98,
+    150
+   ],
+   "look": [
+    2462.5,
+    522.5,
+    0
+   ],
+   "fov": 60
+  },
+  "suburb_top_400m": {
+   "kind": "nadir",
+   "at": [
+    2462.5,
+    519.0,
+    400
+   ],
+   "look": [
+    2462.5,
+    522.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 145.2,
+    "el": 64.5
+   }
+  },
+  "house_8m": {
+   "kind": "building",
+   "at": [
+    2352.71,
+    618.61,
+    8
+   ],
+   "look": [
+    2350.28,
+    640.48,
+    3.65
+   ],
+   "fov": 60
+  },
+  "house_30m": {
+   "kind": "building",
+   "at": [
+    2356.36,
+    585.81,
+    30
+   ],
+   "look": [
+    2349.78,
+    644.98,
+    2
+   ],
+   "fov": 55
+  },
+  "dense_top_400m": {
+   "kind": "nadir",
+   "at": [
+    -2217.5,
+    2014.0,
+    400
+   ],
+   "look": [
+    -2217.5,
+    2017.5,
+    0
+   ],
+   "fov": 40,
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 145.2,
+    "el": 64.5
+   }
+  },
+  "street_2m": {
+   "kind": "street",
+   "at": [
+    2112.5,
+    -1682.5,
+    2.0
+   ],
+   "look": [
+    2112.5,
+    -1522.5,
+    6
+   ],
+   "fov": 70
+  },
+  "canyon_30m": {
+   "kind": "street",
+   "at": [
+    2112.5,
+    -1722.5,
+    30
+   ],
+   "look": [
+    2112.5,
+    -1492.5,
+    0
+   ],
+   "fov": 70
+  },
+  "rooftop_150m": {
+   "kind": "building",
+   "at": [
+    189.58,
+    1950.29,
+    150
+   ],
+   "look": [
+    337.5,
+    2267.5,
+    40
+   ],
+   "fov": 60
+  },
+  "skyline_1500m": {
+   "kind": "overview",
+   "at": [
+    -1564.28,
+    -1810.89,
+    1500
+   ],
+   "look": [
+    337.5,
+    2267.5,
+    100
+   ],
+   "fov": 50
+  },
+  "perf_manhattan_300m": {
+   "kind": "perf",
+   "at": [
+    -200.0,
+    -1600.0,
+    300
+   ],
+   "look": [
+    300.0,
+    300.0,
+    40
+   ],
+   "fov": 60,
+   "note": "5B.7 budget: >= 45 fps over Lower Manhattan at 300 m"
+  }
+ }
+}

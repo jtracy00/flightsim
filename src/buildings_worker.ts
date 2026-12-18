@@ -4,9 +4,12 @@
 // overhangs, flat roofs with parapets and clustered rooftop units. Vertex colour alpha packs the surface type
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
-export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][] }
-export interface BJob { type: "gen"; key: string; i: number; j: number; id: number }
-export interface BResult { type: "done"; id: number; v: Float32Array; idx: Uint32Array; count: number }
+export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string }
+export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean }
+/** tex: the roof drape (WORKPLAN 5B.5), the tile's ortho at 1.25 m (DRAPE_N square) in pieces */
+export interface DrapePiece { ti: number; tj: number; bmp: ImageBitmap }
+export interface BResult { type: "done" | "drape"; id: number; v: Float32Array; idx: Uint32Array; count: number; tex?: DrapePiece[] }
+export const DRAPE_N = 1024, DRAPE_L = 11;
 
 const L = 9, HN = 259;
 const FLOOR_M = 3.1, BAY_M = 3.2;
@@ -79,7 +82,13 @@ function earclip(r: P[]): number[][] {
       const a = r[i0], b = r[i1], c = r[i2];
       if (cross(a, b, c) <= 1e-9) continue;   // reflex
       let ok = true;
-      for (const q of idx) if (q !== i0 && q !== i1 && q !== i2 && inside(r[q], a, b, c)) { ok = false; break; }
+      for (const q of idx) {
+        if (q === i0 || q === i1 || q === i2) continue;
+        const pq = r[q];
+        // a hole's bridge duplicates vertices: a copy sitting on a corner doesn't block the ear
+        if ((pq[0] === a[0] && pq[1] === a[1]) || (pq[0] === b[0] && pq[1] === b[1]) || (pq[0] === c[0] && pq[1] === c[1])) continue;
+        if (inside(pq, a, b, c)) { ok = false; break; }
+      }
       if (!ok) continue;
       out.push([i0, i1, i2]); idx.splice(k, 1); cut = true; break;
     }
@@ -111,11 +120,31 @@ async function heights(i: number, j: number): Promise<Uint16Array | null> {
   return h;
 }
 
+/** The level-9 tile's ortho: its level-11 colour tiles (4 x 4, 258 px with a 1 px apron) as bitmaps, tj counting
+ * rows from the north. Decoded here, copied to the GPU on the main thread (a 2D canvas would premultiply the
+ * water-mask alpha away). */
+async function drape(i9: number, j9: number): Promise<DrapePiece[] | undefined> {
+  const f = 2 ** (DRAPE_L - L);
+  if (256 * f !== DRAPE_N) return undefined;
+  const got = await Promise.all(Array.from({ length: f * f }, async (_, k) => {
+    const ti = k % f, tj = Math.floor(k / f);
+    const i = i9 * f + ti, j = j9 * f + (f - 1 - tj);
+    try {
+      const r = await fetch(`${cfg.base}/c/${DRAPE_L}/${i}_${j}${cfg.cExt ?? ".avif"}`);
+      if (!r.ok) return null;
+      const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      return { ti, tj, bmp };
+    } catch { return null; }
+  }));
+  const ok = got.filter((x): x is DrapePiece => !!x);
+  return ok.length ? ok : undefined;
+}
+
 async function gen(job: BJob): Promise<BResult> {
   const S = cfg.root / 2 ** L, half = cfg.root / 2;
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S, hs = S / cfg.cells;
   const [recs, hts] = await Promise.all([
-    fetch(`${cfg.base}/b/${job.key}.json`).then((r) => r.json()).then((d) => d.b as number[][]),
+    fetch(`${cfg.base}/b/${job.key}.json`).then((r) => r.json()).then((d) => d.b as (number[] | V2)[]),
     heights(job.i, job.j),
   ]);
   const ground = (x: number, y: number) => {
@@ -127,7 +156,9 @@ async function gen(job: BJob): Promise<BResult> {
     return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
   };
   const B = new Builder();
-  for (const r of recs) {
+  for (const r0 of recs) {
+    if (!Array.isArray(r0)) { genV2(B, r0, ground); continue; }
+    const r = r0;
     const [kind, eaveH, ridgeH, pitched, rr, rg, rb, seed] = r;
     const R = rng(seed);
     let ring: P[];
@@ -228,12 +259,299 @@ async function gen(job: BJob): Promise<BResult> {
   return { type: "done", id: job.id, v: new Float32Array(B.v), idx: new Uint32Array(B.idx), count: recs.length };
 }
 
+
+// ------------------------------------------------------------------------------------------------------
+// Record format v2 (tools/buildings_tiles.py, WORKPLAN 5B.2/5B.3): one building part per record.
+//   t type, f roof form, e eave and r ridge (m above ground), p pitch (rise/run), a frame angle (u = (cos a,
+//   sin a), v = (u.y, -u.x)), c NAIP roof colour, s seed, n wall-sharing neighbours, o outer ring, h holes,
+//   q rectangles [cx, cy, half along u, half along v, form, ridge axis 0 = along u], x rooftop objects
+//   [kind 0 box / 1 water tower, cx, cy, half u, half v, height].
+export interface V2 { t: number; f: number; e: number; r: number; p: number; a: number; c: number[]; s: number; n: number;
+  o: number[]; h?: number[][]; q?: number[][]; x?: number[][] }
+const FLAT = 0, SHED = 1, GABLE = 2, HIP = 3, HALF_HIP = 4, GAMBREL = 5, MANSARD = 6, PYRAMID = 7, ARCHED = 8, DOME = 9;
+const HOUSE = 0, ROWHOUSE = 1, SHOP = 2, OFFICE = 3, TOWER = 4, WAREHOUSE = 5, HANGAR = 6, MIDRISE = 7, CHURCH = 8;
+const FLOOR_BY_TYPE = [2.8, 3.1, 4.2, 3.8, 3.9, 6.0, 8.0, 3.2, 5.0];
+const MIDRISE_WALLS = [[0.55, 0.30, 0.22], [0.48, 0.27, 0.20], [0.62, 0.42, 0.30], [0.74, 0.68, 0.58], [0.80, 0.76, 0.66],
+  [0.66, 0.56, 0.44], [0.42, 0.24, 0.18], [0.70, 0.66, 0.60]];
+const TOWER_WALLS = [[0.42, 0.47, 0.52], [0.30, 0.34, 0.38], [0.55, 0.58, 0.60], [0.72, 0.70, 0.64], [0.36, 0.40, 0.44], [0.62, 0.60, 0.55]];
+const METAL = [[0.62, 0.63, 0.62], [0.70, 0.71, 0.70], [0.55, 0.57, 0.58]];
+const ROOF_UV = 2.24;
+const DRAPE_MAX_M = 25;   // ridge height above which the photo's roof has leaned off the footprint     // metres per roof UV unit (16 shingle courses of 0.14 m)
+
+function ringOf(f: number[]): P[] { const r: P[] = []; for (let k = 0; k + 1 < f.length; k += 2) r.push([f[k], f[k + 1]]); return r; }
+
+/** one simple ring from an outer ring and holes (bridges cut in from each hole to the outer ring) */
+function bridged(outer: P[], holes: P[][]): P[] {
+  let ring = outer.slice();
+  const segX = (a: P, b: P, c: P, d: P) => {
+    const o = (p: P, q: P, r: P) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+    return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+  };
+  const hs = holes.map((h) => h.slice()).sort((a, b) => Math.max(...b.map((p) => p[0])) - Math.max(...a.map((p) => p[0])));
+  for (let hi = 0; hi < hs.length; hi++) {
+    const h = hs[hi];
+    let m = 0;
+    for (let k = 1; k < h.length; k++) if (h[k][0] > h[m][0]) m = k;
+    const M = h[m];
+    const others = hs.slice(hi + 1);
+    let best = -1, bd = Infinity;
+    for (let k = 0; k < ring.length; k++) {
+      const Pk = ring[k], d = Math.hypot(Pk[0] - M[0], Pk[1] - M[1]);
+      if (d >= bd) continue;
+      let ok = true;
+      for (let e = 0; e < ring.length && ok; e++) {
+        const a = ring[e], b = ring[(e + 1) % ring.length];
+        if (a === Pk || b === Pk) continue;
+        if (segX(M, Pk, a, b)) ok = false;
+      }
+      for (const o of [h, ...others]) for (let e = 0; e < o.length && ok; e++) {
+        const a = o[e], b = o[(e + 1) % o.length];
+        if (a === M || b === M) continue;
+        if (segX(M, Pk, a, b)) ok = false;
+      }
+      if (ok) { best = k; bd = d; }
+    }
+    if (best < 0) continue;
+    const hr = [...h.slice(m), ...h.slice(0, m), M];
+    ring = [...ring.slice(0, best + 1), ...hr, ring[best], ...ring.slice(best + 1)];
+  }
+  return ring;
+}
+
+type V3 = number[];
+const sub3 = (a: V3, b: V3) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross3 = (a: V3, b: V3) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const nrm3 = (a: V3) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+/** convex planar polygon, wound so its normal points away from `inside`; roof-style UVs (metres / ROOF_UV) */
+function face(B: Builder, pts: V3[], inside: V3, c: number[], wallUV = false, z0 = 0, floorM = 3.1) {
+  if (pts.length < 3) return;
+  let n = [0, 0, 0];
+  for (let k = 0; k < pts.length; k++) {
+    const a = pts[k], b = pts[(k + 1) % pts.length];
+    n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  n = nrm3(n);
+  const cen = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length, s[2] + p[2] / pts.length], [0, 0, 0]);
+  if (dot3(n, sub3(cen, inside)) < 0) { pts = pts.slice().reverse(); n = [-n[0], -n[1], -n[2]]; }
+  const e1 = Math.abs(n[2]) > 0.999 ? [1, 0, 0] : nrm3(cross3([0, 0, 1], n));
+  const e2 = cross3(n, e1);
+  const k0 = pts.map((p) => {
+    const uv = wallUV ? [dot3(p, e1) / BAY_M, (p[2] - z0) / floorM] : [dot3(p, e1) / ROOF_UV, dot3(p, e2) / ROOF_UV];
+    return B.vert(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], c);
+  });
+  for (let k = 1; k + 1 < k0.length; k++) B.idx.push(k0[0], k0[k], k0[k + 1]);
+}
+
+function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
+  const R = rng(r.s);
+  let outer = ringOf(r.o);
+  if (outer.length < 3) return;
+  if (cfg.holes?.length) {
+    const xs = outer.map((p) => p[0]), ys = outer.map((p) => p[1]);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+    if (cfg.holes.some((h) => mx >= h[0] && mx <= h[2] && my >= h[1] && my <= h[3])) return;
+  }
+  if (area2(outer) < 0) outer.reverse();
+  const holes = (r.h ?? []).map(ringOf).filter((h) => h.length >= 3).map((h) => (area2(h) > 0 ? h.reverse() : h));
+  const area = Math.abs(area2(outer)) / 2;
+  const base = Math.min(...outer.map((p) => ground(p[0], p[1]))) - 0.3;
+  const eave = base + 0.3 + r.e;
+  const t = r.t, rnd = Math.floor(R() * 16);
+  const house = t === HOUSE;
+  // walls: palette and facade style per type (shader: type*64 + style*16 + rnd)
+  let pal = COMMERCIAL_WALLS, sw = surf(T_COMMERCIAL, 1, rnd);
+  if (house) { pal = HOUSE_SIDING; sw = surf(T_HOUSE, 0, rnd); }
+  else if (t === ROWHOUSE || t === MIDRISE || t === CHURCH) { pal = MIDRISE_WALLS; sw = surf(T_COMMERCIAL, 1, rnd); }
+  else if (t === TOWER) { pal = TOWER_WALLS; sw = surf(T_COMMERCIAL, R() < 0.6 ? 2 : 0, rnd); }
+  else if (t === OFFICE) { sw = surf(T_COMMERCIAL, R() < 0.5 ? 0 : 2, rnd); }
+  else if (t === SHOP || t === WAREHOUSE) { sw = surf(T_COMMERCIAL, 3, rnd); }
+  else if (t === HANGAR) { pal = METAL; sw = surf(T_PLAIN, 3, rnd); }
+  const wb = pal[Math.floor(R() * pal.length)], jit = 0.93 + 0.12 * R();
+  const wall = wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit)));
+  const plain = surf(T_PLAIN, house ? 0 : 1, rnd);
+  const floorM = FLOOR_BY_TYPE[t] ?? 3.1;
+  const meas = [r.c[0] / 255, r.c[1] / 255, r.c[2] / 255];
+  let roof: number[];
+  if (r.f !== FLAT && r.f !== ARCHED && r.f !== DOME && (t === HOUSE || t === ROWHOUSE)) {
+    const sh = SHINGLES[Math.floor(R() * SHINGLES.length)], lum = 0.3 * meas[0] + 0.59 * meas[1] + 0.11 * meas[2];
+    roof = sh.map((c) => Math.min(0.6, Math.max(0.08, c * (0.8 + 0.8 * lum))));
+  } else roof = meas.map((c) => Math.min(0.9, Math.max(0.12, c * 1.05)));
+  // roofs low enough that the ortho's lean (relief displacement) stays within ~2-4 m take their colour from
+  // the photo itself (style + 2, meshes.wgsl), the rest keep the measured median colour
+  const dr = r.r <= DRAPE_MAX_M ? 2 : 0;
+  const roofC = [...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)];
+  const metalRoof = [...roof, surf(T_ROOF, 1 + dr, rnd)];
+
+  const wallsOf = (z1: number) => {
+    const fl = Math.max(1, Math.round((z1 - base) / floorM));
+    B.walls(outer, base, z1, wall, sw, fl);
+    for (const h of holes) B.walls(h, base, z1, wall, sw, fl);
+  };
+  const cap = (z: number, c: number[]) => B.flat(holes.length ? bridged(outer, holes) : outer, z, c);
+
+  if (r.f === FLAT || !r.q?.length) {
+    wallsOf(eave);
+    cap(eave, roofC);
+    if (!house && area > 60) {
+      const h = t === TOWER ? 1.2 : 0.9;
+      for (const ring of [outer, ...holes]) {
+        const inner = inset(ring, 0.35);
+        B.walls(ring, eave, eave + h, wall, plain, 1);
+        B.walls(inner, eave, eave + h, wall, plain, 1, true);
+        for (let k = 0; k < ring.length; k++) {
+          const a = ring[k], b = ring[(k + 1) % ring.length], bi = inner[(k + 1) % ring.length], ai = inner[k];
+          B.quad([[a[0], a[1], eave + h], [b[0], b[1], eave + h], [bi[0], bi[1], eave + h], [ai[0], ai[1], eave + h]], [0, 0, 1],
+            [[0, 0], [1, 0], [1, 1], [0, 1]], [...wall, surf(T_PLAIN, 3)]);
+        }
+      }
+    }
+    rooftop(B, r, eave, R);
+    return;
+  }
+  // pitched: walls to the eave, a hidden cap, then a roof per rectangle
+  wallsOf(eave);
+  cap(eave - 0.03, roofC);
+  const u: P = [Math.cos(r.a), Math.sin(r.a)], v: P = [u[1], -u[0]];
+  const ov = house ? 0.4 : t === ROWHOUSE ? 0.2 : r.f === ARCHED ? 0.0 : 0.12;
+  const riseCap = Math.max(0.6, (r.r - r.e) * 1.25);
+  for (const q of r.q) {
+    const [cx, cy, hu, hv, form, ax] = q;
+    const U = ax === 0 ? u : v, V = ax === 0 ? v : u;
+    const L = ax === 0 ? hu : hv, W = ax === 0 ? hv : hu;
+    const rise = Math.min(riseCap, Math.max(0.5, r.p * W));
+    roofRect(B, [cx, cy], U, V, L, W, eave, rise, form, ov, form === ARCHED ? metalRoof : roofC, [...wall, plain]);
+  }
+}
+
+function roofRect(B: Builder, c: P, U: P, V: P, L: number, W: number, z0: number, rise: number, form: number, ov: number,
+  roofC: number[], wallC: number[]) {
+  const p = (s: number, t: number, z: number): V3 => [c[0] + s * U[0] + t * V[0], c[1] + s * U[1] + t * V[1], z0 + z];
+  const inside: V3 = [c[0], c[1], z0 + rise * 0.3];
+  const drop = ov * rise / Math.max(W, 0.5);
+  const Lo = L + ov, Wo = W + ov;
+  if (form === GABLE) {
+    for (const sg of [-1, 1]) face(B, [p(-Lo, sg * Wo, -drop), p(Lo, sg * Wo, -drop), p(Lo, 0, rise), p(-Lo, 0, rise)], inside, roofC);
+    for (const sg of [-1, 1]) face(B, [p(sg * L, -W, 0), p(sg * L, W, 0), p(sg * L, 0, rise)], inside, wallC, true, z0 - 0.0);
+  } else if (form === SHED) {
+    const k = rise / (2 * W);
+    face(B, [p(-Lo, -Wo, rise + ov * k), p(Lo, -Wo, rise + ov * k), p(Lo, Wo, -ov * k), p(-Lo, Wo, -ov * k)], inside, roofC);
+    for (const sg of [-1, 1]) face(B, [p(sg * L, -W, 0), p(sg * L, W, 0), p(sg * L, -W, rise)], inside, wallC, true, z0);
+    face(B, [p(-L, -W, 0), p(L, -W, 0), p(L, -W, rise), p(-L, -W, rise)], inside, wallC, true, z0);
+  } else if (form === GAMBREL || form === ARCHED) {
+    let prof: number[][];
+    if (form === GAMBREL) {
+      const Rg = rise * 1.15;
+      prof = [[-Wo, -drop], [-0.5 * W, 0.7 * Rg], [0, Rg], [0.5 * W, 0.7 * Rg], [Wo, -drop]];
+    } else {
+      prof = [];
+      const n = 14;
+      if (rise <= W) {
+        const rho = (W * W + rise * rise) / (2 * rise), th = Math.asin(Math.min(1, W / rho));
+        for (let k = 0; k <= n; k++) { const a = -th + (2 * th * k) / n; prof.push([rho * Math.sin(a), rise - rho + rho * Math.cos(a)]); }
+      } else {
+        for (let k = 0; k <= n; k++) { const a = -Math.PI / 2 + (Math.PI * k) / n; prof.push([W * Math.sin(a), rise * Math.cos(a)]); }
+      }
+    }
+    for (let k = 0; k + 1 < prof.length; k++) {
+      const [t0, h0] = prof[k], [t1, h1] = prof[k + 1];
+      face(B, [p(-Lo, t0, h0), p(Lo, t0, h0), p(Lo, t1, h1), p(-Lo, t1, h1)], inside, roofC);
+    }
+    for (const sg of [-1, 1]) {
+      const pts = prof.map(([tt, hh]) => p(sg * L, Math.max(-W, Math.min(W, tt)), Math.max(0, hh)));
+      face(B, pts, inside, wallC, true, z0);
+    }
+  } else if (form === HIP && L - W > 0.3) {
+    const rl = L - W;
+    for (const sg of [-1, 1]) {
+      face(B, [p(-Lo, sg * Wo, -drop), p(Lo, sg * Wo, -drop), p(rl, 0, rise), p(-rl, 0, rise)], inside, roofC);
+      face(B, [p(sg * Lo, -Wo, -drop), p(sg * Lo, Wo, -drop), p(sg * rl, 0, rise)], inside, roofC);
+    }
+  } else if (form === HALF_HIP) {
+    const f = 0.6, h1 = f * rise, d = (1 - f) * W, w1 = (1 - f) * W;
+    for (const sg of [-1, 1]) {
+      face(B, [p(-Lo, sg * Wo, -drop), p(Lo, sg * Wo, -drop), p(L, sg * w1, h1), p(L - d, 0, rise), p(-L + d, 0, rise), p(-L, sg * w1, h1)], inside, roofC);
+      face(B, [p(sg * L, -w1, h1), p(sg * L, w1, h1), p(sg * (L - d), 0, rise)], inside, roofC);
+      face(B, [p(sg * L, -W, 0), p(sg * L, W, 0), p(sg * L, w1, h1), p(sg * L, -w1, h1)], inside, wallC, true, z0);
+    }
+  } else if (form === MANSARD) {
+    const m = Math.min(L, W) * 0.22, hm = Math.min(rise, Math.max(1.5, m * 2.2));
+    const co = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (let k = 0; k < 4; k++) {
+      const a = co[k], b = co[(k + 1) % 4];
+      face(B, [p(a[0] * L, a[1] * W, 0), p(b[0] * L, b[1] * W, 0), p(b[0] * (L - m), b[1] * (W - m), hm), p(a[0] * (L - m), a[1] * (W - m), hm)], inside, roofC);
+    }
+    face(B, co.map(([a, b]) => p(a * (L - m), b * (W - m), hm)), [c[0], c[1], z0], roofC);
+  } else if (form === DOME) {
+    const rho = Math.min(L, W), n = 20, bands = 6;
+    face(B, [p(-L, -W, 0), p(L, -W, 0), p(L, W, 0), p(-L, W, 0)], [c[0], c[1], z0 - 1], roofC);
+    for (let b = 0; b < bands; b++) {
+      const a0 = (b / bands) * Math.PI / 2, a1 = ((b + 1) / bands) * Math.PI / 2;
+      for (let k = 0; k < n; k++) {
+        const g0 = (k / n) * 2 * Math.PI, g1 = ((k + 1) / n) * 2 * Math.PI;
+        const q = (a: number, g: number) => p(rho * Math.cos(a) * Math.cos(g), rho * Math.cos(a) * Math.sin(g), rise * Math.sin(a));
+        face(B, b === bands - 1 ? [q(a0, g0), q(a0, g1), q(a1, 0)] : [q(a0, g0), q(a0, g1), q(a1, g1), q(a1, g0)], [c[0], c[1], z0], roofC);
+      }
+    }
+  } else {   // PYRAMID (and a hip on a square)
+    const apex = p(0, 0, rise);
+    const co = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (let k = 0; k < 4; k++) {
+      const a = co[k], b = co[(k + 1) % 4];
+      face(B, [p(a[0] * Lo, a[1] * Wo, -drop), p(b[0] * Lo, b[1] * Wo, -drop), apex], inside, roofC);
+    }
+  }
+}
+
+function rooftop(B: Builder, r: V2, z0: number, R: () => number) {
+  if (!r.x?.length) return;
+  const u: P = [Math.cos(r.a), Math.sin(r.a)], v: P = [u[1], -u[0]];
+  for (const [kind, cx, cy, hu, hv, h] of r.x) {
+    if (kind === 1) {
+      // NYC water tower: a wooden tank on a steel frame, conical roof
+      const rad = Math.max(1.2, Math.min(4.5, Math.max(hu, hv) * 0.95));
+      const cone = rad * 0.45, tank = Math.min(Math.max(2.5, h * 0.55), rad * 2.6), legs = Math.max(1.0, h - tank - cone * 0.6);
+      const wood = [0.40 + 0.08 * R(), 0.31 + 0.05 * R(), 0.24, surf(T_PLAIN, 0, 3)];
+      const steel = [0.12, 0.12, 0.12, surf(T_PLAIN, 3)];
+      const n = 12, zt = z0 + legs, zc = zt + tank;
+      for (let k = 0; k < n; k++) {
+        const g0 = (k / n) * 2 * Math.PI, g1 = ((k + 1) / n) * 2 * Math.PI;
+        const a: V3 = [cx + rad * Math.cos(g0), cy + rad * Math.sin(g0), 0], b: V3 = [cx + rad * Math.cos(g1), cy + rad * Math.sin(g1), 0];
+        face(B, [[a[0], a[1], zt], [b[0], b[1], zt], [b[0], b[1], zc], [a[0], a[1], zc]], [cx, cy, zt + tank / 2], wood, true, zt, 0.6);
+        face(B, [[a[0], a[1], zc], [b[0], b[1], zc], [cx, cy, zc + cone]], [cx, cy, zt], [0.18, 0.17, 0.16, surf(T_ROOF, 1)]);
+      }
+      face(B, Array.from({ length: n }, (_, k) => [cx + rad * Math.cos((k / n) * 2 * Math.PI), cy + rad * Math.sin((k / n) * 2 * Math.PI), zt]),
+        [cx, cy, zt + 1], wood);
+      for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const lx = cx + sa * rad * 0.7, ly = cy + sb * rad * 0.7, w = 0.15;
+        const box: P[] = [[lx - w, ly - w], [lx + w, ly - w], [lx + w, ly + w], [lx - w, ly + w]];
+        B.walls(box, z0, zt, steel.slice(0, 3), steel[3], 1);
+      }
+    } else {
+      const g = 0.55 + 0.2 * R(), col = [g, g, g * 1.02];
+      const box: P[] = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, b]) => [cx + a * u[0] + b * v[0], cy + a * u[1] + b * v[1]] as P);
+      if (area2(box) < 0) box.reverse();
+      const hh = Math.max(0.8, Math.min(h, 12));
+      B.walls(box, z0, z0 + hh, col, surf(T_PLAIN, 3), Math.max(1, Math.round(hh / 3.5)));
+      B.flat(box, z0 + hh, [...col, surf(T_ROOF, 1)]);
+    }
+  }
+}
+
 self.onmessage = async (e: MessageEvent<BInit | BJob>) => {
   const m = e.data;
   if (m.type === "init") { cfg = m; return; }
+  if (m.type === "drape") {
+    const tex = await drape(m.i, m.j).catch(() => undefined);
+    const r: BResult = { type: "drape", id: m.id, v: new Float32Array(0), idx: new Uint32Array(0), count: 0, tex };
+    (self as unknown as Worker).postMessage(r, (tex ?? []).map((t) => t.bmp));
+    return;
+  }
   try {
-    const r = await gen(m);
-    (self as unknown as Worker).postMessage(r, [r.v.buffer, r.idx.buffer]);
+    const [r, tex] = await Promise.all([gen(m), m.drape ? drape(m.i, m.j) : Promise.resolve(undefined)]);
+    r.tex = tex;
+    (self as unknown as Worker).postMessage(r, [r.v.buffer, r.idx.buffer, ...(tex ?? []).map((t) => t.bmp)]);
   } catch (err) {
     console.warn("buildings", m.key, err);
     (self as unknown as Worker).postMessage({ type: "done", id: m.id, v: new Float32Array(0), idx: new Uint32Array(0), count: 0 });

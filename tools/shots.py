@@ -31,6 +31,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import region  # noqa: E402
+import bldg  # noqa: E402
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 
@@ -177,21 +178,18 @@ def buildings(wdir: Path, frame: dict, shape, origin, centre, radius):
             if abs(tx - centre[0]) > radius + S or abs(ty - centre[1]) > radius + S:
                 continue
             for r in json.loads((bdir / f"{k}.json").read_text())["b"]:
-                if r[8] == 0:
-                    cx, cy, hl, hw, a = r[9:14]
-                    u, v = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
-                    ring = [(cx + s * hl * u[0] + t * hw * v[0], cy + s * hl * u[1] + t * hw * v[1]) for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-                    recs.append({"kind": r[0], "eave": r[1], "ridge": r[2], "c": (cx, cy), "u": u, "v": v, "hl": hl, "hw": hw,
-                                 "area": 4 * hl * hw, "ring": ring, "rect": True})
-                else:
-                    q = r[9:]
-                    ring = [(q[k2], q[k2 + 1]) for k2 in range(0, len(q) - 1, 2)]
-                    if len(ring) < 3:
-                        continue
-                    xs, ys = zip(*ring)
-                    recs.append({"kind": r[0], "eave": r[1], "ridge": r[2], "c": (sum(xs) / len(xs), sum(ys) / len(ys)),
-                                 "area": abs(sum(xs[k2] * ys[(k2 + 1) % len(xs)] - xs[(k2 + 1) % len(xs)] * ys[k2] for k2 in range(len(xs)))) / 2,
-                                 "ring": ring, "rect": False})
+                inf = bldg.rec_info(r)
+                ring = inf["ring"]
+                if len(ring) < 3:
+                    continue
+                xs, ys = zip(*ring)
+                area = abs(sum(xs[k2] * ys[(k2 + 1) % len(xs)] - xs[(k2 + 1) % len(xs)] * ys[k2] for k2 in range(len(xs)))) / 2
+                rec = {"kind": inf["kind"], "eave": inf["eave"], "ridge": inf["ridge"], "ring": ring, "area": area,
+                       "c": (sum(xs) / len(xs), sum(ys) / len(ys)), "rect": False, "type": inf["type"], "form": inf["form"]}
+                if inf["rect"]:
+                    rc = inf["rect"]
+                    rec.update({"c": rc["c"], "u": rc["u"], "v": rc["v"], "hl": rc["hl"], "hw": rc["hw"], "rect": True})
+                recs.append(rec)
     img = Image.new("L", (shape[1], shape[0]), 0)
     d = ImageDraw.Draw(img)
     for b in recs:
@@ -467,7 +465,13 @@ def building_set(P, recs, add, front, targets, to_sun, centre, radius, lay, wdir
     # building height grid (max ridge per GRID cell), for streets and towers
     img = Image.new("I", (P.b.shape[1], P.b.shape[0]), 0)
     d = ImageDraw.Draw(img)
+    def elongation(b):
+        q = np.array(b["ring"]) - np.mean(b["ring"], 0)
+        ev = np.linalg.eigvalsh(q.T @ q)
+        return math.sqrt(ev[1] / max(ev[0], 1e-6))
     for b in sorted(recs, key=lambda b: b["ridge"]):
+        if elongation(b) > 6:
+            continue                     # bridge decks and long sheds the detector calls buildings
         d.polygon([((x - P.origin[0]) / GRID, (P.origin[1] - y) / GRID) for x, y in b["ring"]], fill=int(b["ridge"] * 10))
     H = np.asarray(img, np.float32) / 10.0
 
@@ -536,8 +540,8 @@ def building_set(P, recs, add, front, targets, to_sun, centre, radius, lay, wdir
     # street: open pavement with buildings close on both sides, the taller the better; look along it
     tall = ndi.maximum_filter(H, 5)
     best = None
-    rr, cc = np.nonzero((P.b < 0.05) & (P.frac("building", 40) > 0.3) & P.inside & (P.frac("water", 300) < 0.02)
-                        & (P.frac("asphalt", 20) > 0.3))
+    rr, cc = np.nonzero((P.b < 0.05) & (P.frac("building", 40) > 0.3) & P.inside & (P.frac("water", 150) < 0.2)
+                        & (P.frac("asphalt", 20) + P.frac("concrete", 20) > 0.3))
     sel = slice(None, None, max(1, len(rr) // 20000))
     for r, c in zip(rr[sel], cc[sel]):
         x, y = float(P.X[r, c]), float(P.Y[r, c])
@@ -554,6 +558,10 @@ def building_set(P, recs, add, front, targets, to_sun, centre, radius, lay, wdir
                 side.append(float(np.nanmean(hs)))
             if min(side) < 6:
                 continue                      # buildings on both sides
+            wet = [P.at(lay["water"], x + s * dv[0] + sg * 14 * nv[0], y + s * dv[1] + sg * 14 * nv[1])
+                   for sg in (1, -1) for s in range(-60, 61, 20)]
+            if np.nanmax(wet) > 0.3:
+                continue                      # ... on land (a bridge deck reads as a building)
             sc = math.log1p(min(side)) - 0.3 * P.dist[r, c] / radius
             if best is None or sc > best[0]:
                 best = (sc, x, y, dv, min(side))
@@ -596,7 +604,7 @@ def review(world: str, set_: str, targets: dict) -> None:
     sheet = Image.new("RGB", (400 * 5, 400 * math.ceil(len(tiles) / 5)))
     for n, img in enumerate(tiles):
         sheet.paste(img, ((n % 5) * 400, (n // 5) * 400))
-    dst = ROOT / "renders" / f"targets_{set_}.jpg"
+    dst = ROOT / "renders" / f"targets_{world}_{set_}.jpg"
     sheet.save(dst, quality=88)
     print(f"review: {dst.relative_to(ROOT)}")
 

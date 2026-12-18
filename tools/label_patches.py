@@ -28,6 +28,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chm as chmlib  # noqa: E402
 import region  # noqa: E402
+import bldg  # noqa: E402
 from rb import spec  # noqa: E402
 
 ROOT = 655360.0
@@ -116,7 +117,8 @@ def buildings(wdir: Path) -> np.ndarray:
     pts = []
     for f in (wdir / "b").glob("*.json"):
         for b in json.loads(f.read_text())["b"]:
-            pts.append((b[9], b[10]))
+            ring = bldg.rec_ring(b)
+            pts.append((sum(x for x, _ in ring) / len(ring), sum(y for _, y in ring) / len(ring)))
     return np.array(pts) if pts else np.zeros((0, 2))
 
 

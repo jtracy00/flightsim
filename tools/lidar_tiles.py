@@ -91,15 +91,19 @@ def choose(index, shapely, w, b) -> str | None:
     t = Transformer.from_crs(w["epsg"], 4326, always_xy=True)
     xs, ys = t.transform([b[0], b[2], b[0], b[2]], [b[1], b[1], b[3], b[3]])
     box = shapely.box(min(xs), min(ys), max(xs), max(ys))
-    best = None
+    found = []
     for g, year, name in index:
         if not g.intersects(box):
             continue
         cover = g.intersection(box).area / box.area
-        key = (cover > 0.98, round(cover, 1), year, cover)
-        if best is None or key > best[0]:
-            best = (key, name)
-    return best[1] if best else None
+        found.append(((cover > 0.98, round(cover, 1), year, cover), name))
+    found.sort(reverse=True)
+    if not found:
+        return None
+    # merge every project with a real share of the tile. Coverage outlines are coarse: the 2014 NJ project's
+    # outline spans all of Lower Manhattan's west tile but its points stop at the state line in the Hudson,
+    # so picking one project by outline dropped One WTC (2026-12-18). Max-height grids don't mind the overlap.
+    return "+".join(n for k, n in found if k[3] >= 0.05) or found[0][1]
 
 
 _EPT_META: dict = {}
@@ -132,12 +136,17 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = 
     nc = int(round((b[2] - b[0]) / chm_res))
     grid_chm = dict(grid, resolution=chm_res, radius=chm_res * 0.75, width=nc, height=nc)
     grid_veg = dict(grid, output_type="count,mean,stdev")
-    reader = {"type": "readers.ept", "filename": EPT_URL.format(dataset=dataset),
-              "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6}
-    if ept_res:                     # dense projects: read only the octree depth the grids need
-        reader["resolution"] = depth_spacing(dataset, ept_res)
+    readers = []
+    for ds in dataset.split("+"):
+        reader = {"type": "readers.ept", "filename": EPT_URL.format(dataset=ds),
+                  "bounds": f"([{min(xs)},{max(xs)}],[{min(ys)},{max(ys)}])", "threads": 6, "tag": f"r{len(readers)}"}
+        if ept_res:                 # dense projects: read only the octree depth the grids need
+            reader["resolution"] = depth_spacing(ds, ept_res)
+        readers.append(reader)
+    if len(readers) > 1:
+        readers.append({"type": "filters.merge", "inputs": [r["tag"] for r in readers]})
     pipe = [
-        reader,
+        *readers,
         {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},
         {"type": "filters.reprojection", "out_srs": f"EPSG:{w['epsg']}"},
         {"type": "filters.hag_nn"},
@@ -190,20 +199,31 @@ def _link(src: Path, dst: Path) -> None:
 def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None) -> None:
     """Publish a finished region tile to the shared cache (hard links: no extra disk)."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
-    if (sd / f"{sk}_ndsm.tif").exists() or not (out / f"{k}_ndsm.tif").exists():
+    if not (out / f"{k}_ndsm.tif").exists():
         return
+    if (sd / f"{sk}_ndsm.tif").exists():
+        old = json.loads((sd / f"{sk}.json").read_text()).get("dataset") if (sd / f"{sk}.json").exists() else None
+        if not dataset or not old or not (set(dataset.split("+")) > set(old.split("+"))):
+            return
+        aside = sd / "replaced"                            # a fuller tile replaces it; keep the old one aside
+        aside.mkdir(exist_ok=True)
+        for p in [*(sd / f"{sk}_{q}.tif" for q in PRODUCTS), sd / f"{sk}.json"]:
+            if p.exists():
+                p.rename(aside / p.name)
     for p in PRODUCTS:
         _link(out / f"{k}_{p}.tif", sd / f"{sk}_{p}.tif.part" if p == "ndsm" else sd / f"{sk}_{p}.tif")
     (sd / f"{sk}.json").write_text(json.dumps({"dataset": dataset, "ept_res": ept_res, "from": w["name"]}))
     (sd / f"{sk}_ndsm.tif.part").rename(sd / f"{sk}_ndsm.tif")
 
 
-def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None) -> dict | None:
-    """Take a tile from the shared cache if one at least as dense exists."""
+def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None = None) -> dict | None:
+    """Take a tile from the shared cache if one at least as dense, from every wanted project, exists."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
     if not (sd / f"{sk}_ndsm.tif").exists():
         return None
     meta = json.loads((sd / f"{sk}.json").read_text()) if (sd / f"{sk}.json").exists() else {}
+    if dataset and meta.get("dataset") and set(dataset.split("+")) - set(meta["dataset"].split("+")):
+        return None                                       # cached tile lacks a project this tile needs
     have = meta.get("ept_res")
     if have and (ept_res is None or have > ept_res):       # cached tile is sparser than wanted
         return None
@@ -254,9 +274,16 @@ def main():
         try:
             near = np.hypot(i * S + S / 2 - ROOT / 2, j * S + S / 2 - ROOT / 2) < a.full_radius
             cap = None if near else (a.ept_res or None)
-            if share_in(w, out, k, a.chm_res, cap) is not None:
+            if share_in(w, out, k, a.chm_res, cap, ds) is not None:
                 return k, ds, 0.0, None
-            dt = run_tile(w, i, j, ds, out, a.chm_res, cap)
+            for attempt in range(4):
+                try:
+                    dt = run_tile(w, i, j, ds, out, a.chm_res, cap)
+                    break
+                except RuntimeError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(10 * 2 ** attempt)        # S3 reads fail now and then; a burst at start-up
             share_out(w, out, k, a.chm_res, cap, ds)
             return k, ds, dt, None
         except Exception as e:  # noqa: BLE001
@@ -270,6 +297,9 @@ def main():
             el = time.time() - t0
             print(f"  {done}/{len(todo)} {k} {ds or ''} {dt:.0f}s {('ERROR ' + err[:200]) if err else ''} "
                   f"(elapsed {el / 60:.0f} min, eta {el / done * (len(todo) - done) / 60:.0f} min)", flush=True)
+    missing = [k for k in keys if not (out / f"{k}_ndsm.tif").exists() and meta.get(k, {}).get("error") != "no EPT coverage"]
+    if missing:
+        raise SystemExit(f"lidar: {len(missing)} tiles failed: {', '.join(missing[:12])}")
 
 
 if __name__ == "__main__":
