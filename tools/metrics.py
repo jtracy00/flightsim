@@ -276,6 +276,7 @@ def main() -> None:
     sh = sub.add_parser("sheet"); sh.add_argument("tag")
     rf = sub.add_parser("refs"); rf.add_argument("tag"); rf.add_argument("map")
     td = sub.add_parser("topdown"); td.add_argument("world"); td.add_argument("tag"); td.add_argument("--ab", type=int, default=0)
+    bd = sub.add_parser("buildings"); bd.add_argument("world"); bd.add_argument("tag"); bd.add_argument("--ab", type=int, default=0)
     a = ap.parse_args()
     if a.cmd == "stats":
         print(json.dumps(stats(load(a.img, a.crop), a.gsd, a.forest, a.cls)))
@@ -300,6 +301,8 @@ def main() -> None:
             print(f"{k:18s} lum {v['lum']}  rg {v['rg']}  bg {v['bg']}  hf {v['hf']}  edges {v['edges']}")
     elif a.cmd == "topdown":
         topdown(a.world, Path(a.tag), a.ab)
+    elif a.cmd == "buildings":
+        buildings(a.world, Path(a.tag), a.ab)
     elif a.cmd == "refs":
         refs(Path(a.tag), Path(a.map))
     elif a.cmd == "repeat":
@@ -321,6 +324,113 @@ def main() -> None:
 
 
 TOPDOWN_TOL = {"gap_fraction": 0.05, "crown_r_rel": 0.20, "rg": 0.05}   # WORKPLAN 4.7 "Done when"
+ROOF_DE_TOL = 5.0                                                       # WORKPLAN 5B.5 "Done when"
+
+
+def _lab(rgb: np.ndarray) -> np.ndarray:
+    """sRGB 0-255 (..., 3) to CIE L*a*b* (D65)."""
+    c = rgb / 255.0
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    M = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    xyz = c @ M.T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def buildings(world: str, tag: Path, ab: int = 0, seed: int = 53) -> dict:
+    """WORKPLAN 5B.5 on the building nadir shots (suburb_top_*, dense_top_*, base_*): each roof's mean colour in
+    the render against the ortho, CIE76 Delta E after one luma gain per shot (exposure is a camera setting). Roofs
+    are the region's building records, projected at eave height through the shot camera for the render and
+    flat for the ortho, intersected and shrunk 1.5 m; roofs under 30 px are skipped. With ab > 0, also cuts
+    that many unlabelled render/photo pairs per shot around buildings into <tag>/ab/ (ab.html)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import region
+    import bldg
+    from PIL import ImageDraw
+    shots = json.loads((tag / "shots.json").read_text())["shots"]
+    meta = region.load(world)
+    half, S9 = meta["root"] / 2, meta["root"] / 2 ** 9
+    out, pairs = {}, []
+    rng = np.random.default_rng(seed)
+    for k, rec in shots.items():
+        if rec.get("kind") != "nadir" or k.startswith("forest"):
+            continue
+        dst, gsd, L, px = nadir_ref(world, tag, k)
+        r_img, f_img = load(tag / f"{k}.png"), load(dst)
+        W, H = rec["size"]
+        cx, cy = rec["look"][0], rec["look"][1]
+        cam = rec["pos"]
+        g0 = rec["lookGround"]
+        x0, y1 = cx - W * gsd / 2, cy + H * gsd / 2
+        recs = []
+        for i in range(math.floor((x0 + half) / S9) - 1, math.floor((x0 + W * gsd + half) / S9) + 2):
+            for j in range(math.floor((y1 - H * gsd + half) / S9) - 1, math.floor((y1 + half) / S9) + 2):
+                f = region.region_dir(world) / "b" / f"{i}_{j}.json"
+                if f.exists():
+                    recs += json.loads(f.read_text())["b"]
+        gain = float(np.median(luma(f_img)) / max(np.median(luma(r_img)), 1))
+        rl, fl = _lab(np.clip(r_img * gain, 0, 255)), _lab(f_img)
+        des, draped, ids = [], [], np.zeros((H, W), np.int32)
+        for n, b in enumerate(recs):
+            inf = bldg.rec_info(b)
+            ring = inf["ring"]
+            if len(ring) < 3:
+                continue
+            z = inf["eave"]
+            k_ = (cam[2] - g0) / max(cam[2] - g0 - z, 1.0)
+            pr = [((cam[0] + (x - cam[0]) * k_ - x0) / gsd, (y1 - (cam[1] + (y - cam[1]) * k_)) / gsd) for x, y in ring]
+            po = [((x - x0) / gsd, (y1 - y) / gsd) for x, y in ring]
+            if max(p[0] for p in po) < 0 or min(p[0] for p in po) > W or max(p[1] for p in po) < 0 or min(p[1] for p in po) > H:
+                continue
+            ma, mb = Image.new("L", (W, H), 0), Image.new("L", (W, H), 0)
+            ImageDraw.Draw(ma).polygon(pr, fill=255)
+            ImageDraw.Draw(mb).polygon(po, fill=255)
+            m = (np.asarray(ma) > 0) & (np.asarray(mb) > 0)
+            m = ndi.binary_erosion(m, iterations=max(1, int(round(1.5 / gsd))))
+            if m.sum() < 30:
+                continue
+            ids[m] = n + 1
+            d = float(np.linalg.norm(rl[m].mean(0) - fl[m].mean(0)))
+            des.append(d)
+            draped.append(inf["ridge"] <= 25)
+        if not des:
+            out[k] = {"note": "no roofs in frame"}
+            continue
+        des_a, dr = np.array(des), np.array(draped)
+        row = {"gsd_m": round(gsd, 3), "roofs": len(des), "gain": round(gain, 3),
+               "de_median": round(float(np.median(des_a)), 2), "de_p90": round(float(np.percentile(des_a, 90)), 2),
+               "de_median_draped": round(float(np.median(des_a[dr])), 2) if dr.any() else None,
+               "de_median_tall": round(float(np.median(des_a[~dr])), 2) if (~dr).any() else None}
+        row["pass"] = row["de_median"] < ROOF_DE_TOL
+        out[k] = row
+        if ab:
+            Sz = min(256, min(H, W) // 2)
+            built = ndi.uniform_filter((ids > 0).astype(np.float32), Sz)
+            ys, xs = np.nonzero(built[Sz // 2:-Sz // 2, Sz // 2:-Sz // 2] > 0.15)
+            for _ in range(ab if len(ys) else 0):
+                i = int(rng.integers(len(ys)))
+                yy, xx = ys[i], xs[i]
+                rimg = np.clip(r_img * gain, 0, 255)
+                pairs.append({"shot": k, "box": [int(xx), int(yy), Sz], "photo_first": bool(rng.integers(2)),
+                              "crops": [rimg[yy:yy + Sz, xx:xx + Sz], f_img[yy:yy + Sz, xx:xx + Sz]]})
+    if pairs:
+        d = tag / "ab"
+        d.mkdir(exist_ok=True)
+        order = rng.permutation(len(pairs))
+        key = []
+        for j, pi in enumerate(order):
+            p = pairs[pi]
+            rend, phot = p.pop("crops")
+            first, second = (phot, rend) if p["photo_first"] else (rend, phot)
+            Image.fromarray(first.astype(np.uint8)).save(d / f"{j:02d}_a.png")
+            Image.fromarray(second.astype(np.uint8)).save(d / f"{j:02d}_b.png")
+            key.append({"id": f"{j:02d}", "photo": "a" if p["photo_first"] else "b", "shot": p["shot"], "box": p["box"]})
+        (d / "key.json").write_text(json.dumps({"world": world, "tag": tag.name, "pairs": key}, indent=1))
+        print(f"{len(pairs)} blind pairs -> {d} (open /ab.html?tag={tag.name})")
+    (tag / "buildings_metrics.json").write_text(json.dumps(out, indent=1))
+    for k, v in out.items():
+        print(k, json.dumps(v))
+    return out
 
 
 def topdown(world: str, tag: Path, ab: int = 0, seed: int = 47) -> dict:

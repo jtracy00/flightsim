@@ -41,6 +41,8 @@ from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, wor
 L = 9
 RES = 1.0
 MAX_HAG = 600                  # tallest building height kept (m); lidar_tiles.MAX_HAG
+ROOF_NDVI, ROOF_ROUGH, ROOF_BRIGHT = 0.12, 2.5, 60.0   # detect(): the rough-roof path
+SPIKE_M2, SPIKE_H = 400.0, 40.0        # m2, m: smaller blocks standing taller are dropped (block_parts)
 DROPS: dict = {}                # why blocks/parts were dropped (debug counts)
 DENSE_URBAN = False             # set from tools/regions.json in main()
 MARGIN = 80                     # metres of neighbouring tiles around a tile, so edge buildings are whole
@@ -124,6 +126,11 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bo
     r, nir = rgbn[..., 0], rgbn[..., 3]
     ndvi = (nir - r) / np.maximum(nir + r, 1)
     cand = (nd >= MIN_H) & (ndvi < MAX_NDVI) & (rough < MAX_ROUGH)
+    # sparse lidar (NYC 2013, ~4 pts/m2) leaves dropouts that make flat roofs as rough as crowns at 3 x 3 m:
+    # clearly non-vegetated, unshadowed pixels may be rougher (measured on the Staten Island courts: roof
+    # candidates 0.18 -> 0.31 of the window, crowns added 0.0002)
+    bright = rgbn[..., :3].astype(np.float32).mean(-1)
+    cand |= (nd >= MIN_H) & (ndvi < ROOF_NDVI) & (rough < ROOF_ROUGH) & (bright > ROOF_BRIGHT)
     cand = ndimage.binary_opening(cand, iterations=2)
     cand = ndimage.binary_closing(cand, iterations=2)
     holes = ndimage.binary_fill_holes(cand) & ~cand
@@ -261,6 +268,10 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
     hv = Da[Ma]
     if (hv > 2.0).mean() < 0.4:
         DROPS["low"] = DROPS.get("low", 0) + 1; return []
+    if area < SPIKE_M2 and np.median(hv) > SPIKE_H:
+        # a lone column of returns tens of metres up (birds, cranes, masts, air noise over the Hudson): no
+        # building that tall stands on so small a footprint (the slenderest NYC towers have 1000 m2+)
+        DROPS["spike"] = DROPS.get("spike", 0) + 1; return []
     lab = bldg.split_parts(Da, Ma)
     ids = [k for k in np.unique(lab) if k]
     u = (math.cos(phi), -math.sin(phi))               # aligned +col direction in the world (x east, y north)

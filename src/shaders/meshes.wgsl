@@ -69,7 +69,12 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f) ->
 
   if (isRoof) {
     let rs = style - 2.0 * floor(style / 2.0);
-    if (rs < 0.5 && Nz < 0.97) {
+    if (style > 1.5) {
+      // draped: the photo already carries the roof's texture; only a whisper of courses up close on slopes
+      let course = fract(UV.y * 16.0);
+      let shl = (1.0 - smoothstep(0.0, 0.12 + w.y * 16.0, course)) * 0.12 * select(0.0, 1.0, Nz < 0.97);
+      col *= mix(1.0, 1.0 - shl, fade * saturate(1.0 - (depthCm - 2000.0) / 6000.0));
+    } else if (rs < 0.5 && Nz < 0.97) {
       let course = fract(UV.y * 16.0);
       let tab = fract(UV.x * 3.0 + floor(UV.y * 16.0) * 0.5);
       let shl = (1.0 - smoothstep(0.0, 0.12 + w.y * 16.0, course)) * 0.35

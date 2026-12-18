@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building labels</title>
+<link rel="stylesheet" href="/src/label/label.css">
+<link rel="stylesheet" href="/src/bldglabel/bldglabel.css">
+</head>
+<body>
+<div class="bpage">
+  <section class="card">
+    <div class="band bband">
+      <h1 id="title">Building labels</h1>
+      <p class="facts" id="progress"></p>
+    </div>
+    <div class="body" id="work">
+      <div class="seg" id="task">
+        <button data-t="roofs" class="on">Roofs</button><button data-t="chips">Missed buildings</button>
+      </div>
+      <p class="hint" id="howto"></p>
+      <div class="bgrid">
+        <div class="shot">
+          <img id="img" alt="Aerial photo of the building">
+          <svg id="ov" viewBox="0 0 512 512" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="qs" id="qs"></div>
+      </div>
+      <div class="abfoot">
+        <span><button class="btn" id="back">Back</button> <button class="btn" id="outline">Hide outline</button></span>
+        <span class="hint" id="saved"></span>
+        <button class="btn primary" id="next">Next</button>
+      </div>
+    </div>
+  </section>
+</div>
+<script type="module" src="/src/bldglabel/main.ts"></script>
+</body>
+</html>

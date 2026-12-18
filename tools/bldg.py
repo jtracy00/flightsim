@@ -353,7 +353,9 @@ def classify(D: np.ndarray, M: np.ndarray, rect_frac: float, area_m2: float):
 def rooftop_objects(D: np.ndarray, M: np.ndarray, roof_z: float, dense_urban: bool):
     """Blobs standing 0.8 m+ above a flat roof: [type, r, c, h_cells, w_cells, height] in aligned index coords."""
     r = np.where(M, D - roof_z, 0)
-    blob = ndimage.binary_opening((r > 0.8) & M, iterations=1)
+    # inside the roof only: crowns overhanging the edge and edge dropouts read as objects otherwise
+    inner = ndimage.binary_erosion(M, iterations=int(round(1.5 / RES)))
+    blob = ndimage.binary_opening((r > 0.8) & inner, iterations=1)
     lab, n = ndimage.label(blob)
     out = []
     for k, sl in enumerate(ndimage.find_objects(lab), 1):
@@ -367,11 +369,14 @@ def rooftop_objects(D: np.ndarray, M: np.ndarray, roof_z: float, dense_urban: bo
         hh, ww = (sl[0].stop - sl[0].start) * RES, (sl[1].stop - sl[1].start) * RES
         rc = ((sl[0].start + sl[0].stop - 1) / 2, (sl[1].start + sl[1].stop - 1) / 2)
         fill = a / max(hh * ww, 1e-6)
+        if fill < 0.45 or h < 1.0:
+            continue                       # ragged speckle, not a box
         kind = OBJ_BOX
         if dense_urban and 3.0 <= max(hh, ww) <= 9.5 and abs(hh - ww) < 0.35 * max(hh, ww) and 0.55 < fill < 0.9 and h >= 4.0:
             kind = OBJ_WATERTOWER
         out.append([kind, rc[0], rc[1], hh, ww, min(h, 14.0)])
-    return out[:24]
+    out.sort(key=lambda o: -o[3] * o[4])
+    return out[:12]
 
 
 def building_type(form: int, eave: float, ridge: float, area: float, n_neighbours: int, dense_urban: bool) -> int:

@@ -484,9 +484,57 @@ def water_allowed(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     sub = np.asarray(A[r0:r1, c0:c1])
     flat = (ndimage.maximum_filter(sub, k) - ndimage.minimum_filter(sub, k)) < WATER_FLAT_M
     flat = ndimage.binary_dilation(flat, iterations=k // 2 + 1)
-    out = flat[np.clip(r - r0, 0, sub.shape[0] - 1)][:, np.clip(c - c0, 0, sub.shape[1] - 1)].astype(np.float32)
-    out[~inside] = 1.0
-    return out
+    out = flat[np.clip(r - r0, 0, sub.shape[0] - 1)][:, np.clip(c - c0, 0, sub.shape[1] - 1)]
+    # only streets and buildings are vetoed: narrow creeks and marsh channels aren't hydro-flattened (3DEP
+    # flattens rivers 30 m+ and ponds 2 acres+) and keep their water; a bridge deck over one shows the photo
+    built = _built_mask(xs, ys)
+    if built is None:
+        return np.ones((len(ys), len(xs)), np.float32)
+    keep = out | ~built
+    keep[~inside] = True
+    return keep.astype(np.float32)
+
+
+def _built_mask(xs: np.ndarray, ys: np.ndarray):
+    """TIGER roads at their width and building footprints (the region's r/ and b/ layers, if built yet), grown
+    2 m, on the block grid."""
+    import json as _json
+    from PIL import Image as _Image, ImageDraw as _Draw
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT_DIR / "tools"))
+    import bldg as _bldg
+    reg = Path(_W["out"])
+    res = float(xs[1] - xs[0])
+    x0, y1 = float(xs[0]) - res / 2, float(ys[0]) + res / 2
+    n = len(xs)
+    S9 = ROOT / 2 ** 9
+    img = _Image.new("L", (n, len(ys)), 0)
+    d = _Draw.Draw(img)
+    px = lambda x, y: ((x - x0) / res, (y1 - y) / res)
+    i0, i1 = int(np.floor((x0 + ROOT / 2) / S9)), int(np.floor((x0 + n * res + ROOT / 2) / S9))
+    j0, j1 = int(np.floor((y1 - len(ys) * res + ROOT / 2) / S9)), int(np.floor((y1 + ROOT / 2) / S9))
+    found = False
+    for i in range(i0, i1 + 1):
+        for j in range(j0, j1 + 1):
+            f = reg / "r" / f"{i}_{j}.json"
+            if f.exists():
+                found = True
+                for rr in _json.loads(f.read_text())["r"]:
+                    xy = rr[2:]
+                    pts = [px(xy[k], xy[k + 1]) for k in range(0, len(xy) - 1, 2)]
+                    if len(pts) >= 2:
+                        d.line(pts, fill=255, width=max(1, int(round((rr[1] + 4) / res))))
+            f = reg / "b" / f"{i}_{j}.json"
+            if f.exists():
+                found = True
+                for b in _json.loads(f.read_text())["b"]:
+                    pts = [px(x, y) for x, y in _bldg.rec_ring(b)]
+                    if len(pts) >= 3:
+                        d.polygon(pts, fill=255)
+    if not found:
+        return None
+    from scipy import ndimage
+    return ndimage.binary_dilation(np.asarray(img) > 0, iterations=max(1, int(round(2 / res))))
 
 
 def _bake_block(job):

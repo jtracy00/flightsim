@@ -10,6 +10,8 @@ export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number
 export interface DrapePiece { ti: number; tj: number; bmp: ImageBitmap }
 export interface BResult { type: "done" | "drape"; id: number; v: Float32Array; idx: Uint32Array; count: number; tex?: DrapePiece[] }
 export const DRAPE_N = 1024, DRAPE_L = 11;
+/** the drape reaches DRAPE_M px (80 m) past the tile on every side, for roofs that cross its edge */
+export const DRAPE_M = 64, DRAPE_T = DRAPE_N + 2 * DRAPE_M;
 
 const L = 9, HN = 259;
 const FLOOR_M = 3.1, BAY_M = 3.2;
@@ -121,13 +123,14 @@ async function heights(i: number, j: number): Promise<Uint16Array | null> {
 }
 
 /** The level-9 tile's ortho: its level-11 colour tiles (4 x 4, 258 px with a 1 px apron) as bitmaps, tj counting
- * rows from the north. Decoded here, copied to the GPU on the main thread (a 2D canvas would premultiply the
+ * rows from the north, plus the ring of neighbours (ti/tj -1 and 4) whose inner DRAPE_M px border the tile. Decoded here, copied to the GPU on the main thread (a 2D canvas would premultiply the
  * water-mask alpha away). */
 async function drape(i9: number, j9: number): Promise<DrapePiece[] | undefined> {
   const f = 2 ** (DRAPE_L - L);
   if (256 * f !== DRAPE_N) return undefined;
-  const got = await Promise.all(Array.from({ length: f * f }, async (_, k) => {
-    const ti = k % f, tj = Math.floor(k / f);
+  const n = f + 2;
+  const got = await Promise.all(Array.from({ length: n * n }, async (_, k) => {
+    const ti = (k % n) - 1, tj = Math.floor(k / n) - 1;
     const i = i9 * f + ti, j = j9 * f + (f - 1 - tj);
     try {
       const r = await fetch(`${cfg.base}/c/${DRAPE_L}/${i}_${j}${cfg.cExt ?? ".avif"}`);
@@ -380,7 +383,12 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   } else roof = meas.map((c) => Math.min(0.9, Math.max(0.12, c * 1.05)));
   // roofs low enough that the ortho's lean (relief displacement) stays within ~2-4 m take their colour from
   // the photo itself (style + 2, meshes.wgsl), the rest keep the measured median colour
-  const dr = r.r <= DRAPE_MAX_M ? 2 : 0;
+  // broad roofs also drape when taller: a lean of up to ~0.4 x height is a small slip on a roof 4+ heights wide
+  let per = 0;
+  for (let i = 0; i < outer.length; i++) { const a = outer[i], b = outer[(i + 1) % outer.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  const width = per > 0 ? 2 * Math.abs(area2(outer)) / per : 0;   // 4A/P: a square's side, ~2x a strip's width
+  const draped = r.r <= DRAPE_MAX_M || (r.r <= 60 && width >= 4 * r.r);
+  const dr = draped ? 2 : 0;
   const roofC = [...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)];
   const metalRoof = [...roof, surf(T_ROOF, 1 + dr, rnd)];
 
@@ -407,7 +415,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
         }
       }
     }
-    rooftop(B, r, eave, R);
+    rooftop(B, r, eave, R, draped);
     return;
   }
   // pitched: walls to the eave, a hidden cap, then a roof per rectangle
@@ -504,7 +512,7 @@ function roofRect(B: Builder, c: P, U: P, V: P, L: number, W: number, z0: number
   }
 }
 
-function rooftop(B: Builder, r: V2, z0: number, R: () => number) {
+function rooftop(B: Builder, r: V2, z0: number, R: () => number, draped: boolean) {
   if (!r.x?.length) return;
   const u: P = [Math.cos(r.a), Math.sin(r.a)], v: P = [u[1], -u[0]];
   for (const [kind, cx, cy, hu, hv, h] of r.x) {
@@ -529,12 +537,13 @@ function rooftop(B: Builder, r: V2, z0: number, R: () => number) {
         B.walls(box, z0, zt, steel.slice(0, 3), steel[3], 1);
       }
     } else {
-      const g = 0.55 + 0.2 * R(), col = [g, g, g * 1.02];
+      // sides in weathered concrete/metal; the top takes the photo (style 3) where the roof is draped
+      const g = 0.42 + 0.14 * R(), col = [g, g, g * 1.02];
       const box: P[] = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, b]) => [cx + a * u[0] + b * v[0], cy + a * u[1] + b * v[1]] as P);
       if (area2(box) < 0) box.reverse();
       const hh = Math.max(0.8, Math.min(h, 12));
       B.walls(box, z0, z0 + hh, col, surf(T_PLAIN, 3), Math.max(1, Math.round(hh / 3.5)));
-      B.flat(box, z0 + hh, [...col, surf(T_ROOF, 1)]);
+      B.flat(box, z0 + hh, [...col, surf(T_ROOF, draped ? 3 : 1)]);
     }
   }
 }

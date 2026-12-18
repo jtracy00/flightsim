@@ -580,6 +580,9 @@ def building_set(P, recs, add, front, targets, to_sun, centre, radius, lay, wdir
             targets["towers"] = {"x": x, "y": y, "max_m": round(float(H.max()), 1)}
             add("rooftop_150m", "building", (*front(x, y, 350), 150), (x, y, 40), 60)
             add("skyline_1500m", "overview", (*front(x, y, 4500), 1500), (x, y, 100), 50)
+            # 5B.7 budget shot: over the towers at 300 m, looking across them
+            add("perf_towers_300m", "perf", (*front(x, y, 1900), 300), (x, y, 40), 60,
+                "5B.7: >= 45 fps over the towers at 300 m")
 
 
 def review(world: str, set_: str, targets: dict) -> None:

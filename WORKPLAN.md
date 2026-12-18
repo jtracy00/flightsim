@@ -73,13 +73,27 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
 - Coarse mask levels 5-9 (`region.py mask-pyramid`) were added to pax, boulder and pax_dev. Not to knhk,
   pax_north or the `_v1` archives; new builds get them automatically.
 
-**Phase 5B in progress (2026-12-18)**
-- R5 `nyc` build was running (lidar stage); rerun `region.py build nyc` to resume, then `region.py seal`/`verify`,
-  `tools/shots.py nyc --buildings --set buildings --review`, and capture the NYC baseline sheet.
-- Pax baseline captured: `renders/b0_pax_base/`, sheet `renders/b0_pax_base_sheet.jpg`. Not yet shown next to references.
-- Reference photos: `tools/building_refs.py` (PD/CC0 only, 2008+). 15 each for pax_base, hangar, nyc_* types; md_house
-  only 2 and md_commercial 1: they need more sources. None triaged by eye yet (the ledger is
-  `reference/regions/buildings_refs_ledger.json`). The unusable first batch is in `photos/buildings_v0/`.
+**Phase 5B: built, waiting on your labels and picks (2026-12-18)**
+- Your turn:
+  - `bldg_label.html?region=pax` and `?region=nyc`: 100 roofs (is it a building, which roof) and 25 chips
+    (click missed buildings) each. Then `tools/bldg_labels.py <r> --score` for 5B.2 precision/recall and 5B.3
+    form accuracy.
+  - Blind A/B at 400 m nadir: `ab.html?tag=b8_nyc` and `ab.html?tag=b8_pax` (gate: photo picked 75 % or less).
+  - Review sheets: `renders/b8_nyc_sheet.jpg`, `renders/b8_pax_sheet.jpg`; before: `renders/b0_*_base_sheet.jpg`.
+    (`renders/` is git-ignored: the sheets are on this machine only.)
+- Not done in 5B (detail under each step):
+  - 5B.2: LAZ reader and pax 2024 lidar; traced outlines for median IoU.
+  - 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels.
+  - 5B.4: CC0 PBR texture sets, interior mapping, Blender kit, porches; reference triage and the 15 % facade check;
+    more Maryland house/shop references.
+  - 5B.5: lean correction for tall roofs; removing the photo's leaning facades and street shadows; roof ΔE
+    passes on the pax suburb (2.4) but not NYC (5.2, 6.5) or the bright pax core (11.9, tone curve). Pax
+    imagery not rebaked with the street-water veto.
+  - 5B.6: baked AO, ground AO, facade bounce, canyon luminance vs references.
+  - 5B.7: LODs, instancing, Hi-Z, per-pass building budgets; quiet-machine timing.
+  - 5B.8: oblique (150 m) A/B needs oblique reference photos; we only have nadir ortho.
+- Backups: v1 building records and pre-rebuild trees in `cache/buildings_v1/` (git-ignored; delete when happy).
+  Old NJ-only lidar tiles in `cache/nyc/lidar_old/` and `cache/lidar_shared/*/replaced/`.
 - The look-dev shot list (`shots.py pax`) no longer finds a forest interior on pax, even with the old code: inputs changed.
 
 **Region data, not finished**
@@ -87,8 +101,7 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
 - 2.7 building precision/recall against 200 hand-traced footprints, the TIGER road filter and the old-lidar flag:
   now part of 5B.2.
 - Boulder lidar: 15 of 256 tiles (resume with `region.py build boulder`).
-- `lidar_tiles.py` and `buildings_tiles.py` cap heights at 80 m (`HeightAboveGround[-1:80]`,
-  `nd > 80`). Fine for pax, but it cuts every tower in Manhattan. Fix in 5B.2.
+- ~~`lidar_tiles.py` and `buildings_tiles.py` cap heights at 80 m~~: 600 m since 5B.2.
 
 ---
 
@@ -1153,6 +1166,14 @@ Why they look cartoonish:
     - HABS/HAER and other Library of Congress PD collections, and NARA, for houses and Manhattan;
     - Wikimedia only when the file itself is PD or CC0.
 - **Done when**: R5 is built and sealed; both shot sets exist; 10+ references per building type.
+- **Result (2026-12-18)**: done except the reference triage.
+  - R5 `nyc` built and sealed: 11,840 files, 236 MB, radius 1.9 mi, `dense_urban`.
+  - Lidar: the NYC tiles merge every 3DEP project that covers them (`NY_NewYorkCity` 2013-14 plus
+    `NJ_NE6County_B23` on the NJ shore), fail loudly on missing tiles, and retry transient EPT errors.
+  - Shot sets: `reference/regions/shots/{pax,nyc}/buildings.json` (`tools/shots.py <r> --buildings`); NYC adds
+    `perf_towers_300m` (5B.7) and the hand-placed `perf_manhattan_300m`.
+  - References: `tools/building_refs.py`, 15 each for pax_base, hangar and the NYC types; Maryland house (2) and
+    shop (1) still short. None triaged by eye.
 
 ### 5B.2 Footprints, parts and heights
 - **Do**:
@@ -1168,6 +1189,28 @@ Why they look cartoonish:
     hand-traced footprints per region.
 - **Done when**: precision ≥ 0.9, recall ≥ 0.85, median IoU ≥ 0.75 (pax and NYC); part heights within 1 m RMS of
   the lidar; no tower clipped.
+- **Result (2026-12-18)**: built; precision/recall wait for your labels.
+  - Method: `tools/bldg.py` (building roofer, GPL-3.0, from source was blocked in this session's permissions,
+    so its method is reimplemented in Python). Each block is
+    rotated to its main wall direction, polygonised at 0.5 m with right angles kept and jogs under 1 m merged,
+    split into parts at 2.2 m height jumps (podium/tower, setbacks, garages), courtyards kept as holes when they
+    reach the ground.
+  - Record format v2 (`{"v":2,"b":[...]}`, one part per record, documented in `buildings_worker.ts`); all
+    readers (trees, labels, shots, scatter, the runtime) read v1 and v2.
+  - Height cap 600 m: One WTC roof 432 m (p97), Woolworth 238 m, 70 Pine 265 m, 8 Spruce 278 m; no tower clipped.
+  - Filters: TIGER road mask (elevated ramps), bridge shapes, vehicles, ragged crown blocks, and "spikes"
+    (blocks under 400 m² standing 40 m+: two 309 m columns of air returns over the Hudson).
+  - Sparse 2013 NYC lidar made flat roofs as rough as crowns: a second path accepts clearly non-vegetated,
+    unshadowed pixels up to 2.5 m roughness. Staten Island courts went from fragments to whole blocks; pax
+    suburb tile unchanged (307 vs 310 parts).
+  - Counts: NYC 27,408 parts in 59 tiles; pax 11,905 in 156.
+  - Labels: `bldg_label.html?region=pax` and `?region=nyc` (100 roofs + 25 "missed buildings" chips each, cut
+    by `tools/bldg_labels.py`); `tools/bldg_labels.py <r> --score` gives precision, recall and form accuracy.
+    Median IoU needs traced outlines: not set up.
+  - Part heights come from the same lidar they're checked against, so the 1 m RMS check isn't independent
+    (NYC's own heights are not public domain).
+  - Not done: the LAZ reader, so pax still uses the 2014 EPT instead of the 2024 `MD_4County_2_D24` delivery
+    (discover now reads its year from the `D24` suffix). The old-lidar flag isn't set either.
 
 ### 5B.3 Roof shapes from the lidar
 - **Do**:
@@ -1181,6 +1224,16 @@ Why they look cartoonish:
     penthouses, NYC water towers, skylights, solar panels, chimneys.
 - **Validate**: hand labels of roof form on 100 pax and 100 NYC buildings; roof surface vs lidar.
 - **Done when**: roof form ≥ 85 % right; roof surface RMS < 0.5 m on houses; ridge height within 0.5 m.
+- **Result (2026-12-18)**: built; form accuracy waits for your labels.
+  - `bldg.classify` on the 0.5 m roof surface (CHM where it holds the roof, else the 1 m nDSM): arch/dome by a
+    quadratic fit first, then a robust flat test, facing-area fractions, plane-fit RMS, shed, mansard, gable,
+    gambrel, pyramid, half-hip, hip. L/T/U plans become rectangles extended into each other (cross-gables).
+  - Multi-bay barrel vaults (`vault_bays`): pax's flight-line hangar is two arches (valleys 9 m, crowns 17 m),
+    now drawn as two vaults; it was a brick office block.
+  - Plane-fit RMS on pax houses: p50 0.25 m, p90 0.44 m (suburb tile 249_256).
+  - NYC forms: 24,000+ flat, 1,343 hip, 417 shed, 337 gable, 278 pyramid, 38 half-hip, 18 arched.
+  - Rooftop objects: boxes (HVAC, bulkheads; 12 at most per roof, inside the roof edge) and NYC water towers
+    (round, 3-9.5 m, 4 m+ tall): 915 in NYC. Not done: dormers, sawtooth, spires and crowns, chimneys, solar.
 
 ### 5B.4 Walls, windows and materials (the side view)
 - **Do**:
@@ -1201,6 +1254,14 @@ Why they look cartoonish:
   - Weathering: grime at the base and under sills, roof staining.
 - **Done when**: facade luminance and colour within 15 % of the references per type; review sheets at 8 and
   30 m signed off by you.
+- **Result (2026-12-18)**: partly done.
+  - Building types from form, size, height and neighbours: house, rowhouse, shop, office, tower, warehouse,
+    hangar, mid-rise, church; floor heights 2.8-8 m by type; wall palettes per type (mid-rise brick and
+    limestone, tower glass and stone, hangar metal).
+  - The facade shader (`meshes.wgsl`) already had brick, siding, block, panel, windows with frames, sills,
+    shutters, blinds, storefronts, loading doors, downspouts and rain streaks.
+  - Not done: CC0 PBR texture sets, interior mapping, the Blender kit, curtain-wall wobble, porches. The
+    references aren't triaged, so the 15 % facade check hasn't been run.
 
 ### 5B.5 The view from above
 - **Do**:
@@ -1215,6 +1276,30 @@ Why they look cartoonish:
     - no photo shadows under the sim's own.
 - **Done when**: no doubled roofs or leaning photo facades in a 1 km² scan of each region; roof ΔE vs the photo
   < 5 at 400 m nadir.
+- **Result (2026-12-18)**: drape and water fix done; lean correction and ground rebuild not done.
+  - Roof drape: roofs up to 25 m, and roofs up to 60 m that are 4+ heights wide, take the ortho itself (1.25 m,
+    the region's level-11 colour tiles plus an 80 m border from the neighbours, so roofs crossing a tile edge
+    are covered; one texture layer per nearby level-9 tile, 24 layers, slots follow the camera). Rooftop boxes
+    on draped roofs take it too. Other roofs keep their median colour.
+  - Roof ΔE (`tools/metrics.py buildings <r> renders/<tag>`, CIE76 after one luma gain per shot, median, < 5
+    passes):
+
+    | shot (400 m nadir) | before drape | now |
+    |---|---|---|
+    | pax suburb (52 roofs) | n/a | **2.4** pass |
+    | pax base core (12) | n/a | 11.9 |
+    | NYC suburb (21) | 8.5 | 5.2 |
+    | NYC downtown (8) | 5.1 | 6.5 (tall roofs 4.7) |
+
+    The pax core misses are bright industrial roofs: in linear light the ground renders at 2.4x the photo and
+    these roofs at 1.5x, so the tone curve's shoulder squeezes them toward white and one gain can't undo that.
+    It's the capture exposure, not the roof colour; a fair check would compare before tone mapping.
+  - Water on streets: NAIP read shadowed street canyons as water. The imagery bake now keeps water only where
+    the hydro-flattened DEM is level over 25 m (streets 0.4-1.1 m of relief, open water 0.00), and only vetoes
+    it on TIGER streets and building footprints, so unflattened creeks keep theirs. NYC rebaked; pax not
+    (its bake predates the change and has no street water).
+  - Not done: lean correction for tall roofs, removing the photo's leaning facades and shadows, rebuilding the
+    ground under tall buildings.
 
 ### 5B.6 Light in streets and canyons
 - **Do**:
@@ -1223,6 +1308,11 @@ Why they look cartoonish:
   - Long tower shadows: check the cascade reach (now up to 16 km).
   - Bounce light from sunlit facades into shaded streets.
 - **Done when**: street-canyon luminance at 2 and 30 m within 15 % of references.
+- **Result (2026-12-18)**: first pass.
+  - Walls lose sky light low in a canyon: ambient x 0.45 at street level rising to 1 over ten floors (houses
+    0.7 at the base). A heuristic from height on the wall, not a baked sky-visibility field.
+  - Not done: per-building baked AO, ground AO at wall bases, bounce from sunlit facades, the luminance check
+    against references.
 
 ### 5B.7 Scale and performance (Manhattan is the test)
 - **Do**:
@@ -1237,6 +1327,12 @@ Why they look cartoonish:
   - ≥ 45 fps over Lower Manhattan at 300 m;
   - buildings ≤ 3 ms GPU at 150 m over the pax suburb and ≤ 8 ms at 300 m over Manhattan;
   - no visible LOD pop (frame ΔE < 2 in a fly-by).
+- **Result (2026-12-18)**: frame rate met; LODs not built.
+  - Building tiles are culled per pass: camera frustum, and each shadow cascade's square. Lower Manhattan at
+    300 m (`perf_manhattan_300m`, 1280 x 800): 30 fps before, 56 fps after (p50 17.8 ms) while 8 build
+    processes ran; on a quiet machine **60 fps (vsync), p50 16.7 ms, p95 33.4 ms**. GPU: shadow cascades 12 ms
+    (0.8 ms without buildings), scene 13 ms. 27,400 parts, all loaded.
+  - Not done: LOD chain, instanced modules, Hi-Z occlusion, the per-pass building GPU budgets.
 
 ### 5B.8 Sign-off
 - **Validate**: blind A/B (`ab.html`, as for the forest) at 150 and 400 m nadir and at 150 m oblique, pax and

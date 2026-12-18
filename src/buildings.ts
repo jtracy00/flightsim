@@ -5,14 +5,14 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, generateMips, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
-import { DRAPE_N, type BInit, type BJob, type BResult } from "./buildings_worker";
+import { DRAPE_N, DRAPE_M, DRAPE_T, type BInit, type BJob, type BResult } from "./buildings_worker";
 import meshWGSL from "./shaders/meshes.wgsl?raw";
 
 const L = 9;
 const RANGE_M = 7000, MAX_AGL = 9000;
 const WORKERS = 2;
-const DRAPE_LAYERS = 24, DRAPE_RANGE_M = 3500;   // roof drapes (5B.5): ~5.6 MB each with mips, nearest tiles only
-const DRAPE_MIPS = Math.log2(DRAPE_N) + 1;
+const DRAPE_LAYERS = 24, DRAPE_RANGE_M = 2500;   // roof drapes (5B.5): ~5.6 MB each with mips, nearest tiles only
+const DRAPE_MIPS = Math.floor(Math.log2(DRAPE_T)) + 1;
 
 interface Tile { zmin?: number; zmax?: number; drapeReq?: boolean; key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number; slot: number }
 
@@ -49,7 +49,7 @@ export class BuildingTiles implements Drawable {
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     ] });
-    this.drapeTex = d.createTexture({ size: [DRAPE_N, DRAPE_N, DRAPE_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: DRAPE_MIPS,
+    this.drapeTex = d.createTexture({ size: [DRAPE_T, DRAPE_T, DRAPE_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: DRAPE_MIPS,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "roof drapes" });
     // per slot: tile west edge, north edge, size (m), layer (-1: none); the last entry is the no-drape slot
     const ti = new Float32Array((DRAPE_LAYERS + 1) * 4);
@@ -113,17 +113,22 @@ export class BuildingTiles implements Drawable {
     if (r.tex && this.freeSlots.length && t.slot >= DRAPE_LAYERS) {
       const slot = this.freeSlots.pop()!;
       const q = this.device.queue;
-      this.zero ??= new Uint8Array(DRAPE_N * DRAPE_N * 4);
-      q.writeTexture({ texture: this.drapeTex, origin: [0, 0, slot] }, this.zero, { bytesPerRow: DRAPE_N * 4, rowsPerImage: DRAPE_N }, [DRAPE_N, DRAPE_N, 1]);
+      this.zero ??= new Uint8Array(DRAPE_T * DRAPE_T * 4);
+      q.writeTexture({ texture: this.drapeTex, origin: [0, 0, slot] }, this.zero, { bytesPerRow: DRAPE_T * 4, rowsPerImage: DRAPE_T }, [DRAPE_T, DRAPE_T, 1]);
+      const f = DRAPE_N / 256;
+      // inner tiles whole; the neighbour ring only its DRAPE_M px nearest the tile (+1: the source's apron)
+      const span = (k: number) => k < 0 ? [256 - DRAPE_M, 0, DRAPE_M] : k >= f ? [0, DRAPE_M + DRAPE_N, DRAPE_M] : [0, DRAPE_M + k * 256, 256];
       for (const p of r.tex) {
-        q.copyExternalImageToTexture({ source: p.bmp, origin: { x: 1, y: 1 } },
-          { texture: this.drapeTex, origin: { x: p.ti * 256, y: p.tj * 256, z: slot } }, [256, 256, 1]);
+        const [sx, dx, w] = span(p.ti), [sy, dy, h] = span(p.tj);
+        q.copyExternalImageToTexture({ source: p.bmp, origin: { x: 1 + sx, y: 1 + sy } },
+          { texture: this.drapeTex, origin: { x: dx, y: dy, z: slot } }, [w, h, 1]);
         p.bmp.close();
       }
       generateMips(this.device, this.drapeTex, false, slot);
       const S = this.world.meta.root / 2 ** L, half = this.world.meta.root / 2;
       const [i, j] = t.key.split("_").map(Number);
-      q.writeBuffer(this.tinfo, slot * 16, new Float32Array([-half + i * S, -half + (j + 1) * S, S, slot]));
+      const mm = S * DRAPE_M / DRAPE_N;
+      q.writeBuffer(this.tinfo, slot * 16, new Float32Array([-half + i * S - mm, -half + (j + 1) * S + mm, S + 2 * mm, slot]));
       t.slot = slot;
     } else r.tex?.forEach((p) => p.bmp.close());
   }
@@ -151,7 +156,14 @@ export class BuildingTiles implements Drawable {
     }
     for (const [k, d] of [...want].sort((a, b) => a[1] - b[1])) {
       const t = this.tiles.get(k);
-      if (!t || t.n <= 0 || t.slot < DRAPE_LAYERS || t.drapeReq || d > DRAPE_RANGE_M || !this.freeSlots.length || this.busy >= WORKERS * 2) continue;
+      if (!t || t.n <= 0 || t.slot < DRAPE_LAYERS || t.drapeReq || d > DRAPE_RANGE_M || this.busy >= WORKERS * 2) continue;
+      if (!this.freeSlots.length) {
+        // none free: take the farthest slot held beyond the drape range (kept there only by the hysteresis)
+        let far: Tile | undefined, fd = DRAPE_RANGE_M;
+        for (const [k2, t2] of this.tiles) { const d2 = want.get(k2) ?? Infinity; if (t2.slot < DRAPE_LAYERS && d2 > fd) { far = t2; fd = d2; } }
+        if (!far) continue;
+        this.freeSlots.push(far.slot); far.slot = DRAPE_LAYERS;
+      }
       if ([...this.tiles.values()].filter((x) => x.drapeReq).length >= this.freeSlots.length) break;
       const [i, j] = k.split("_").map(Number);
       t.drapeReq = true;
