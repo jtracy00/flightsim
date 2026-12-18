@@ -392,7 +392,7 @@ def main():
             h = float(V[:, 2].max()); r = float(max(np.abs(V[:, 0]).max(), np.abs(V[:, 1]).max()))
             cz = (t["cb"] + h) / 2
             meta[name] = {
-                "species": NAME, "kind": SP["kind"] if form == "forest" or SP["kind"] == "evergreen" else "deciduous_open",
+                "species": NAME, "kind": SP["forms"][form].get("kind") or (SP["kind"] if form == "forest" or SP["kind"] == "evergreen" else "deciduous_open"),
                 "form": SP["forms"][form]["sim_forms"][k % len(SP["forms"][form]["sim_forms"])],
                 "height_m": h, "crown_radius_m": r, "atlas": SP["atlas"],
                 "crown_centre_cm": [0.0, 0.0, cz * 100], "crown_radii_cm": [r * 100, r * 100, (h - t["cb"]) / 2 * 100],

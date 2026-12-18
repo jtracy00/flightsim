@@ -17,6 +17,7 @@ atlases in `public/assets/trees/` are derived from them.
 | Red maple bark (colour, normal; smooth grey with shallow plates) | ambientCG Bark007, https://ambientcg.com/a/Bark007 (2K PNG) | CC0 1.0 | 2026-12-18 |
 | Virginia pine needles (PineNeedles001 again, sized to 6-9 cm) | ambientCG PineNeedles001 | CC0 1.0 | 2026-12-18 |
 | Virginia pine bark (colour, normal; thin scaly plates) | Poly Haven knotted_pine_bark, https://polyhaven.com/a/knotted_pine_bark (2K PNG) | CC0 1.0 | 2026-12-18 |
+| Understory saplings and shrubs (4.4): red maple's leaves (LeafSet021) and bark (Bark007) again | ambientCG | CC0 1.0 | 2026-12-18 |
 | Spare: conifer sprays (cedar later) | ambientCG LeafSet019 | CC0 1.0 | 2026-12-17 |
 | Spare: fir bark | ambientCG Bark014 | CC0 1.0 | 2026-12-17 |
 

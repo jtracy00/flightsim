@@ -718,5 +718,125 @@
     ],
     "leaves": 2312,
     "crown_cover_radius_m": 5.147
+  },
+  "understory_sapling_0": {
+    "species": "understory",
+    "kind": "shrub",
+    "form": "sapling",
+    "height_m": 7.172460079193115,
+    "crown_radius_m": 2.655579090118408,
+    "atlas": "understory",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      419.2039369136039
+    ],
+    "crown_radii_cm": [
+      265.5579090118408,
+      265.5579090118408,
+      298.0420710057076
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      3408,
+      742
+    ],
+    "lods": [
+      "understory_sapling_0_lod1.glb",
+      "understory_sapling_0_lod2.glb"
+    ],
+    "leaves": 435,
+    "crown_cover_radius_m": 2.435
+  },
+  "understory_sapling_1": {
+    "species": "understory",
+    "kind": "shrub",
+    "form": "sapling",
+    "height_m": 9.158985137939453,
+    "crown_radius_m": 2.6007440090179443,
+    "atlas": "understory",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      535.6516412434843
+    ],
+    "crown_radii_cm": [
+      260.07440090179443,
+      260.07440090179443,
+      380.2468725504611
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      4664,
+      996
+    ],
+    "lods": [
+      "understory_sapling_1_lod1.glb",
+      "understory_sapling_1_lod2.glb"
+    ],
+    "leaves": 622,
+    "crown_cover_radius_m": 2.409
+  },
+  "understory_shrub_0": {
+    "species": "understory",
+    "kind": "shrub",
+    "form": "shrub",
+    "height_m": 4.443160533905029,
+    "crown_radius_m": 2.5795717239379883,
+    "atlas": "understory",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      228.3287799080524
+    ],
+    "crown_radii_cm": [
+      257.9571723937988,
+      257.9571723937988,
+      215.98727348245052
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      6198,
+      1318
+    ],
+    "lods": [
+      "understory_shrub_0_lod1.glb",
+      "understory_shrub_0_lod2.glb"
+    ],
+    "leaves": 363,
+    "crown_cover_radius_m": 2.354
+  },
+  "understory_shrub_1": {
+    "species": "understory",
+    "kind": "shrub",
+    "form": "shrub",
+    "height_m": 4.273566246032715,
+    "crown_radius_m": 2.6337432861328125,
+    "atlas": "understory",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      219.8072985209422
+    ],
+    "crown_radii_cm": [
+      263.37432861328125,
+      263.37432861328125,
+      207.5493260823293
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      5262,
+      1152
+    ],
+    "lods": [
+      "understory_shrub_1_lod1.glb",
+      "understory_shrub_1_lod2.glb"
+    ],
+    "leaves": 309,
+    "crown_cover_radius_m": 2.539
   }
 }
