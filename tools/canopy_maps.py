@@ -14,6 +14,7 @@ Run it after tools/blender/trees/tree.py, which rewrites trees_blender.json.
 from __future__ import annotations
 
 import json
+import sys
 import struct
 from pathlib import Path
 
@@ -78,7 +79,30 @@ def height_map(pos: np.ndarray, uv: np.ndarray, tri: np.ndarray, alpha: np.ndarr
     return h, r, RES
 
 
+def leaf_lum(atlas: str) -> float:
+    """Mean linear luma of an atlas's leaves (its left half, alpha > 0.5). The sim evens species out toward their
+    kind's mean with it (scatter_worker, WORKPLAN 4.8): the tulip poplar atlas is ~40 % brighter than the oaks and
+    maples, and its crowns stood out from above as pale discs the photo doesn't have."""
+    a = np.asarray(Image.open(TREES / f"{atlas}.png").convert("RGBA")).astype(np.float32) / 255.0
+    leaf = a[:, : a.shape[1] // 2]
+    m = leaf[..., 3] > 0.5
+    lin = leaf[..., :3][m] ** 2.2
+    return round(float((lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean()), 4)
+
+
+def write_leaf_lum() -> None:
+    for f in (TREES / "trees_blender.json", TREES / "trees.json"):
+        d = json.loads(f.read_text())
+        for v in d.values():
+            if (TREES / f"{v['atlas']}.png").exists():
+                v["leaf_lum_lin"] = leaf_lum(v["atlas"])
+        f.write_text(json.dumps(d, indent=2) + "\n")
+
+
 def main() -> None:
+    if "--leaf-lum" in sys.argv:    # only the atlas brightness (fast); a full run writes it too
+        write_leaf_lum()
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     b = json.loads((TREES / "trees_blender.json").read_text())
     t = json.loads((TREES / "trees.json").read_text())
@@ -106,6 +130,7 @@ def main() -> None:
             if name in reff:
                 d[name]["crown_cover_radius_m"] = reff[name]
         f.write_text(json.dumps(d, indent=2) + "\n")
+    write_leaf_lum()
 
 
 if __name__ == "__main__":

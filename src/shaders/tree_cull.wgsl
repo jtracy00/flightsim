@@ -32,7 +32,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
   let vi = vars[v];
   // bounding sphere: bake centre (z = height/2) scaled by the instance
   let centre = vec3f(a.xy, a.z + vi.info.x * b.y);
-  let R = vi.crown.w * max(b.x, b.y);
+  let cw = inst[i * 3u + 2u].w;   // crown stretch (trees.wgsl aniso): the sphere must hold the longer axis
+  let R = vi.crown.w * max(b.x, b.y) * select(1.0, max(cw, 1.0 / cw), cw > 0.0);
   let rel = centre - C.camPos.xyz;
   if (R < C.camPos.w) { return; }
   for (var k = 0u; k < 8u; k++) {

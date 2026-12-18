@@ -19,7 +19,12 @@ const HERO_TINTS: Record<string, number[]> = { deciduous: [0.336, 0.486, 0.332],
 // Closed canopy renders darker and greener than those mostly open-grown lidar trees (crowns shade each other):
 // per-channel gain measured overhead at 400 m, scatter on vs off over the same forest (match the photo).
 export const CANOPY_GAIN = [1.7, 1.05, 1.45];
-const TINTS = Object.fromEntries(Object.entries(HERO_TINTS).map(([k, t]) => [k, t.map((c, i) => c * CANOPY_GAIN[i])]));
+// Evergreens take the deciduous tint, a little less red (4.8, 2026-12-18): from straight above, the pax photo's
+// pine stand is as bright as its hardwoods (linear luma 0.038 vs 0.035) and only slightly bluer (R/G 0.67 vs
+// 0.71). The hero tint made pines 2.5x darker; since the scatter also puts pines where the photo is darkest, that
+// doubled the canopy's crown-to-crown contrast (lum CV 0.21 vs the photo's 0.085). Local differences now come
+// from the photo under each tree.
+const TINTS = Object.fromEntries(Object.keys(HERO_TINTS).map((k) => [k, HERO_TINTS.deciduous.map((c, i) => c * CANOPY_GAIN[i] * (k === "evergreen" && i === 0 ? 0.94 : 1))]));
 
 interface Veg { level: number; px: number; tiles: string[]; forest_ref_lin: number[] }
 interface Slot { key: string; far: boolean; ready: boolean; job: number }
@@ -38,7 +43,7 @@ export async function treeVariants(): Promise<TreeVariant[]> {
   }
   return Object.keys(a).sort().map((n) => ({
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
-    crown_cover_radius_m: a[n].crown_cover_radius_m,
+    crown_cover_radius_m: a[n].crown_cover_radius_m, leaf_lum_lin: a[n].leaf_lum_lin,
     crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),
     lods: a[n].lods, atlas: a[n].atlas, count: 0,
   }));
@@ -97,7 +102,7 @@ export class Scatter implements Drawable {
       // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
       shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),
-      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, open: /_open(_|$)/.test(v.name) })),
+      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, leaf_lum: v.leaf_lum_lin, open: /_open(_|$)/.test(v.name) })),
     };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });

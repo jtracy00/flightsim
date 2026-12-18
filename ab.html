@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which is the photo?</title>
+<link rel="stylesheet" href="/src/label/label.css">
+<link rel="stylesheet" href="/src/ab/ab.css">
+</head>
+<body>
+<div class="abpage">
+  <section class="card">
+    <div class="band abband">
+      <h1>Which is the photo?</h1>
+      <p class="facts" id="progress"></p>
+    </div>
+    <div class="body" id="test">
+      <p class="hint">One of each pair is the aerial photo, the other is the sim seen from straight above. Pick the photo, or press <kbd>1</kbd> / <kbd>2</kbd>. Go with your first impression.</p>
+      <div class="pair">
+        <button class="pick" id="pa"><img id="ia" alt="Picture 1"><span>1</span></button>
+        <button class="pick" id="pb"><img id="ib" alt="Picture 2"><span>2</span></button>
+      </div>
+      <div class="abfoot"><button class="btn" id="back">Back</button><span class="hint" id="saved"></span></div>
+    </div>
+    <div class="body" id="result" hidden></div>
+  </section>
+</div>
+<script type="module" src="/src/ab/main.ts"></script>
+</body>
+</html>

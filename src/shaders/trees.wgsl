@@ -25,6 +25,8 @@ fn crownAO(local: vec3f, vi: VarInfo) -> f32 {
   let d = saturate(length((local - vi.crown.xyz) / vi.radii.xyz));
   return mix(0.38, 1.0, pow(d, 1.6));
 }
+// horizontal stretch of a lidar crown (4.8: the ellipse of its N/E/S/W extents), world x and y; 0 = round
+fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f(ax, 1.0 / ax); }
 fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.82, 0.9, 0.78), vec3f(1.12, 1.1, 0.92), rnd); }
 
 fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32) -> vec3f {
@@ -71,11 +73,14 @@ struct MVO {
   let c = inst[idx * 3u + 2u];
   let vi = vars[D.variant];
   let local = p * vec3f(b.x, b.x, b.y);
-  let world = a.xyz + rotZ(local, a.w);
+  let an = aniso(c);
+  let rl = rotZ(local, a.w);
+  let world = a.xyz + vec3f(rl.xy * an, rl.z);
   var o: MVO;
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;
-  o.nrm = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
+  let nr = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
+  o.nrm = normalize(vec3f(nr.xy / an, nr.z));
   o.uv = uv;
   o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN;
   o.ao = crownAO(p, vi);
@@ -170,7 +175,9 @@ struct IVO {
   let R = vi.crown.w;
   let up = bb[1];
   let sUp = mix(b.x, b.y, abs(up.z));
-  let world = centre + bb[0] * q.x * R * b.x + up * q.y * R * sUp;
+  var d = bb[0] * q.x * R * b.x + up * q.y * R * sUp;
+  d = vec3f(d.xy * aniso(c), d.z);
+  let world = centre + d;
   var o: IVO;
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;

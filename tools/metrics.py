@@ -8,6 +8,7 @@
     $PY -I tools/metrics.py repeat renders/<tagA> renders/<tagB>   # two captures of one sheet: are they the same?
     $PY -I tools/metrics.py sheet renders/<tag>                     # every shot's stats -> sheet_metrics.json
     $PY -I tools/metrics.py refs renders/<tag> reference/regions/R1_photo_map.json   # shots vs reference photos
+    $PY -I tools/metrics.py topdown pax renders/<tag> [--ab 8]    # WORKPLAN 4.7 gate on forest nadir shots (+ A/B pairs)
 
 Crops are fractions of the image (0..1: left, top, right, bottom). --gsd is metres per pixel at the crop (for
 nadir shots it's known; for oblique views give the value at the region of interest or leave it out, and the
@@ -121,6 +122,37 @@ def forest(y: np.ndarray, gsd: float) -> dict:
     k = int(np.argmax(per))
     return {"gap_fraction": round(float(gaps.mean()), 4), "acf_half_m": round(half * gsd, 2),
             "acf_ripple": round(ripple, 3), "peak_size_m": round(float(math.sqrt(edges[k] * edges[k + 1])), 1)}
+
+
+def _disk(p: float) -> np.ndarray:
+    r = int(math.ceil(p))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    return (xx * xx + yy * yy) <= p * p + 0.5
+
+
+def crown_sizes(y: np.ndarray, gsd: float, mask: np.ndarray | None = None, rmax: float = 12.0) -> dict:
+    """Crown radius distribution by granulometry (WORKPLAN 4.7): grey openings of luma with discs of growing radius;
+    the luma a disc of radius r removes belongs to bright features (sunlit crowns) narrower than r. The radii at which
+    25 / 50 / 75 % of what the largest disc removes is gone are the quartiles of crown radius, weighted by area. No
+    segmentation, so it doesn't split 0.3 m NAIP crowns into leaf clumps the way the luma watershed did.
+    Works at >= 0.5 m per pixel (finer images are block-averaged), inside `mask` when given."""
+    f = max(1, int(0.5 / gsd))
+    if f > 1:
+        h, w = y.shape[0] // f * f, y.shape[1] // f * f
+        y = y[:h, :w].reshape(h // f, f, w // f, f).mean((1, 3))
+        if mask is not None:
+            mask = mask[:h, :w].reshape(h // f, f, w // f, f).mean((1, 3)) > 0.5
+    g = gsd * f
+    m = mask if mask is not None else np.ones_like(y, bool)
+    rs = np.arange(0.5, rmax + 0.01, 0.5)
+    base = float(y[m].sum())
+    vols = np.array([float(ndi.grey_opening(y, footprint=_disk(r / g))[m].sum()) if r / g >= 0.7 else base for r in rs])
+    span = base - vols[-1]
+    if span <= 0:
+        return {}
+    lost = np.maximum.accumulate((base - vols) / span)
+    q = [float(np.interp(v, lost, rs)) for v in (0.25, 0.5, 0.75)]
+    return {"crown_r_p25": round(q[0], 2), "crown_r_m": round(q[1], 2), "crown_r_p75": round(q[2], 2)}
 
 
 def class_mask(a: np.ndarray, cls: str) -> np.ndarray:
@@ -243,6 +275,7 @@ def main() -> None:
     rp = sub.add_parser("repeat"); rp.add_argument("a"); rp.add_argument("b")
     sh = sub.add_parser("sheet"); sh.add_argument("tag")
     rf = sub.add_parser("refs"); rf.add_argument("tag"); rf.add_argument("map")
+    td = sub.add_parser("topdown"); td.add_argument("world"); td.add_argument("tag"); td.add_argument("--ab", type=int, default=0)
     a = ap.parse_args()
     if a.cmd == "stats":
         print(json.dumps(stats(load(a.img, a.crop), a.gsd, a.forest, a.cls)))
@@ -265,6 +298,8 @@ def main() -> None:
         (tag / "sheet_metrics.json").write_text(json.dumps(out, indent=1))
         for k, v in out.items():
             print(f"{k:18s} lum {v['lum']}  rg {v['rg']}  bg {v['bg']}  hf {v['hf']}  edges {v['edges']}")
+    elif a.cmd == "topdown":
+        topdown(a.world, Path(a.tag), a.ab)
     elif a.cmd == "refs":
         refs(Path(a.tag), Path(a.map))
     elif a.cmd == "repeat":
@@ -283,6 +318,92 @@ def main() -> None:
             out[k] = {"imagery": {"level": L, "px_m": round(px, 3)}, "render": r, "ref": f, "diff": diff(r, f)}
         (tag / "nadir_metrics.json").write_text(json.dumps(out, indent=1))
         print(json.dumps({k: {"imagery": v["imagery"], "diff": v["diff"]} for k, v in out.items()}, indent=1))
+
+
+TOPDOWN_TOL = {"gap_fraction": 0.05, "crown_r_rel": 0.20, "rg": 0.05}   # WORKPLAN 4.7 "Done when"
+
+
+def topdown(world: str, tag: Path, ab: int = 0, seed: int = 47) -> dict:
+    """WORKPLAN 4.7 on every forest nadir shot of a sheet: the render against the ortho at the same scale, over the
+    photo's forest only (foliage pixels of the ortho, opened and shrunk by 3 m so stand edges and gaps between
+    stands don't count). gap fraction (pixels darker than 0.6 x that image's median luma, within the forest), crown
+    radius median (crown_sizes), R/G of the forest's mean colour. Each passes within TOPDOWN_TOL. With ab > 0, also
+    cuts that many unlabelled render/photo pairs per shot into <tag>/ab/ for the blind test (ab.html)."""
+    shots = json.loads((tag / "shots.json").read_text())["shots"]
+    out, pairs = {}, []
+    rng = np.random.default_rng(seed)
+    for k, rec in shots.items():
+        if rec.get("kind") != "nadir" or not k.startswith("forest"):
+            continue
+        dst, gsd, L, px = nadir_ref(world, tag, k)
+        r_img, f_img = load(tag / f"{k}.png"), load(dst)
+        m = class_mask(f_img, "veg")
+        m = ndi.binary_opening(m, iterations=2)
+        m = ndi.binary_erosion(m, iterations=max(1, int(round(3.0 / gsd))))
+        row = {"gsd_m": round(gsd, 3), "forest_share": round(float(m.mean()), 3)}
+        if m.mean() < 0.05:
+            row["note"] = "too little forest in frame"
+            out[k] = row
+            continue
+        for name, a in (("render", r_img), ("photo", f_img)):
+            y = luma(a)
+            med = float(np.median(y[m]))
+            mean = a[m].mean(0)
+            # crown-to-crown colour spread (diagnostic): chromaticity g / (r + g + b) averaged over ~3 m, its SD
+            # over the forest. Yellow-green and dark crowns side by side read as a scatter of separate trees.
+            sig = 1.5 / gsd
+            ch = ndi.gaussian_filter(a[..., 1], sig) / np.maximum(ndi.gaussian_filter(a.sum(-1), sig), 1)
+            row[name] = {"gap_fraction": round(float((y[m] < 0.6 * med).mean()), 4), **crown_sizes(y, gsd, m),
+                         "rg": round(float(mean[0] / mean[1]), 3), "lum_p50": round(med, 1),
+                         "lum_p95": round(float(np.percentile(y[m], 95)), 1), "chroma_sd_3m": round(float(ch[m].std()), 4),
+                         # crown-to-crown brightness spread: luma over ~3 m, coefficient of variation in the forest
+                         "lum_cv_3m": round(float(ndi.gaussian_filter(y, sig)[m].std() / max(med, 1)), 4),
+                         # share of the forest in pale crowns: 3 m luma above 1.35 x the median (the "lollipops")
+                         "pale_share": round(float((ndi.gaussian_filter(y, sig)[m] > 1.35 * med).mean()), 4)}
+        R, F = row["render"], row["photo"]
+        checks = {"gap_fraction": R["gap_fraction"] - F["gap_fraction"],
+                  "crown_r_rel": R["crown_r_m"] / F["crown_r_m"] - 1 if F.get("crown_r_m") and R.get("crown_r_m") else None,
+                  "rg": R["rg"] - F["rg"]}
+        row["checks"] = {c: {"diff": None if d is None else round(d, 3), "tol": TOPDOWN_TOL[c],
+                             "pass": d is not None and abs(d) <= TOPDOWN_TOL[c]} for c, d in checks.items()}
+        row["pass"] = all(v["pass"] for v in row["checks"].values())
+        out[k] = row
+        if ab:
+            # one gain per shot so the render frame's median luma is the photo's: the sim's exposure is a camera
+            # setting, and unequal brightness would decide every pair before the trees are looked at
+            gain = float(np.median(luma(f_img)) / max(np.median(luma(r_img)), 1))
+            r_img = np.clip(r_img * gain, 0, 255)
+            row["ab_gain"] = round(gain, 3)
+            S = min(256, min(r_img.shape[:2]) // 2)
+            ys, xs = np.nonzero(m[S // 2:-S // 2, S // 2:-S // 2])
+            for n in range(ab):
+                i = int(rng.integers(len(ys)))
+                y0, x0 = ys[i], xs[i]
+                pairs.append({"shot": k, "box": [int(x0), int(y0), S], "photo_first": bool(rng.integers(2)),
+                              "crops": [r_img[y0:y0 + S, x0:x0 + S], f_img[y0:y0 + S, x0:x0 + S]]})
+    if pairs:
+        d = tag / "ab"
+        d.mkdir(exist_ok=True)
+        order = rng.permutation(len(pairs))
+        key = []
+        for j, pi in enumerate(order):
+            p = pairs[pi]
+            rend, phot = p.pop("crops")
+            first, second = (phot, rend) if p["photo_first"] else (rend, phot)
+            Image.fromarray(first.astype(np.uint8)).save(d / f"{j:02d}_a.png")
+            Image.fromarray(second.astype(np.uint8)).save(d / f"{j:02d}_b.png")
+            key.append({"id": f"{j:02d}", "photo": "a" if p["photo_first"] else "b", "shot": p["shot"], "box": p["box"]})
+        (d / "key.json").write_text(json.dumps({"world": world, "tag": tag.name, "pairs": key}, indent=1))
+    (tag / "topdown.json").write_text(json.dumps(out, indent=1))
+    for k, v in out.items():
+        if "checks" not in v:
+            print(f"{k:18s} {v.get('note')}")
+            continue
+        cs = "  ".join(f"{c} {x['diff']:+.3f} {'ok' if x['pass'] else 'FAIL'}" for c, x in v["checks"].items() if x["diff"] is not None)
+        print(f"{k:18s} {'PASS' if v['pass'] else 'fail'}  {cs}   (crown r render {v['render'].get('crown_r_m')} m, photo {v['photo'].get('crown_r_m')} m)")
+    if pairs:
+        print(f"{len(pairs)} blind pairs -> {tag / 'ab'} (open /ab.html?tag={tag.name})")
+    return out
 
 
 def repeat(a: Path, b: Path) -> dict:

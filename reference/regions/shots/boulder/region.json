@@ -118,7 +118,11 @@
     0
    ],
    "fov": 40,
-   "note": "near-nadir, north up: compare with the ortho"
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 158.1,
+    "el": 46.1
+   }
   },
   "forest_top_1500m": {
    "kind": "nadir",
@@ -133,7 +137,11 @@
     0
    ],
    "fov": 40,
-   "note": "near-nadir, north up: compare with the ortho"
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 158.1,
+    "el": 46.1
+   }
   },
   "forest_150m": {
    "kind": "forest",

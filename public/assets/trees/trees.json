@@ -25,7 +25,8 @@
       "tree_hardwood_a_lod1.glb",
       "tree_hardwood_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_hardwood_b": {
     "kind": "deciduous",
@@ -53,7 +54,8 @@
       "tree_hardwood_b_lod1.glb",
       "tree_hardwood_b_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_hardwood_c": {
     "kind": "deciduous",
@@ -81,7 +83,8 @@
       "tree_hardwood_c_lod1.glb",
       "tree_hardwood_c_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_hardwood_open_a": {
     "kind": "deciduous_open",
@@ -109,7 +112,8 @@
       "tree_hardwood_open_a_lod1.glb",
       "tree_hardwood_open_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_hardwood_open_b": {
     "kind": "deciduous_open",
@@ -137,7 +141,8 @@
       "tree_hardwood_open_b_lod1.glb",
       "tree_hardwood_open_b_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "shrub_a": {
     "kind": "shrub",
@@ -166,7 +171,8 @@
       "shrub_a_lod2.glb"
     ],
     "leaves": 0,
-    "crown_cover_radius_m": 2.015
+    "crown_cover_radius_m": 2.015,
+    "leaf_lum_lin": 0.0725
   },
   "shrub_b": {
     "kind": "shrub",
@@ -195,7 +201,8 @@
       "shrub_b_lod2.glb"
     ],
     "leaves": 0,
-    "crown_cover_radius_m": 2.602
+    "crown_cover_radius_m": 2.602,
+    "leaf_lum_lin": 0.0725
   },
   "shrub_sapling_a": {
     "kind": "shrub",
@@ -224,7 +231,8 @@
       "shrub_sapling_a_lod2.glb"
     ],
     "leaves": 0,
-    "crown_cover_radius_m": 2.972
+    "crown_cover_radius_m": 2.972,
+    "leaf_lum_lin": 0.0725
   },
   "shrub_sapling_b": {
     "kind": "shrub",
@@ -253,7 +261,8 @@
       "shrub_sapling_b_lod2.glb"
     ],
     "leaves": 0,
-    "crown_cover_radius_m": 3.291
+    "crown_cover_radius_m": 3.291,
+    "leaf_lum_lin": 0.0725
   },
   "tree_pine_a": {
     "kind": "evergreen",
@@ -281,7 +290,8 @@
       "tree_pine_a_lod1.glb",
       "tree_pine_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0695
   },
   "tree_pine_b": {
     "kind": "evergreen",
@@ -309,7 +319,8 @@
       "tree_pine_b_lod1.glb",
       "tree_pine_b_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0695
   },
   "tree_hardwood_d": {
     "kind": "deciduous",
@@ -337,7 +348,8 @@
       "tree_hardwood_d_lod1.glb",
       "tree_hardwood_d_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_hardwood_e": {
     "kind": "deciduous",
@@ -365,7 +377,8 @@
       "tree_hardwood_e_lod1.glb",
       "tree_hardwood_e_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0725
   },
   "tree_cedar_a": {
     "kind": "evergreen",
@@ -393,6 +406,7 @@
       "tree_cedar_a_lod1.glb",
       "tree_cedar_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "leaf_lum_lin": 0.0695
   }
 }

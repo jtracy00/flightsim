@@ -134,7 +134,11 @@
     0
    ],
    "fov": 40,
-   "note": "near-nadir, north up: compare with the ortho"
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 142.1,
+    "el": 66.5
+   }
   },
   "forest_top_1500m": {
    "kind": "nadir",
@@ -149,7 +153,11 @@
     0
    ],
    "fov": 40,
-   "note": "near-nadir, north up: compare with the ortho"
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 142.1,
+    "el": 66.5
+   }
   },
   "forest_150m": {
    "kind": "forest",
@@ -403,7 +411,11 @@
     0
    ],
    "fov": 40,
-   "note": "near-nadir, north up: compare with the ortho"
+   "note": "near-nadir, north up: compare with the ortho",
+   "sun": {
+    "az": 142.1,
+    "el": 66.5
+   }
   },
   "suburb_150m": {
    "kind": "suburb",

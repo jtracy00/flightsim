@@ -2,7 +2,7 @@
 // and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
 // tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
 
-export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; open?: boolean }
+export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; leaf_lum?: number; open?: boolean }
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
@@ -19,6 +19,19 @@ const HN = 259;
 const GRID = 92;   // near grid per tile side: 640 / 92 = 6.96 m, about one canopy tree per crown in closed forest
 
 let cfg: ScatterInit;
+let kindLum: Record<string, number> | null = null;
+/** brightness gain that pulls a variant's leaf atlas 80 % of the way to the trees' mean (by distinct atlas
+ *  brightness; deciduous and evergreen share one mean, shrubs have their own) */
+function speciesGain(V: ScatterVariant): number {
+  const kindOf = (v: ScatterVariant) => (v.kind === "shrub" ? "shrub" : "tree");
+  if (!kindLum) {
+    const by: Record<string, Set<number>> = {};
+    for (const v of cfg.variants) if (v.leaf_lum && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Set()).add(v.leaf_lum);
+    kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => [k, [...s].reduce((a, b) => a + b, 0) / s.size]));
+  }
+  const ref = kindLum[kindOf(V)];
+  return V.leaf_lum && ref ? Math.min(1.25, Math.max(0.6, Math.pow(ref / V.leaf_lum, 0.8))) : 1;
+}
 const byForm: Record<string, number[]> = {};
 // open-grown variants (crowns to the ground, tools/blender/trees "open" forms) for trees on a forest edge (4.4)
 const openVars: Record<string, number[]> = { deciduous: [], evergreen: [] };
@@ -80,7 +93,8 @@ function footprints(i: number, j: number): Promise<Foot[]> {
   return footCache.get(k)!;
 }
 
-interface LidarTree { x: number; y: number; h: number; r: number }
+/** ax: crown aspect E-W over N-S as a horizontal stretch (sqrt(rx / ry), clamped), 1 for a round crown */
+interface LidarTree { x: number; y: number; h: number; r: number; ax: number }
 const treeCache = new Map<string, Promise<LidarTree[]>>();
 let treeSet: Set<string> | null = null;
 let shrubSet: Set<string> | null = null;
@@ -95,10 +109,22 @@ function lidarTrees(i9: number, j9: number, dir = cfg.treeDir ?? "t"): Promise<L
       // crown radius: the mean of the segment's N/E/S/W extents x 1.15, not its equal-area radius. Discs of equal
       // area centred on the tops left a third of the lidar's canopy open (4.2, tools/canopy_check.py); real crowns
       // are ragged and interlock. Understory records (u/) keep their own radius.
+      // 4.8: the crown is drawn as the ellipse of its extents, centred on the segment rather than on the top
+      // (crowns lean into gaps; tops sit off-centre), so neighbours interlock instead of standing as round discs.
+      // The shift is at most half the radius: the trunk moves with it.
       const ext = dir !== "u";
       for (let t = 0, o = 4; t < n; t++, o += 10) {
-        const r = ext ? 1.15 * (v.getUint8(o + 6) + v.getUint8(o + 7) + v.getUint8(o + 8) + v.getUint8(o + 9)) / 40 : v.getUint8(o + 5) / 10;
-        out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r };
+        let x = ox + v.getUint16(o, true) / 50, y = oy + v.getUint16(o + 2, true) / 50, r: number, ax = 1;
+        if (ext) {
+          const nN = v.getUint8(o + 6) / 10, nE = v.getUint8(o + 7) / 10, nS = v.getUint8(o + 8) / 10, nW = v.getUint8(o + 9) / 10;
+          r = 1.15 * (nN + nE + nS + nW) / 4;
+          const rx = (nE + nW) / 2, ry = (nN + nS) / 2;
+          if (rx > 0.2 && ry > 0.2) ax = Math.min(1.35, Math.max(1 / 1.35, Math.sqrt(rx / ry)));
+          const dx = (nE - nW) / 2, dy = (nN - nS) / 2, dl = Math.hypot(dx, dy), lim = 0.5 * r / 1.15;
+          const k = dl > lim ? lim / dl : 1;
+          x += dx * k; y += dy * k;
+        } else r = v.getUint8(o + 5) / 10;
+        out[t] = { x, y, h: v.getUint8(o + 4) / 4, r, ax };
       }
       return out;
     }).catch(() => []));
@@ -278,11 +304,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const base = cfg.tints[kind] ?? cfg.tints.deciduous;
     const mixc = (k: number) => Math.min(1.5, Math.max(0.6, (0.6 * t[k] + 0.4 * ref[k]) / ref[k]));
     const g = mixc(1);
-    const tint = [base[0] * Math.min(mixc(0), g * 1.1), base[1] * g, base[2] * Math.min(mixc(2), g * 1.1)];
+    // species evened out (4.8): each variant's leaves pulled most of the way to the trees' mean brightness, so a
+    // bright atlas (tulip poplar, +40 %) doesn't put pale discs on the canopy the photo doesn't show; a fifth of the
+    // difference is kept
+    const sg = speciesGain(V);
+    const tint = [base[0] * Math.min(mixc(0), g * 1.1) * sg, base[1] * g * sg, base[2] * Math.min(mixc(2), g * 1.1) * sg];
     const k = n * 12;
     out_[k] = x; out_[k + 1] = y; out_[k + 2] = ground(x, y) - 0.3; out_[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
     out_[k + 4] = sxy; out_[k + 5] = sz; out_[k + 6] = vi; out_[k + 7] = hash(gx, gy, 13);
-    out_[k + 8] = tint[0]; out_[k + 9] = tint[1]; out_[k + 10] = tint[2];
+    out_[k + 8] = tint[0]; out_[k + 9] = tint[1]; out_[k + 10] = tint[2]; out_[k + 11] = lt ? lt.ax : 1;
     if (++n >= job.cap) break grid;
     // lidar forest edge (4.4): saplings and shrubs under the crown's outer half and beyond it, along the edge
     if (out && byForm.shrub && byForm.sapling) {
@@ -357,7 +387,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
 self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
   const m = e.data;
   if (m.type === "init") {
-    cfg = m;
+    cfg = m; kindLum = null;
     m.variants.forEach((v, i) => {
       (byForm[v.form] ??= []).push(i);
       if (v.open && !v.form.startsWith("replaced")) openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);

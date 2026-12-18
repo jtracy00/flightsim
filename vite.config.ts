@@ -43,6 +43,8 @@ export default defineConfig({
       server.middlewares.use("/__shots", staticDir("/__shots", "reference/regions/shots"));
       // hand labels (label.html): patches cut by tools/label_patches.py, labels saved to reference/labels (tracked)
       server.middlewares.use("/__labelcache", staticDir("/__labelcache", "cache/labels"));
+      // blind A/B pairs cut by tools/metrics.py topdown --ab (ab.html, WORKPLAN 4.7); answers go to /__labels
+      server.middlewares.use("/__renders", staticDir("/__renders", "renders"));
       server.middlewares.use("/__labels", (req, res, next) => {
         const parts = decodeURIComponent(new URL(req.url ?? "", "http://x").pathname).split("/")
           .map((p) => path.basename(p)).filter((p) => p && p !== "." && p !== "..");

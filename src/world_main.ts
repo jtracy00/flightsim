@@ -25,7 +25,8 @@ const PRESETS: Record<string, { pos: V3; target: V3; fov: number }> = {
 };
 
 /** One camera of a look-dev shot list. x, y in world metres; z is height above ground (at and look). */
-export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string }
+/** sun: this shot's own sun (degrees), e.g. a nadir shot lit like its ortho (tools/shots.py photo_sun, WORKPLAN 4.7) */
+export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string; sun?: { az: number; el: number } }
 /** A shot list written by tools/shots.py (reference/regions/shots/<region>/<set>.json), or the built-in legacy list. */
 export interface ShotSet {
   version: number; world?: string; set: string; centre?: [number, number];
@@ -338,12 +339,13 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     return false;
   };
   /** Fixed conditions from the shot set (sun, size, frozen time); returns a function that restores the live ones. */
+  const sunDirOf = (sun: { az: number; el: number }): V3 => {
+    const a = sun.az * Math.PI / 180, e = sun.el * Math.PI / 180;
+    return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
+  };
   const fixConditions = () => {
     const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime };
-    if (shots.sun) {
-      const a = shots.sun.az * Math.PI / 180, e = shots.sun.el * Math.PI / 180;
-      settings.sunDir = [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
-    }
+    if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.size) settings.size = shots.size;
     renderer.frozenTime = shots.time ?? 0;
     return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; hfov = keep.hfov; renderer.frozenTime = keep.time; };
@@ -353,6 +355,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     const gz = (x: number, y: number) => groundAt(x, y);
     const place = () => cam.lookAt([q.at[0], q.at[1], gz(q.at[0], q.at[1]) + q.at[2]], [q.look[0], q.look[1], gz(q.look[0], q.look[1]) + q.look[2]]);
     hfov = q.fov ?? 75;
+    if (q.sun) settings.sunDir = sunDirOf(q.sun);
+    else if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.exposure) settings.exposure = q.exposure ?? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air);
     else if (q.exposure != null) settings.exposure = q.exposure;
     // ground height comes from the finest resident tile: re-place until it stops changing (finer tiles arrive)

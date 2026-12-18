@@ -42,6 +42,25 @@ EXPOSURE = {"ground": 10.0, "air": 6.0, "split_m": 20.0}
 SIZE = [1280, 800]
 
 
+def photo_sun(world: str, solar_hour: float = 11.0) -> dict | None:
+    """The sun the region's NAIP was most likely flown under, for nadir shots compared with the ortho (WORKPLAN 4.7):
+    the middle of the listed flight dates at `solar_hour` local solar time (NAIP flies around midday; the exact time
+    isn't in the catalog, so this is an estimate). Lighting the render with the sheet's low look-dev sun instead gave
+    the forest 17 points more gap fraction than the photo on pax (2026-12-18). Azimuth clockwise from grid north."""
+    import datetime as dt
+    meta = region.load(world)
+    dates = sorted(d for src in meta.get("sources", []) for d in (src.get("flown") or []))
+    if not dates:
+        return None
+    day = dt.datetime.strptime(dates[len(dates) // 2], "%Y%m%d").timetuple().tm_yday
+    lat = math.radians(meta["lonlat"][1])
+    dec = math.radians(-23.44) * math.cos(2 * math.pi / 365 * (day + 10))
+    ha = math.radians(15 * (solar_hour - 12))
+    el = math.asin(math.sin(lat) * math.sin(dec) + math.cos(lat) * math.cos(dec) * math.cos(ha))
+    az = math.atan2(-math.sin(ha) * math.cos(dec), math.cos(lat) * math.sin(dec) - math.sin(lat) * math.cos(dec) * math.cos(ha))
+    return {"az": round(math.degrees(az) % 360, 1), "el": round(math.degrees(el), 1)}
+
+
 def load_layers(wdir: Path, centre: tuple[float, float], radius: float):
     """Masks resampled to GRID metres over the square around the region: dict of float32 arrays 0..1."""
     w = region.load(wdir.name)
@@ -239,10 +258,14 @@ def main() -> None:
     def front(x, y, dist):                         # a point on the sun side of (x, y)
         return x + to_sun[0] * dist, y + to_sun[1] * dist
 
+    nadir_sun = photo_sun(a.world)
+
     def add(name, kind, at, look, fov, note=""):
         shots[name] = {"kind": kind, "at": [round(v, 2) for v in at], "look": [round(v, 2) for v in look], "fov": fov}
         if note:
             shots[name]["note"] = note
+        if kind == "nadir" and nadir_sun:
+            shots[name]["sun"] = nadir_sun          # lit like the ortho it is compared with (4.7)
 
     # --- overview (always): oblique from the sun side, and a top-down view of the centre
     cx, cy = centre

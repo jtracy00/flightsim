@@ -28,6 +28,7 @@ against photos like the trees.
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
+6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
 7. Acceptance across biomes and conditions
 8. Packaging and machine-to-machine
 9. Visuals/physics split (design now, build later)
@@ -753,6 +754,26 @@ far. This adds a whole-region check so a new region can't regress silently.
   A/B: you see unlabelled pairs (render vs photo crop) and pick the photo.
 - **Done when**: gap fraction within 5 points, crown-size distribution median within 20%, R/G within 0.05
   of the photo; you pick the photo no better than 70% of the time at 1500 m. ("Polka dots" gone.)
+- **Status (2026-12-18): measure built; the numbers pass on pax; the blind A/B is yours to run.**
+  - `tools/metrics.py topdown <region> renders/<tag> [--ab N]` scores every forest nadir shot against the ortho
+    over the photo's forest only (foliage, shrunk 3 m from stand edges): gap fraction, crown radius median and
+    R/G, each against its tolerance. Crown size is by granulometry (grey openings of growing radius: the radius at
+    which half the bright canopy is gone). It doesn't split crowns into leaf clumps the way the watershed did.
+    Diagnostics: crown-to-crown brightness spread (luma CV over 3 m) and pale-crown share.
+  - The nadir shots are now lit like the photo: `tools/shots.py photo_sun` takes the middle NAIP flight date at
+    11:00 solar time (pax: el 66.5°, az 142°; an estimate, as the catalog has no times). Under the look-dev sun
+    (34°) the forest had 17 points more gap fraction than the photo.
+  - Blind A/B: `ab.html?tag=<tag>` shows unlabelled render/photo pairs. One brightness gain per shot matches
+    the frame medians, so camera exposure doesn't decide the pick. Answers go to
+    `reference/labels/<region>/ab_<tag>.json`. Pairs for today's state: `ab.html?tag=t48_tint` (24 pairs).
+  - pax, 1280 x 800, after today's 4.8 changes (`renders/t48_tint`):
+    | Shot | gap fraction | crown r median | R/G |
+    |---|---|---|---|
+    | 400 m | +0.029 (0.073 vs 0.044) | 3.77 vs 3.79 m | -0.008 |
+    | 1500 m | -0.035 (0.021 vs 0.057) | 3.91 vs 4.31 m (-9 %) | -0.007 |
+
+    Baseline under the photo sun (`t47_b0`): 400 m failed gap (+0.063); 1500 m passed.
+  - Not done: the A/B run (the 70 % gate), Boulder.
 
 ---
 
@@ -771,6 +792,32 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
   the transition band in a slow climb video.
 - **Done when**: 4.7's criteria at 400 and 1500 m; no visible band where instances stop (frame ΔE < 2 in the
   climb video); no round or evenly spaced crowns in a 1 km² scan.
+- **Status (2026-12-18): crowns and colour done; the far canopy (instances stop, canopy shading, cross-fade) not
+  started.**
+  - Crowns are the ellipse of each lidar segment's N/E/S/W extents (stretch up to 1.35:1). Each is centred on
+    the segment rather than the top, shifted at most half its radius. Meshes and impostors are stretched in world
+    space; the cull sphere holds the long axis. Round discs are gone and neighbours interlock.
+  - Colour: crown-to-crown brightness spread from above was 2.5x the photo's (luma CV 0.21 vs 0.085 at 400 m) and
+    7 % of the canopy was pale "lollipop" crowns (the photo has none). Three causes, two fixed:
+    1. Evergreens had a tint 2.5x darker than deciduous, and the scatter also puts pines where the photo is
+       darkest. In the photo, pax's pine stand is as bright as its hardwoods. Evergreens now take the deciduous
+       tint with red x 0.94.
+    2. The tulip poplar atlas is 40 % brighter than the other species. Every variant's leaves are now pulled 80 %
+       of the way to the trees' mean (`leaf_lum_lin`, written by `tools/canopy_maps.py`).
+    3. Per-tree hue variation: tested, not a cause.
+
+    Result: spread 0.21 → 0.18, pale crowns 7 % → 1.8 %. The rest is lighting: crowns are lit as smooth balls
+    where the photo's have dark self-shadowed holes (5.6 crown self-shadowing).
+  - Seen at 60 and 150 m (before and after): scattered orange-yellow crowns, which read as autumn in a July
+    scene. Not caused by today's change; still open.
+  - Found: young dense pine stands (pax's plantation, ~7 m tall) get ~23 trees/ha from the detector, as tops can't
+    be separated at 0.5 m. They show as bare photo with a soft blotchy layer. They need a fill from the CHM where
+    canopy is detected but tops are sparse.
+  - Found: a marsh opening in the 2023 photo still has trees in the 2014 lidar (likely dieback). Old lidar is
+    flagged under 2.7.
+  - Next: the far canopy (stop instances past a few pixels per tree, shade the photo as canopy with view and sun
+    dependence, dithered cross-fade, check the climb video), then crown outlines from the watershed polygons if
+    the ellipses aren't enough.
 
 ## Phase 5: Realistic tree assets built in Blender
 
@@ -909,6 +956,35 @@ format v2 it is smoothed under water). What's missing is that every water body l
 
 ---
 
+## Phase 6B: More biomes: urban, desert, mountain, wetland
+*Added 2026-12-18 at your request.* Everything up to Phase 6 is tuned on R1 (eastern forest and coast) and R2
+(Front Range). Phase 7 then checks R3–R5 "with no code changes beyond species", but a downtown or a desert
+needs things that don't exist yet. This phase builds them, one biome at a time, the way Phases 4–6 did for
+forest: real data first, then assets checked against photos. Public domain / CC0 only, as everywhere.
+### 6B.1 More test regions
+- Keep R1–R5. Add, for later: R6 NAS Fallon, NV (high desert, sagebrush, playa, Navy ranges), R7 NAS Whidbey
+  Island, WA (Douglas fir, wet coast), R8 a Gulf coast swamp (e.g. NAS Pensacola or the Atchafalaya: cypress,
+  marsh), R9 a sprawling Sun Belt city edge (e.g. Dallas–Fort Worth: freeways, warehouses, subdivisions).
+  Swap any for your own picks.
+### 6B.2 Urban
+- **Do**: tall buildings from lidar (heights, setbacks, roof shapes) with facade materials by type (glass,
+  brick, concrete), rooftop clutter, street-canyon shadows, street trees from the lidar, freeway interchanges
+  and elevated roads (TIGER + lidar heights). Builds on 6.2.
+- **Done when**: R5 and R9 pass 6.2's criteria; 150 m and 1500 m sheets vs photos; frame time held at
+  ≥ 45 fps over downtown at 300 m.
+### 6B.3 Desert and dry land
+- **Do**: ground materials for desert pavement, washes, caliche and rock outcrops (from imagery + slope);
+  sparse shrub scatter (creosote, sagebrush, mesquite) from the lidar CHM and the 4.6 fallback where there
+  is no canopy; cacti, Joshua trees and planted palms in Blender (Phase 5 pipeline); irrigated fields and
+  lawns that read as green islands.
+- **Done when**: R4 and R6 pass 4.7's top-down criteria at 400 and 1500 m and the 0.2 colour metrics vs NAIP.
+### 6B.4 Mountain, snow and wetland
+- **Do**: talus, cliffs and alpine meadow by slope and elevation; a snow line (season-aware, with 7.2);
+  marsh grass, cypress and tidal flats for R8.
+- **Done when**: R2 above treeline and R8 pass the 0.2 metrics vs NAIP; 8 m and 150 m sheets vs photos.
+
+---
+
 ## Phase 7: Acceptance across biomes and conditions
 
 ### 7.1 Build and fly R2–R5
@@ -981,7 +1057,7 @@ attitude. The F/A-18 flight model becomes just one source.
 ### Order
 ```
 0 Harness ─> 1 Portable ─> 2 Region builder ─> 3.0 Format v2 ─┬─> 4 Trees from lidar ─┐
-                                                               ├─> 5 Blender trees ─────┼─> 6 Cultural ─> 7 Biomes ─> 8 Package
+                                                               ├─> 5 Blender trees ─────┼─> 6 Cultural ─> 6B More biomes ─> 7 Acceptance ─> 8 Package
                                                                └─> 3.1–3.5 Rendering ───┘
 Revised 2026-12-16: 3.0 first (it changes the region format, so regions are rebuilt once), then trees are
 the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's sharp imagery.
@@ -1007,6 +1083,7 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 | 4 | 3–4 |
 | 5 | 6–10 (the hardest to get to photo level) |
 | 6 | 3–5 |
+| 6B | 5–8 (one or two per biome) |
 | 7 | 4–6 |
 | 8 | 1–2 |
 | 9 | 1 now, 3–4 later |
@@ -1024,9 +1101,14 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 
 ### Decisions needed from you
 1. ~~Imagery resolution default~~ Decided 2026-12-16: 0.3 m everywhere in the region; size comes from 3.0.
-2. Surroundings out to ~150 km: OK at ~300 MB per region?
-3. Test regions R2–R5: keep the suggestions or pick your own?
-4. Any non-PD data allowed (e.g. CC BY canopy-height maps for no-lidar areas)? Default: no.
+2. ~~Surroundings size~~ Decided 2026-12-18: up to 300 MB per region is fine. Measured today the v2 format
+   uses far less: pax ~50 MB, boulder ~82 MB for a ±164 km square (≈108,000 km²). For scale, the lower 48
+   (≈8.1 M km², ~75 such squares) would be roughly 6 GB at today's surroundings resolutions (40 m imagery,
+   10 m within ±41 km), ~25 GB with 10 m imagery everywhere, and ~30 TB if all of it were full regions at
+   0.3 m (pax/boulder average ~1.5 GB per 420 km²). So a whole-country coarse layer is practical; full
+   resolution stays per region.
+3. ~~Test regions~~ Decided 2026-12-18: keep R1–R5; urban, desert and other biomes get their own phase (6B).
+4. ~~Non-PD data~~ Decided 2026-12-18: no. Public domain / CC0 only.
 5. ~~Dense lidar~~ Decided 2026-12-17: download it (full density within 1.5 km of the centre, capped beyond;
    boulder's 256 tiles took one day in the background).
 6. ~~Centre snapping~~ Decided 2026-12-17: yes. New regions snap to a 1,280 m grid (`snap_m` keeps the built
