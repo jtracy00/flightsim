@@ -1,0 +1,253 @@
+# Shoot sprays for one species, built from the scanned leaves (prep.py) and baked top-down into atlas tiles.
+#   blender -b -P tools/blender/trees/sprays.py -- white_oak
+# A spray is a twig with real leaf (or needle-bundle) cards on it, laid out the species' way: oak leaves crowd
+# at the shoot tips, pine fascicles bristle forward along the outer shoot and burst at the tip. Each of the 4
+# sprays is rendered from above in EEVEE as colour+alpha (emission, Standard view) and as a normal map
+# (world normal of the leaf surface incl. its scanned normal map, Raw view), 512 x 512, the twig's base at the
+# bottom centre of the tile. Writes cache/trees_build/<species>/spray_<k>.png, spray_<k>_n.png, sprays.json
+# (ortho size of each tile in metres, so the tree can place cards at the true scale).
+import bpy, json, math, os, random, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+NAME = sys.argv[sys.argv.index("--") + 1]
+SP = json.load(open(os.path.join(os.path.dirname(__file__), "species", NAME + ".json")))
+B = os.path.join(ROOT, "cache", "trees_build", NAME)
+LV = json.load(open(os.path.join(B, "src", "leaves.json")))
+N_SPRAYS, RES = 4, 512
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.engine = "BLENDER_EEVEE"
+scene.eevee.taa_render_samples = 48
+scene.render.film_transparent = True
+scene.render.resolution_x = scene.render.resolution_y = RES
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGBA"
+scene.view_settings.look = "None"
+scene.world = bpy.data.worlds.new("w")
+
+
+def v_add(a, b): return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+def v_mul(a, s): return (a[0] * s, a[1] * s, a[2] * s)
+def v_norm(a):
+    l = math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) or 1
+    return (a[0] / l, a[1] / l, a[2] / l)
+def v_cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def mesh_obj(name, verts, faces, uvs, mat):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    uv = me.uv_layers.new(name="UVMap")
+    for li, loop in enumerate(me.loops):
+        uv.data[li].uv = uvs[loop.vertex_index]
+    me.materials.append(mat)
+    ob = bpy.data.objects.new(name, me)
+    scene.collection.objects.link(ob)
+    return ob
+
+
+def leaf_material(k, mode):
+    """mode 'albedo': emission of the scan colour; 'normal': the surface normal (scan normal map) as colour."""
+    m = bpy.data.materials.new(f"leaf{k}_{mode}")
+    m.use_nodes = True
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        if n.type != "OUTPUT_MATERIAL":
+            nt.nodes.remove(n)
+    out = nt.nodes["Material Output"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(os.path.join(B, "src", f"leaf_{k}.png"), check_existing=True)
+    tex.interpolation = "Cubic"
+    em = nt.nodes.new("ShaderNodeEmission")
+    if mode == "albedo":
+        nt.links.new(tex.outputs["Color"], em.inputs["Color"])
+    else:
+        tn = nt.nodes.new("ShaderNodeTexImage")
+        tn.image = bpy.data.images.load(os.path.join(B, "src", f"leaf_{k}_n.png"), check_existing=True)
+        tn.image.colorspace_settings.name = "Non-Color"
+        nm = nt.nodes.new("ShaderNodeNormalMap"); nm.uv_map = "UVMap"
+        nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
+        mul = nt.nodes.new("ShaderNodeVectorMath"); mul.operation = "MULTIPLY_ADD"
+        mul.inputs[1].default_value = (0.5, 0.5, 0.5); mul.inputs[2].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(nm.outputs["Normal"], mul.inputs[0])
+        nt.links.new(mul.outputs[0], em.inputs["Color"])
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(tex.outputs["Alpha"], mix.inputs["Fac"])
+    nt.links.new(tr.outputs[0], mix.inputs[1])
+    nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    if hasattr(m, "surface_render_method"):
+        m.surface_render_method = "DITHERED"
+    return m
+
+
+def twig_material(mode):
+    m = bpy.data.materials.new("twig_" + mode)
+    m.use_nodes = True
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        if n.type != "OUTPUT_MATERIAL":
+            nt.nodes.remove(n)
+    em = nt.nodes.new("ShaderNodeEmission")
+    if mode == "albedo":
+        em.inputs["Color"].default_value = (0.09, 0.065, 0.045, 1)
+    else:
+        geo = nt.nodes.new("ShaderNodeNewGeometry")
+        mul = nt.nodes.new("ShaderNodeVectorMath"); mul.operation = "MULTIPLY_ADD"
+        mul.inputs[1].default_value = (0.5, 0.5, 0.5); mul.inputs[2].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(geo.outputs["Normal"], mul.inputs[0])
+        nt.links.new(mul.outputs[0], em.inputs["Color"])
+    nt.links.new(em.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
+    return m
+
+
+def card(at, axis, up_hint, length, width, roll):
+    """A leaf quad: stem at `at`, blade along `axis`, facing roughly `up_hint`, rolled about its own axis."""
+    side = v_norm(v_cross(axis, up_hint))
+    face = v_norm(v_cross(side, axis))
+    c, s = math.cos(roll), math.sin(roll)
+    side, face = v_add(v_mul(side, c), v_mul(face, s)), v_add(v_mul(face, c), v_mul(side, -s))
+    h = width / 2
+    p0 = v_add(at, v_mul(side, -h)); p1 = v_add(at, v_mul(side, h))
+    tip = v_add(at, v_mul(axis, length))
+    # a gentle fold along the midrib: the blade's middle sits a little above its edges
+    mid = v_add(v_add(at, v_mul(axis, length * 0.5)), v_mul(face, width * 0.08))
+    p2 = v_add(tip, v_mul(side, h)); p3 = v_add(tip, v_mul(side, -h))
+    return [p0, p1, p2, p3, mid]
+
+
+def build_spray(rng, k):
+    """Returns leaf cards [(leaf index, 5 points)] and twig segments [(a, b, radius)]."""
+    L = SP["spray"]["length_m"] * rng.uniform(0.85, 1.05)
+    cards, twigs = [], []
+    lo, hi = LV["size_m"]
+    nleaf = len(LV["leaves"])
+
+    def shoot(base, direction, length, depth):
+        pts = [base]
+        d = direction
+        for i in range(6):
+            d = v_norm(v_add(d, (rng.gauss(0, 0.08), rng.gauss(0, 0.08), rng.gauss(0, 0.03))))
+            pts.append(v_add(pts[-1], v_mul(d, length / 6)))
+        for a, b in zip(pts, pts[1:]):
+            twigs.append((a, b, 0.004 if depth == 0 else 0.003))
+        return pts, d
+
+    if SP["spray"]["kind"] == "oak":
+        main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.62, 0)
+        heads = [(main[-1], d)]
+        for t, side in ((0.45, -1), (0.7, 1)) if rng.random() < 0.8 else ((0.55, rng.choice((-1, 1))),):
+            p = main[int(t * 6)]
+            ang = side * rng.uniform(0.6, 0.95)
+            sd = (math.sin(ang), math.cos(ang), 0.05)
+            sp_, sd2 = shoot(p, sd, L * rng.uniform(0.25, 0.38), 1)
+            heads.append((sp_[-1], sd2))
+        for (p, d) in heads:                          # leaves crowd at each shoot tip, radiating forward
+            n = rng.randint(5, 7)
+            base_ang = math.atan2(d[0], d[1])
+            for j in range(n):
+                a = base_ang + (j / (n - 1) - 0.5) * math.radians(rng.uniform(170, 230)) + rng.gauss(0, 0.12)
+                ax = v_norm((math.sin(a), math.cos(a), rng.uniform(0.05, 0.3)))
+                ln = rng.uniform(lo, hi)
+                li = rng.randrange(nleaf)
+                meta = LV["leaves"][li]
+                cards.append((li, card(v_add(p, (0, 0, 0.004 * j)), ax, (0, 0, 1), ln, ln * meta["w"] / meta["h"],
+                                       rng.gauss(0, 0.35))))
+        for t in (0.25, 0.4):                         # a couple of single leaves further down the shoot
+            p = main[int(t * 6)]
+            a = rng.choice((-1, 1)) * rng.uniform(0.7, 1.2)
+            ln = rng.uniform(lo, hi) * 0.85
+            li = rng.randrange(nleaf); meta = LV["leaves"][li]
+            cards.append((li, card(p, v_norm((math.sin(a), math.cos(a), 0.15)), (0, 0, 1), ln, ln * meta["w"] / meta["h"],
+                                   rng.gauss(0, 0.3))))
+    else:                                             # pine: fascicles bristling forward, tip burst
+        main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.55, 0)
+        shoots = [(main, d, 1.0)]
+        for t, side in ((0.35, -1), (0.55, 1)):
+            p = main[int(t * 6)]
+            ang = side * rng.uniform(0.5, 0.8)
+            sp_, sd2 = shoot(p, (math.sin(ang), math.cos(ang), 0.05), L * rng.uniform(0.28, 0.36), 1)
+            shoots.append((sp_, sd2, 0.8))
+        for pts, d, w in shoots:
+            seg = len(pts) - 1
+            n = int(26 * w)
+            for j in range(n):
+                t = 0.3 + 0.7 * j / n
+                i = min(int(t * seg), seg - 1)
+                f = t * seg - i
+                p = v_add(v_mul(pts[i], 1 - f), v_mul(pts[i + 1], f))
+                ax0 = v_norm(v_add(pts[i + 1], v_mul(pts[i], -1)))
+                for _ in range(2):
+                    az = rng.uniform(0, 2 * math.pi)
+                    el = math.radians(rng.uniform(25, 55))
+                    perp = v_norm(v_cross(ax0, (0, 0, 1)))
+                    up = v_cross(perp, ax0)
+                    rad = v_add(v_mul(perp, math.cos(az)), v_mul(up, math.sin(az)))
+                    ax = v_norm(v_add(v_mul(ax0, math.cos(el)), v_mul(rad, math.sin(el))))
+                    ln = rng.uniform(lo, hi)
+                    li = rng.randrange(nleaf); meta = LV["leaves"][li]
+                    cards.append((li, card(p, ax, (0, 0, 1), ln, ln * meta["w"] / meta["h"], rng.uniform(-1.2, 1.2))))
+            tip = pts[-1]
+            for j in range(10):                       # terminal burst around the bud
+                az = j / 10 * 2 * math.pi + rng.gauss(0, 0.2)
+                perp = v_norm(v_cross(d, (0, 0, 1))); up = v_cross(perp, d)
+                rad = v_add(v_mul(perp, math.cos(az)), v_mul(up, math.sin(az)))
+                ax = v_norm(v_add(v_mul(d, 0.75), v_mul(rad, 0.65)))
+                ln = rng.uniform(lo, hi)
+                li = rng.randrange(nleaf); meta = LV["leaves"][li]
+                cards.append((li, card(tip, ax, (0, 0, 1), ln, ln * meta["w"] / meta["h"], rng.uniform(-1, 1))))
+    return cards, twigs
+
+
+def make_objects(cards, twigs, mode):
+    mats = [leaf_material(k, mode) for k in range(len(LV["leaves"]))]
+    for ci, (li, p) in enumerate(cards):
+        # 4 triangles around the folded midrib point; UV: stem at the bottom centre of the leaf image
+        uvs = [(0, 0), (1, 0), (1, 1), (0, 1), (0.5, 0.5)]
+        mesh_obj(f"leaf{ci}", p, [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], uvs, mats[li])
+    tm = twig_material(mode)
+    for ti, (a, b, r) in enumerate(twigs):
+        d = v_norm(v_add(b, v_mul(a, -1)))
+        side = v_norm(v_cross(d, (0, 0, 1)))
+        up = v_cross(side, d)
+        verts, faces = [], []
+        for p in (a, b):
+            for j in range(6):
+                t = j / 6 * 2 * math.pi
+                verts.append(v_add(p, v_add(v_mul(side, r * math.cos(t)), v_mul(up, r * math.sin(t)))))
+        for j in range(6):
+            faces.append((j, (j + 1) % 6, 6 + (j + 1) % 6, 6 + j))
+        mesh_obj(f"twig{ti}", verts, faces, [(0, 0)] * 12, tm)
+
+
+def clear():
+    for o in list(scene.collection.objects):
+        if o.name != "cam":
+            bpy.data.objects.remove(o)
+
+
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+scene.collection.objects.link(cam)
+cam.data.type = "ORTHO"
+scene.camera = cam
+meta = []
+for k in range(N_SPRAYS):
+    rng = random.Random(f"{NAME}-{k}")
+    cards, twigs = build_spray(rng, k)
+    xs = [p[0] for _, ps in cards for p in ps]; ys = [p[1] for _, ps in cards for p in ps]
+    margin = 0.01
+    size = max(2 * max(abs(min(xs)), abs(max(xs))), max(ys) + margin) + 2 * margin
+    cam.data.ortho_scale = size
+    cam.location = (0, size / 2 - margin, 5)                # base (0,0) sits `margin` above the tile's bottom edge
+    cam.rotation_euler = (0, 0, 0)
+    for mode in ("albedo", "normal"):
+        clear()
+        make_objects(cards, twigs, mode)
+        scene.view_settings.view_transform = "Standard" if mode == "albedo" else "Raw"
+        scene.render.filepath = os.path.join(B, f"spray_{k}{'' if mode == 'albedo' else '_n'}.png")
+        bpy.ops.render.render(write_still=True)
+    meta.append({"size_m": size, "base_v": margin / size, "leaves": len(cards)})
+    print(f"spray {k}: {len(cards)} leaves, tile {size:.2f} m")
+json.dump({"sprays": meta}, open(os.path.join(B, "sprays.json"), "w"), indent=1)

@@ -34,6 +34,7 @@ tools/.venv/
 JET_REFINEMENTS.md
 tools/blender/*
 !tools/blender/tree_review.py
+!tools/blender/trees/
 tools/cage/
 tools/gearfit/
 tools/loft/
@@ -58,3 +59,4 @@ tools/deck_slope.sh
 
 # supplied for private reference only; not redistributable (see reference/cockpit_images/ledger.csv)
 reference/cockpit_images/user_supplied/
+reference/trees/photos/

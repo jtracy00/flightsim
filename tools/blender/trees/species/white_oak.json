@@ -1,0 +1,130 @@
+{
+ "name": "white_oak",
+ "latin": "Quercus alba",
+ "kind": "deciduous",
+ "atlas": "oak_white",
+ "silvics": "USFS Silvics Manual vol. 2 (Rogers): forest-grown, tall straight bole clear for half its height or more and a narrow rounded crown; open-grown, short trunk dividing into massive wide-spreading, often horizontal limbs, crown wider than tall. Leaves 10-23 cm, 7-9 rounded lobes, clustered at the shoot tips.",
+ "leaves": {
+  "source": "LeafSet016",
+  "kind": "leaf",
+  "size_m": [
+   0.11,
+   0.17
+  ],
+  "target_srgb": [
+   64,
+   82,
+   50
+  ]
+ },
+ "bark": {
+  "source": "Bark012",
+  "grey": 0.55,
+  "gain": 0.45
+ },
+ "spray": {
+  "kind": "oak",
+  "length_m": 0.55
+ },
+ "forms": {
+  "forest": {
+   "sim_forms": [
+    "broad",
+    "round",
+    "tall"
+   ],
+   "height_m": [
+    21,
+    27
+   ],
+   "crown_base": 0.48,
+   "radius_m": [
+    4.5,
+    6.0
+   ],
+   "widest_at": 0.45,
+   "blunt": 0.8,
+   "dbh_m": 0.5,
+   "lean_deg": 3,
+   "sweep": 0.04,
+   "l1": {
+    "count": 24,
+    "angle_deg": [
+     72,
+     38
+    ],
+    "curve_up": 0.45,
+    "wobble": 0.18,
+    "radius_frac": 0.42
+   },
+   "l2": {
+    "per_m": 1.5,
+    "angle_deg": 48,
+    "len_frac": 0.5,
+    "wobble": 0.25
+   },
+   "l3": {
+    "per_m": 2.0,
+    "angle_deg": 60,
+    "len_frac": 0.45
+   },
+   "spray_every_m": 0.32,
+   "spray_from": 0.35
+  },
+  "open": {
+   "sim_forms": [
+    "open"
+   ],
+   "height_m": [
+    16,
+    20
+   ],
+   "crown_base": 0.2,
+   "radius_m": [
+    11,
+    13.5
+   ],
+   "widest_at": 0.4,
+   "blunt": 0.45,
+   "dbh_m": 1.1,
+   "lean_deg": 4,
+   "sweep": 0.06,
+   "l1": {
+    "count": 26,
+    "angle_deg": [
+     88,
+     55
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.3,
+    "radius_frac": 0.45
+   },
+   "l2": {
+    "per_m": 1.3,
+    "angle_deg": 50,
+    "len_frac": 0.5,
+    "wobble": 0.3
+   },
+   "l3": {
+    "per_m": 1.2,
+    "angle_deg": 60,
+    "len_frac": 0.45
+   },
+   "spray_every_m": 0.55,
+   "spray_from": 0.4,
+   "fork": {
+    "at": 0.22,
+    "limbs": [
+     3,
+     5
+    ],
+    "angle_deg": [
+     28,
+     52
+    ]
+   },
+   "spray_scale": 1.9
+  }
+ },
+ "spray_scale": 1.35
+}

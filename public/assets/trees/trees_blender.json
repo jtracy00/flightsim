@@ -1,0 +1,234 @@
+{
+  "loblolly_pine_forest_0": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 29.459102630615234,
+    "crown_radius_m": 4.461442947387695,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2365.1482385263434
+    ],
+    "crown_radii_cm": [
+      446.14429473876953,
+      446.14429473876953,
+      580.7620245351801
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      10186,
+      1650
+    ],
+    "lods": [
+      "loblolly_pine_forest_0_lod1.glb",
+      "loblolly_pine_forest_0_lod2.glb"
+    ],
+    "leaves": 1719
+  },
+  "loblolly_pine_forest_1": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 28.11171531677246,
+    "crown_radius_m": 4.4707794189453125,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2262.2252552110153
+    ],
+    "crown_radii_cm": [
+      447.07794189453125,
+      447.07794189453125,
+      548.9462764662306
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9068,
+      1526
+    ],
+    "lods": [
+      "loblolly_pine_forest_1_lod1.glb",
+      "loblolly_pine_forest_1_lod2.glb"
+    ],
+    "leaves": 1442
+  },
+  "loblolly_pine_open_0": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 23.685707092285156,
+    "crown_radius_m": 6.459850311279297,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1612.254840322823
+    ],
+    "crown_radii_cm": [
+      645.9850311279297,
+      645.9850311279297,
+      756.3158689056925
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      14250,
+      2078
+    ],
+    "lods": [
+      "loblolly_pine_open_0_lod1.glb",
+      "loblolly_pine_open_0_lod2.glb"
+    ],
+    "leaves": 3195
+  },
+  "loblolly_pine_open_1": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 24.972749710083008,
+    "crown_radius_m": 6.386120796203613,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1674.9458208151761
+    ],
+    "crown_radii_cm": [
+      638.6120796203613,
+      638.6120796203613,
+      822.3291501931246
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      16534,
+      2390
+    ],
+    "lods": [
+      "loblolly_pine_open_1_lod1.glb",
+      "loblolly_pine_open_1_lod2.glb"
+    ],
+    "leaves": 3843
+  },
+  "white_oak_forest_0": {
+    "species": "white_oak",
+    "kind": "deciduous",
+    "form": "broad",
+    "height_m": 25.108154296875,
+    "crown_radius_m": 6.056302070617676,
+    "atlas": "oak_white",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1813.8044905849345
+    ],
+    "crown_radii_cm": [
+      605.6302070617676,
+      605.6302070617676,
+      697.0109391025655
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      19516,
+      2032
+    ],
+    "lods": [
+      "white_oak_forest_0_lod1.glb",
+      "white_oak_forest_0_lod2.glb"
+    ],
+    "leaves": 3728
+  },
+  "white_oak_forest_1": {
+    "species": "white_oak",
+    "kind": "deciduous",
+    "form": "round",
+    "height_m": 27.406368255615234,
+    "crown_radius_m": 6.342626571655273,
+    "atlas": "oak_white",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1979.6276014335149
+    ],
+    "crown_radii_cm": [
+      634.2626571655273,
+      634.2626571655273,
+      761.0092241280088
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      17904,
+      1870
+    ],
+    "lods": [
+      "white_oak_forest_1_lod1.glb",
+      "white_oak_forest_1_lod2.glb"
+    ],
+    "leaves": 3246
+  },
+  "white_oak_open_0": {
+    "species": "white_oak",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 23.498397827148438,
+    "crown_radius_m": 15.494391441345215,
+    "atlas": "oak_white",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1345.0918809331904
+    ],
+    "crown_radii_cm": [
+      1549.4391441345215,
+      1549.4391441345215,
+      1004.7479017816534
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      36354,
+      3412
+    ],
+    "lods": [
+      "white_oak_open_0_lod1.glb",
+      "white_oak_open_0_lod2.glb"
+    ],
+    "leaves": 6765
+  },
+  "white_oak_open_1": {
+    "species": "white_oak",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 24.40334129333496,
+    "crown_radius_m": 13.626373291015625,
+    "atlas": "oak_white",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1412.6340418837522
+    ],
+    "crown_radii_cm": [
+      1362.6373291015625,
+      1362.6373291015625,
+      1027.700087449744
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      37132,
+      3508
+    ],
+    "lods": [
+      "white_oak_open_1_lod1.glb",
+      "white_oak_open_1_lod2.glb"
+    ],
+    "leaves": 7114
+  }
+}

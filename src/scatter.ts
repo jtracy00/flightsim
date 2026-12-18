@@ -27,6 +27,13 @@ interface Slot { key: string; far: boolean; ready: boolean; job: number }
 /** Variant list in the order prep_web assigns indices (sorted names), from the generator's trees.json. */
 export async function treeVariants(): Promise<TreeVariant[]> {
   const a = await (await fetch("/assets/trees/trees.json")).json();
+  // ?trees=blender: the Blender-built species (tools/blender/trees) replace the old variants of the forms they cover
+  if (new URLSearchParams(location.search).get("trees") === "blender") {
+    const b = await (await fetch("/assets/trees/trees_blender.json")).json();
+    const forms = new Set(Object.values(b).map((v) => (v as { form: string }).form));
+    for (const n of Object.keys(a)) if (forms.has(a[n].form)) delete a[n];
+    Object.assign(a, b);
+  }
   return Object.keys(a).sort().map((n) => ({
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
     crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),

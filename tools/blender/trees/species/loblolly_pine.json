@@ -1,0 +1,122 @@
+{
+ "name": "loblolly_pine",
+ "latin": "Pinus taeda",
+ "kind": "evergreen",
+ "atlas": "pine_loblolly",
+ "silvics": "USFS Silvics Manual vol. 1 (Baker & Langdon): in stands, a tall straight bole that prunes itself well, the live crown in the top third or less, oval and flat-topped with age; open-grown trees keep a fuller, deeper crown and heavier limbs. Needles in threes, 15-23 cm, yellow-green; bark in scaly red-brown plates.",
+ "leaves": {
+  "source": "PineNeedles001",
+  "kind": "needles",
+  "size_m": [
+   0.15,
+   0.23
+  ],
+  "target_srgb": [
+   56,
+   74,
+   46
+  ],
+  "recolour_srgb": [
+   78,
+   98,
+   52
+  ]
+ },
+ "bark": {
+  "source": "pine_bark",
+  "grey": 0.25,
+  "gain": 0.8
+ },
+ "spray": {
+  "kind": "pine",
+  "length_m": 0.55
+ },
+ "forms": {
+  "forest": {
+   "sim_forms": [
+    "pine"
+   ],
+   "height_m": [
+    24,
+    29
+   ],
+   "crown_base": 0.66,
+   "radius_m": [
+    3.2,
+    4.2
+   ],
+   "widest_at": 0.42,
+   "blunt": 0.55,
+   "dbh_m": 0.45,
+   "lean_deg": 2,
+   "sweep": 0.03,
+   "stubs": 14,
+   "l1": {
+    "count": 30,
+    "angle_deg": [
+     84,
+     55
+    ],
+    "curve_up": 0.35,
+    "wobble": 0.12,
+    "radius_frac": 0.3,
+    "whorls": 7
+   },
+   "l2": {
+    "per_m": 1.6,
+    "angle_deg": 60,
+    "len_frac": 0.35,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.18,
+   "spray_from": 0.65
+  },
+  "open": {
+   "sim_forms": [
+    "pine"
+   ],
+   "height_m": [
+    20,
+    24
+   ],
+   "crown_base": 0.4,
+   "radius_m": [
+    5.5,
+    7
+   ],
+   "widest_at": 0.45,
+   "blunt": 0.4,
+   "dbh_m": 0.6,
+   "lean_deg": 3,
+   "sweep": 0.04,
+   "stubs": 4,
+   "l1": {
+    "count": 30,
+    "angle_deg": [
+     85,
+     65
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.25,
+    "radius_frac": 0.32,
+    "whorls": 8
+   },
+   "l2": {
+    "per_m": 1.6,
+    "angle_deg": 60,
+    "len_frac": 0.35,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.18,
+   "spray_from": 0.65
+  }
+ },
+ "flare": 0.25,
+ "tip_sprays": [
+  5,
+  8
+ ],
+ "spray_scale": 1.3
+}
