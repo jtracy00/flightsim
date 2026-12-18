@@ -8,7 +8,7 @@ struct Water { level: vec4f, tone: vec4f, centre: vec4f };
 struct VO { @builtin(position) pos: vec4f, @location(0) world: vec3f };
 
 @vertex fn vs(@builtin(vertex_index) vi: u32) -> VO {
-  var c = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+  const c = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
   let world = vec3f(W.centre.xy + c[vi] * W.centre.z, W.level.x);
   var o: VO;
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);

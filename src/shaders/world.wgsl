@@ -212,18 +212,21 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
     var asph = mix(o, vec3f(lo), 0.85) * vec3f(0.97, 0.985, 1.02) * 0.76;
     // mid-scale structure the photo blur removes (real lot p5/p95 64/149 at 10-40 m): seal-coat and patch
     // repairs (darker, sharp-edged), lighter ravelled aggregate, oil drips, and polished wheel tracks
-    let patchN = fbm(p * 0.11 + 4.0);
-    let patchE = smoothstep(0.60, 0.63, patchN);                       // sharp-edged repair patches
-    asph *= mix(1.0, 0.8, patchE * oct(1.0, fw));
-    let ravel = smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0));
-    asph *= 1.0 + 0.34 * ravel * (1.0 - patchE) * oct(0.4, fw);
-    asph *= 1.0 + (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw) + (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw);
-    let oilC = floor(p / 2.6);
-    let oilP = p - (oilC + 0.5) * 2.6 - (vec2f(h21(oilC), h21(oilC + 5.3)) - 0.5) * 1.6;
-    let oil = (1.0 - smoothstep(0.15, 0.55 + 0.4 * h21(oilC + 1.7), length(oilP * vec2f(1.0, 1.6)))) * step(0.72, h21(oilC + 9.9));
-    asph *= 1.0 - 0.45 * oil * (0.6 + 0.4 * vn(p * 3.0)) * oct(0.3, fw);
+    // every term below fades out by oct(<= 1 m, fw): none of it is computed for wider pixels
+    if (fw < 1.0) {
+      let patchN = fbm(p * 0.11 + 4.0);
+      let patchE = smoothstep(0.60, 0.63, patchN);                       // sharp-edged repair patches
+      asph *= mix(1.0, 0.8, patchE * oct(1.0, fw));
+      let ravel = smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0));
+      asph *= 1.0 + 0.34 * ravel * (1.0 - patchE) * oct(0.4, fw);
+      asph *= 1.0 + (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw) + (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw);
+      let oilC = floor(p / 2.6);
+      let oilP = p - (oilC + 0.5) * 2.6 - (vec2f(h21(oilC), h21(oilC + 5.3)) - 0.5) * 1.6;
+      let oil = (1.0 - smoothstep(0.15, 0.55 + 0.4 * h21(oilC + 1.7), length(oilP * vec2f(1.0, 1.6)))) * step(0.72, h21(oilC + 9.9));
+      asph *= 1.0 - 0.45 * oil * (0.6 + 0.4 * vn(p * 3.0)) * oct(0.3, fw);
+    }
     asph = applyDet(asph, d.r, 0.3, k);
-    asph *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.02, crack(p * 0.35))) * oct(0.06, fw) * step(0.78, vn(p * 0.12));
+    if (fw < 0.06) { asph *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.02, crack(p * 0.35))) * oct(0.06, fw) * step(0.78, vn(p * 0.12)); }
     g.alb += asph * m.r; g.rough += mix(0.85, d.rough, 0.6) * m.r; g.s += d.s * 0.7 * m.r;
   }
   if (m.g > 0.01) {
@@ -233,10 +236,12 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
     let q = p / js;
     let sj = abs(fract(q) - 0.5);
     var conc = o * (1.0 + (h21(floor(q)) - 0.5) * 0.08 * oct(js, fw));
-    conc *= 1.0 + (fbm(p * 0.4) - 0.5) * 0.12 * oct(1.0, fw);
+    if (fw < 1.0) { conc *= 1.0 + (fbm(p * 0.4) - 0.5) * 0.12 * oct(1.0, fw); }
     conc = applyDet(conc, d.r, 0.2, k);
-    let stain = smoothstep(0.62, 0.8, fbm(p * 0.09 + 21.0));
-    conc = mix(conc, conc * vec3f(0.78, 0.76, 0.72), stain * 0.6 * oct(4.0, fw));
+    if (fw < 4.0) {
+      let stain = smoothstep(0.62, 0.8, fbm(p * 0.09 + 21.0));
+      conc = mix(conc, conc * vec3f(0.78, 0.76, 0.72), stain * 0.6 * oct(4.0, fw));
+    }
     conc *= 1.0 + 0.1 * (h21(floor(q) + 3.3) - 0.5) * step(0.85, h21(floor(q) + 9.1)) * oct(js, fw);
     let joint = 1.0 - smoothstep(0.0, 0.01 + fw / js, 0.5 - max(sj.x, sj.y));
     conc *= 1.0 - 0.22 * joint * oct(0.03, fw * 2.0);
@@ -246,25 +251,32 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
     // grass: mowing, dry and lush patches from noise; blades and clumps from the scan
     let d = gdet(2, p, dx, dy);
     var gr = o;
-    let dry = smoothstep(0.55, 0.8, fbm(p * 0.07 + 3.1));
-    gr = mix(gr, lo * vec3f(1.18, 1.0, 0.55), dry * 0.25 * oct(4.0, fw));
-    let lush = smoothstep(0.58, 0.85, fbm(p * 0.16 + 7.7));
-    gr = mix(gr, gr * vec3f(0.85, 0.96, 0.8), lush * 0.4 * oct(2.0, fw));
-    gr *= 1.0 + (fbm(p * 0.5) - 0.5) * 0.18 * oct(1.5, fw);
+    if (fw < 4.0) {
+      let dry = smoothstep(0.55, 0.8, fbm(p * 0.07 + 3.1));
+      gr = mix(gr, lo * vec3f(1.18, 1.0, 0.55), dry * 0.25 * oct(4.0, fw));
+      if (fw < 2.0) {
+        let lush = smoothstep(0.58, 0.85, fbm(p * 0.16 + 7.7));
+        gr = mix(gr, gr * vec3f(0.85, 0.96, 0.8), lush * 0.4 * oct(2.0, fw));
+        gr *= 1.0 + (fbm(p * 0.5) - 0.5) * 0.18 * oct(1.5, fw);
+      }
+    }
     gr = applyDet(gr, d.r, 0.6, k);
     g.alb += gr * m.b; g.rough += 0.95 * m.b; g.s += d.s * 1.0 * m.b;
   }
   if (m.a > 0.01) {
     // under canopy: from above the photo is the canopy itself; only very close does litter show through
     let d = gdet(3, p, dx, dy);
-    var ff = o * (1.0 + (fbm(p * 0.45) - 0.5) * 0.35 * oct(3.0, fw));
+    var ff = o;
+    if (fw < 3.0) { ff *= 1.0 + (fbm(p * 0.45) - 0.5) * 0.35 * oct(3.0, fw); }
     ff = applyDet(ff, d.r, 0.35, k * oct(0.4, fw));
     g.alb += ff * m.a; g.rough += 0.97 * m.a; g.s += d.s * 0.8 * oct(0.4, fw) * m.a;
   }
   if (wo > 0.01) {
     // other (bare soil, sand, sparse cover)
     let d = gdet(4, p, dx, dy);
-    let ot = applyDet(o * (1.0 + (fbm(p * 1.2) - 0.5) * 0.14 * oct(0.5, fw)), d.r, 0.4, k);
+    var o2 = o;
+    if (fw < 0.5) { o2 *= 1.0 + (fbm(p * 1.2) - 0.5) * 0.14 * oct(0.5, fw); }
+    let ot = applyDet(o2, d.r, 0.4, k);
     g.alb += ot * wo; g.rough += 0.9 * wo; g.s += d.s * 0.8 * wo;
   }
   g.alb /= tot; g.rough /= tot; g.s /= tot;
@@ -272,8 +284,9 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
 }
 
 // ---------------------------------------------------------------- runway markings (FAA AC 150/5340-1)
-// Numerals and letters as stroke polylines in a unit box (x right, y away from the threshold).
-var<private> SEG: array<vec4f, 49> = array<vec4f, 49>(
+// Numerals and letters as stroke polylines in a unit box (x right, y away from the threshold). const, not
+// var<private>: a private array is copied into every fragment thread before the shader runs (~28 ms a frame).
+const SEG = array<vec4f, 49>(
   vec4f(0,0,1,0), vec4f(1,0,1,1), vec4f(1,1,0,1), vec4f(0,1,0,0),                       // 0
   vec4f(0.55,0,0.55,1), vec4f(0.55,1,0.2,0.8),                                           // 1
   vec4f(0,1,1,1), vec4f(1,1,1,0.6), vec4f(1,0.6,0,0), vec4f(0,0,1,0),                    // 2
@@ -288,7 +301,7 @@ var<private> SEG: array<vec4f, 49> = array<vec4f, 49>(
   vec4f(1,1,0,1), vec4f(0,1,0,0), vec4f(0,0,1,0),                                        // C
   vec4f(0,0,0,1), vec4f(0,1,1,1), vec4f(1,1,1,0.5), vec4f(1,0.5,0,0.5), vec4f(0.35,0.5,1,0)    // R
 );
-var<private> GLY: array<vec2u, 13> = array<vec2u, 13>(
+const GLY = array<vec2u, 13>(
   vec2u(0,4), vec2u(4,2), vec2u(6,4), vec2u(10,4), vec2u(14,3), vec2u(17,5), vec2u(22,5), vec2u(27,2),
   vec2u(29,5), vec2u(34,5), vec2u(39,2), vec2u(41,3), vec2u(44,5));
 
@@ -360,7 +373,7 @@ fn endPaint(u: f32, v: f32, L: f32, hw: f32, num: f32, letter: f32, cls: f32, di
   if (cls > 1.5) {
     let inner = min(10.97, hw * 0.36);
     // (distance ft, stripes per side)
-    var tz = array<vec2f, 5>(vec2f(500.0, 3.0), vec2f(1500.0, 2.0), vec2f(2000.0, 2.0), vec2f(2500.0, 1.0), vec2f(3000.0, 1.0));
+    const tz = array<vec2f, 5>(vec2f(500.0, 3.0), vec2f(1500.0, 2.0), vec2f(2000.0, 2.0), vec2f(2500.0, 1.0), vec2f(3000.0, 1.0));
     for (var j = 0; j < 5; j++) {
       let s0 = u0 + tz[j].x * 0.3048;
       if (s0 + 22.86 > L * 0.5) { break; }

@@ -590,6 +590,24 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
   the new cost: forest_150m with the old tree set, no understory and no edge treatment is also 67 ms p50
   (236k near instances vs 377k). GPU pass timings look unreliable here (composite 43-53 ms, pass totals above the
   frame time), so the next step is a run in a focused Chrome window at 1440p with the timestamp queries checked.
+- **Status (2026-12-18, afternoon): terrain cost found and fixed; 1500 m target met, low level not yet.** Measured in
+  the app's browser pane with the pane shown and the tab focused (rAF frame times, 1280 x 800, 4x MSAA, idle):
+  - **Cause.** The terrain fragment shader cost ~28 ms at forest_150m even when it returned on its first line; a
+    pipeline with a one-line flat shader cost nothing. The runway glyph tables (`SEG`, `GLY` in world.wgsl) were
+    `var<private>` arrays, which Metal copies into every fragment thread's memory before the shader runs. Making
+    them `const` (constant memory) removed it: terrain alone 45 -> 16.7 ms (the vsync floor). The other small
+    function-scope arrays (terrain seg7 digits, tree billboard corners, water quad, touchdown-zone table) are `const`
+    now too. Rule for new WGSL: lookup tables are `const`, never `var`/`var<private>`.
+  - **Draw order.** Terrain draws last among the opaque world (after buildings and trees), so the depth test drops
+    the ground under crowns and roofs before shading: a further 36 -> 28 ms at forest_150m.
+  - **Exact skips.** Ground-material noise octaves that `oct()` already zeroes at a pixel footprint are not computed
+    there (asphalt, concrete, grass, forest floor, other): same image, less work up close.
+  - **After** (p50 / p95 ms): region_1500m 18.6 / 22.5 (54 fps, vsync-limited near 60); forest_top_1500m 18.2 / 21;
+    forest_150m 27.8 / 32.3 (36 fps; was 65 / 71); forest_150m without shadows 21 / 24; forest_canopy_60m
+    32.5 / 38.1 (31 fps); suburb_150m 23.1 / 27.4; forest_edge_8m 16.2 / 20.4; rwy_final 24.2 / 29.9.
+  - **Still open.** The 45 fps (22 ms) target at 60-300 m over forest: trees and their shadow cascades are now the
+    main cost (~7 ms of shadows at 150 m). Next: tree shadow casters by distance (impostors or none past cascade 1),
+    and cascade update rates. Not yet run at 1440p on the reference machine.
 
 ### 3.6 Seam check (validation only)
 Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so

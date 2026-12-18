@@ -171,6 +171,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       scatter = sc;
     } catch (e) { console.warn("scatter", e); }
   }
+  // Terrain last among the opaque world: its fragment shader is the costliest in the frame, and drawn after the
+  // trees and buildings the depth test rejects the ground under crowns and roofs before it is shaded (pax forest
+  // at 150 m: 36 -> 28 ms, 2026-12-18). Everything here is opaque or alpha-to-coverage, so order doesn't change
+  // the image; the jet and cockpit (setupFlight, below) still come after.
+  renderer.drawables.splice(renderer.drawables.indexOf(world), 1);
+  renderer.drawables.push(world);
 
   let hfov = 75;
   const setPreset = (p: string) => {

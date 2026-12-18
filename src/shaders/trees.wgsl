@@ -164,7 +164,7 @@ struct IVO {
   let g0 = clamp(floor(g), vec2f(0.0), vec2f(IMP_N - 2.0));
   let f = saturate(g - g0);
   let base = u32(g0.x) + u32(g0.y) * u32(IMP_N);
-  var corner = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  const corner = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
   let q = corner[vi_];
   let bb = billboardBasis(view);
   let R = vi.crown.w;
