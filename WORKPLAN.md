@@ -873,6 +873,20 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
       build read 20-40 % slower than this morning. The new shading adds a few ALU ops per pixel and no
       fetches, but this needs a quiet-machine check.
     - Fade distance by screen size rather than metres, so zoomed views keep trees.
+  - **Tree heights checked against newer lidar (2026-12-18).** You thought the trees looked tall. USGS now has
+    a 2024 delivery over pax (`MD_4County_2_D24`, LAZ only; the plan stage doesn't list it yet). One 1 km tile
+    over the test forest (7,610 trees), CHM at 0.5 m, highest return within 1.5 m of each tree:
+    | | records minus that lidar (median) | RMS |
+    |---|---|---|
+    | 2014 lidar (the one we use) | -0.8 m | 2.5 m |
+    | 2024 lidar | -2.4 m | 7.1 m (crowns moved and grew in 10 years) |
+
+    Trees over 20 m grew 1-2 m since 2014; the tall stand's median is 32 m today. Rendered trees are exactly
+    their record height (model tops checked against `height_m`). So heights are right for 2014 and a little
+    short for the 2023 photo. If they still look tall, the cause is proportion, not height: forest-grown
+    models have high bare trunks, which show at forest edges and in gaps. Follow-ups: read LAZ-only projects
+    so pax uses the 2024 lidar (also fixes the marsh that died back after 2014); crown base by stand position
+    (edge trees keep low branches).
   - Next: the climb video and frame time, then crown outlines from the watershed polygons if the ellipses aren't
     enough.
 
@@ -972,11 +986,39 @@ type, with numbers where they can be measured.
   smeared car shadows at < 30 m.
 
 ### 6.2 Buildings
-- **Do**: wall/roof style from region (ecoregion + density), photo roof colour on the 3D roof, the photo's
-  own roof removed under and beside 3D buildings, wall bases not buried.
-- **Validate**: `bldg_25m`, `bldg_60m`, `lex_350m` vs references.
-- **Done when**: no doubled roofs (photo roof beside 3D roof) in a 1 km² scan; facade luminance within 15%
-  of references.
+*Expanded 2026-12-18: with the trees now photo-matched, the buildings look cartoonish beside them. This gets the
+same treatment the trees got in Phases 4-5. Suggested as the next piece of work.*
+
+Why they look cartoonish today (`buildings_tiles.py`, `buildings_worker.ts`, `meshes.wgsl`):
+- shapes: footprints squared to rectangles; roofs only gable-along-the-long-axis or flat;
+- surfaces: one flat colour per wall from a fixed palette of 8, a shader-drawn window grid, no textures, normal
+  maps or weathering;
+- roofs: the photo's colour pulled into a "shingle range", so they don't match the photo from above;
+- light: no ambient occlusion where walls meet the ground or under eaves; glass doesn't reflect.
+
+- **Do**:
+  1. Shape from the lidar: fit roof planes to the nDSM, then classify each building as hip, gable, cross-gable,
+     shed or flat. Keep L and T footprints as polygons. Split attached garages, porches and multi-level flat
+     roofs by height. Use the newest lidar per tile (2024 at pax, see 4.8).
+  2. Materials: CC0 PBR sets (ambientCG) at real scale, with normal and roughness maps. Walls: vinyl siding,
+     brick, stucco, concrete block, metal panel and glass curtain. Roofs: asphalt shingle, standing-seam metal,
+     membrane and gravel. Choose by building type and region, with a little weathering: grime at the base and
+     streaks under sills.
+  3. Detail: real window frames with sky reflection and dark interiors; doors and garage doors; chimneys,
+     gutters, porches; rooftop HVAC; hangar doors at airfields. LOD0/1/2, like the trees.
+  4. Roofs from the photo: drape the 0.3 m NAIP roof onto the 3D roof (shadows taken out) so it matches the
+     ground photo from above. Remove the photo's own roof beside the 3D one (no doubled roofs). Wall bases not
+     buried.
+  5. Light: baked AO per building, contact shadow at the base, glass specular.
+- **References**: public-domain photos only, e.g. DVIDS (US military, PD) for NAS Patuxent River hangars and
+  base buildings, and HABS/HAER (Library of Congress, PD) for houses. Still no OSM, Overture or FEMA USA
+  Structures (not PD).
+- **Validate**: a review sheet per type (house, hangar, office, warehouse) at 8, 30, 150 and 400 m beside
+  reference photos; blind A/B at 150 and 400 m (`ab.html`, as for the forest); `bldg_25m`, `bldg_60m`,
+  `lex_350m`.
+- **Done when**: you pick the photo in the A/B no better than 75 % of the time; roof form matches hand labels
+  on 100 buildings ≥ 85 %; height RMS < 1 m vs the lidar; no doubled roofs in a 1 km² scan; buildings
+  < 3 ms GPU at 150 m over the suburb.
 
 ### 6.3 Fields, fences and hedgerows
 - **Do**: crop rows and tillage direction from the photo's dominant texture orientation; field edges,
