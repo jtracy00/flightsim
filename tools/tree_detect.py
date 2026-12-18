@@ -43,18 +43,65 @@ WINDOWS = (3, 5, 7, 9, 11, 13, 15, 17, 21, 25)             # max-filter sizes (c
 REC = np.dtype([("x", "<u2"), ("y", "<u2"), ("h", "u1"), ("r", "u1"), ("rn", "u1"), ("re", "u1"), ("rs", "u1"), ("rw", "u1")])
 
 
-def window_cells(h: np.ndarray) -> np.ndarray:
+# Detector settings. DEFAULT ("d", picked by eye 2026-12-17) is written to t/; the others are look-dev variants (t_<name>/, shown
+# in the sim with ?treeset=t_<name>), compared side by side on 2026-12-17.
+#   sigma   smoothing of the CHM (cells of 0.5 m)        win     local-maximum window = w0 + wk * h metres
+#   dip     merge neighbours whose dip < max(dm, df * h)  near    ... and whose tops are closer than d0 + dk * h m
+PRESETS = {
+    "a": {"sigma": 0.75, "win": (1.0, 0.10), "dip": (0.6, 0.03), "near": (0.8, 0.08), "label": "more, smaller crowns"},
+    "b": {"sigma": 1.0, "win": (1.5, 0.15), "dip": (1.0, 0.05), "near": (1.0, 0.12), "label": "balanced"},
+    "c": {"sigma": 2.0, "win": (2.0, 0.20), "dip": (2.0, 0.10), "near": (1.5, 0.20), "label": "fewer, whole crowns"},
+    # by context: closed canopy uses b, open ground (lone and yard trees) c, blended by canopy closure
+    "d": {"closed": "b", "open": "c", "label": "by context: b in forest, c in the open"},
+}
+DEFAULT = "d"
+P = PRESETS[DEFAULT]
+
+
+def use(variant: str) -> None:
+    global P
+    P = PRESETS[variant]
+
+
+def out_dir(slug: str, variant: str) -> Path:
+    return ROOT_DIR / "regions" / slug / ("t" if variant == DEFAULT else f"t_{variant}")
+
+
+def window_cells(h: np.ndarray, op=0.0) -> np.ndarray:
     """Local-maximum window width in cells for canopy height h (m): about half a crown's width, so neighbouring
     crowns in closed forest keep their own tops (Popescu's open-grown rule gave 10 m windows at 28 m height and
     a third of the crowns); over-split crowns are merged afterwards by the dip between them."""
-    w = (1.5 + 0.15 * h) / RES
+    w = (param("win", 0, op) + param("win", 1, op) * h) / RES
     return np.clip(np.round(w), 3, WINDOWS[-1])
+
+
+def openness(h: np.ndarray) -> np.ndarray:
+    """0 inside closed canopy, 1 for a tree standing in the open: canopy cover (CHM > 2 m) within ~15 m."""
+    cover = ndimage.uniform_filter((h > 2.0).astype(np.float32), 31)
+    t = np.clip((0.9 - cover) / 0.4, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def param(name: str, k: int | None, op: np.ndarray | float):
+    """A preset value, blended between the closed and open presets for a context variant."""
+    if "closed" not in P:
+        v = P[name]
+        return v if k is None else v[k]
+    a, b = PRESETS[P["closed"]][name], PRESETS[P["open"]][name]
+    if k is not None:
+        a, b = a[k], b[k]
+    return a + (b - a) * op
 
 
 def detect(h: np.ndarray) -> dict:
     """Trees in a CHM array (row 0 north, RES m cells). Returns arrays in cell coordinates."""
-    hs = ndimage.gaussian_filter(h, 1.0)
-    want = window_cells(hs)
+    op = openness(h) if "closed" in P else 0.0
+    if "closed" in P:
+        s0, s1 = PRESETS[P["closed"]]["sigma"], PRESETS[P["open"]]["sigma"]
+        hs = ndimage.gaussian_filter(h, s0) * (1 - op) + ndimage.gaussian_filter(h, s1) * op
+    else:
+        hs = ndimage.gaussian_filter(h, P["sigma"])
+    want = window_cells(hs, op)
     top = np.zeros(h.shape, bool)
     for w in WINDOWS:
         sel = (want <= w) & (want > (WINDOWS[WINDOWS.index(w) - 1] if w != WINDOWS[0] else 0))
@@ -76,7 +123,8 @@ def detect(h: np.ndarray) -> dict:
     mk[ground & (mk == 0)] = n + 1
     ws = ndimage.watershed_ift(inv, mk)
     ws[ws == n + 1] = 0
-    ws, keep = merge_shallow(ws, hs, hs[rr, cc], rr, cc)
+    opt = op[rr, cc] if isinstance(op, np.ndarray) else np.zeros(len(rr))
+    ws, keep = merge_shallow(ws, hs, hs[rr, cc], rr, cc, opt)
     rr, cc = rr[keep], cc[keep]
     top_h = np.concatenate([[0.0], hs[rr, cc]])
     ws[hs < CROWN_FRAC * top_h[ws]] = 0
@@ -88,11 +136,10 @@ def detect(h: np.ndarray) -> dict:
     return {"row": rr, "col": cc, "h": hs[rr, cc], "labels": ws, "n": nn, "rough": np.nan_to_num(rmed, nan=0.0)}
 
 
-DIP_M, DIP_FRAC = 1.0, 0.05
-MERGE_D0, MERGE_DK = 1.0, 0.12                 # merge only tops closer than 1 + 0.12 h metres
 
 
-def merge_shallow(ws: np.ndarray, hs: np.ndarray, top: np.ndarray, rr: np.ndarray, cc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def merge_shallow(ws: np.ndarray, hs: np.ndarray, top: np.ndarray, rr: np.ndarray, cc: np.ndarray,
+                  opt: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Merge neighbouring crowns whose boundary is barely lower than the smaller top (two branches of one crown,
     not two trees): dip = smaller top - highest saddle on the shared boundary < max(DIP_M, DIP_FRAC x top), and
     the tops closer than MERGE_D(h) (closed-canopy neighbours also meet with shallow dips, but further apart).
@@ -128,7 +175,8 @@ def merge_shallow(ws: np.ndarray, hs: np.ndarray, top: np.ndarray, rr: np.ndarra
             continue
         lo = min(t[ra], t[rb])
         dist = math.hypot(float(rr[a - 1] - rr[b - 1]), float(cc[a - 1] - cc[b - 1])) * RES
-        if lo - x < max(DIP_M, DIP_FRAC * lo) and dist < MERGE_D0 + MERGE_DK * lo:
+        o = float(max(opt[a - 1], opt[b - 1]))
+        if lo - x < max(param("dip", 0, o), param("dip", 1, o) * lo) and dist < param("near", 0, o) + param("near", 1, o) * lo:
             if t[ra] >= t[rb]:
                 parent[rb] = ra
             else:
@@ -210,7 +258,8 @@ def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     return ndimage.uniform_filter(np.nan_to_num(out, nan=1.0), 3)
 
 
-def run_tile(slug: str, key: str) -> tuple[str, int, float]:
+def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, float]:
+    use(variant)
     t = time.time()
     lid = ROOT_DIR / "cache" / slug / "lidar"
     i, j = map(int, key.split("_"))
@@ -249,7 +298,7 @@ def run_tile(slug: str, key: str) -> tuple[str, int, float]:
     rec["h"] = np.clip(np.round(d["h"][keep] / 0.25), 0, 255)
     for f, c in zip(("r", "rn", "re", "rs", "rw"), cr[keep].T):
         rec[f] = np.clip(np.round(c / 0.1), 1, 255)
-    out = ROOT_DIR / "regions" / slug / "t"
+    out = out_dir(slug, variant)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / f"{key}.bin", "wb") as f:
         f.write(np.uint32(len(rec)).tobytes())
@@ -257,8 +306,8 @@ def run_tile(slug: str, key: str) -> tuple[str, int, float]:
     return key, len(rec), time.time() - t
 
 
-def load(slug: str, key: str) -> np.ndarray:
-    b = (ROOT_DIR / "regions" / slug / "t" / f"{key}.bin").read_bytes()
+def load(slug: str, key: str, variant: str = DEFAULT) -> np.ndarray:
+    b = (out_dir(slug, variant) / f"{key}.bin").read_bytes()
     n = int(np.frombuffer(b[:4], "<u4")[0])
     return np.frombuffer(b[4:], REC, count=n)
 
@@ -317,6 +366,7 @@ def main() -> None:
     ap.add_argument("--only")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--score", action="store_true")
+    ap.add_argument("--variant", default=DEFAULT, choices=sorted(PRESETS))
     a = ap.parse_args()
     if a.score:
         print(json.dumps(score(a.slug), indent=1))
@@ -326,11 +376,11 @@ def main() -> None:
     t0, total = time.time(), 0
     counts = {}
     with ProcessPoolExecutor(a.jobs) as ex:
-        for k, n, dt in ex.map(run_tile, [a.slug] * len(keys), keys):
+        for k, n, dt in ex.map(run_tile, [a.slug] * len(keys), keys, [a.variant] * len(keys)):
             total += n
             counts[k] = n
             print(f"  {k}: {n} trees ({dt:.0f} s)", flush=True)
-    if not a.only:                                  # a partial run leaves the manifest to the full one
+    if not a.only and a.variant == DEFAULT:             # partial runs and variants leave the manifest alone
         import region
         tiles = {k: v for k, v in sorted(counts.items()) if v}
         for k, v in counts.items():

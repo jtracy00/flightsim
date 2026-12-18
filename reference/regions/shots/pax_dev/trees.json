@@ -1,0 +1,139 @@
+{
+ "version": 1,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 10.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "world": "pax_dev",
+ "set": "trees",
+ "centre": [
+  0,
+  0
+ ],
+ "radius_m": 3000,
+ "source": "hand-placed on the three label patches (tree detector variants, 2026-12-17)",
+ "shots": {
+  "dense_150m": {
+   "kind": "forest",
+   "at": [
+    -107,
+    -217,
+    150
+   ],
+   "look": [
+    13,
+    13,
+    0
+   ],
+   "fov": 55
+  },
+  "dense_top": {
+   "kind": "forest",
+   "at": [
+    13,
+    -12,
+    320
+   ],
+   "look": [
+    13,
+    13,
+    0
+   ],
+   "fov": 40
+  },
+  "open_150m": {
+   "kind": "forest",
+   "at": [
+    -132,
+    -342,
+    150
+   ],
+   "look": [
+    -12,
+    -112,
+    0
+   ],
+   "fov": 55
+  },
+  "open_top": {
+   "kind": "forest",
+   "at": [
+    -12,
+    -137,
+    320
+   ],
+   "look": [
+    -12,
+    -112,
+    0
+   ],
+   "fov": 40
+  },
+  "suburb_150m": {
+   "kind": "forest",
+   "at": [
+    -407,
+    183,
+    150
+   ],
+   "look": [
+    -287,
+    413,
+    0
+   ],
+   "fov": 55
+  },
+  "suburb_top": {
+   "kind": "forest",
+   "at": [
+    -287,
+    388,
+    320
+   ],
+   "look": [
+    -287,
+    413,
+    0
+   ],
+   "fov": 40
+  },
+  "open_eye": {
+   "kind": "forest_edge",
+   "at": [
+    -12,
+    -165,
+    1.7
+   ],
+   "look": [
+    -12,
+    -100,
+    7
+   ],
+   "fov": 70
+  },
+  "dense_60m": {
+   "kind": "forest",
+   "at": [
+    -47,
+    -97,
+    60
+   ],
+   "look": [
+    13,
+    13,
+    0
+   ],
+   "fov": 60
+  }
+ }
+}

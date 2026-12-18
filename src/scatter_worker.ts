@@ -7,6 +7,7 @@ export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
   treeTiles?: string[];   // level-9 tiles with lidar trees (tools/tree_detect.py, WORKPLAN 4.1)
+  treeDir?: string;       // "t", or a detector variant's folder (t_a, t_c) for look-dev
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -82,7 +83,7 @@ function lidarTrees(i9: number, j9: number): Promise<LidarTree[]> {
   if (!treeCache.has(k)) {
     if (treeCache.size > 16) treeCache.delete(treeCache.keys().next().value!);
     const S9 = cfg.root / 512, ox = -cfg.root / 2 + i9 * S9, oy = -cfg.root / 2 + j9 * S9;
-    treeCache.set(k, fetch(`${cfg.base}/t/${k}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
+    treeCache.set(k, fetch(`${cfg.base}/${cfg.treeDir ?? "t"}/${k}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
       const v = new DataView(b), n = v.getUint32(0, true), out: LidarTree[] = new Array(n);
       for (let t = 0, o = 4; t < n; t++, o += 10) {
         out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r: v.getUint8(o + 5) / 10 };

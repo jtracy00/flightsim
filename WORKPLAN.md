@@ -625,6 +625,12 @@ far. This adds a whole-region check so a new region can't regress silently.
   **Labelling page**: `npm run dev`, then http://localhost:5173/label.html. Patches are cut by
   `tools/label_patches.py <slug> [--near pax_dev]` (3 tree patches and 300 ground-cover points per region);
   labels save to `reference/labels/<slug>/` (tracked). `tree_detect.py <slug> --score` reports F1 per patch.
+  **Settings picked by eye (2026-12-17)** instead of labelling: four presets (`PRESETS` in tree_detect.py) run on
+  pax_dev, compared as crowns on the photo patches and as sim renders (`?region=pax_dev&shots=trees`,
+  `?treeset=t_<v>` for a variant): A more/smaller (130/108/86 per ha on dense/edge/suburb), B balanced (76/60/50),
+  C fewer/whole crowns (47/35/26), D = B in closed canopy blended to C where canopy within ~15 m is sparse
+  (76/56/46). **D is the default**: B's forest, and lone/yard trees no longer split. Closed-canopy density stays a
+  judgement call (crowns merge in photo and lidar alike); labels remain optional for a later check.
 
 ### 4.2 Canopy check against the lidar
 - **Do**: rasterise the placed trees (their meshes' heights) to a synthetic CHM.
