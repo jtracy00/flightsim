@@ -583,6 +583,13 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
   forest with trees on, terrain pass < 4 ms.
 - **Status (2026-12-16): not measured.** Every perf number tonight was taken with a region bake and lidar
   running, so none counts. Run `sim.perf` on an idle machine before Phase 4.
+- **Status (2026-12-18, 06:50 UTC): measured idle, targets not met.** pax, `sim.perf` (render fixed at 1280 x 800,
+  devicePixelRatio 2, in the app's browser pane, page unfocused, so frame times snap to vsync steps):
+  region_1500m p50 50 ms / p95 67 ms (20 fps); forest_top_1500m 33 / 35 ms; forest_150m 67 / 133 ms (15 fps);
+  forest_canopy_60m 67 / 133 ms; forest_edge_8m 16.7 / 18.6 ms (60 fps); suburb_150m 65 / 69 ms. The trees are not
+  the new cost: forest_150m with the old tree set, no understory and no edge treatment is also 67 ms p50
+  (236k near instances vs 377k). GPU pass timings look unreliable here (composite 43-53 ms, pass totals above the
+  frame time), so the next step is a run in a focused Chrome window at 1440p with the timestamp queries checked.
 
 ### 3.6 Seam check (validation only)
 Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so
@@ -650,7 +657,10 @@ far. This adds a whole-region check so a new region can't regress silently.
   >= 2.5 m). pax_dev now: cover 52.9 vs 56.3 % (within 5), gap r 0.89 median, 0.85 p10 (>= 0.7), height RMSE
   3.28 m at 5 m cells, 2.41 m at 10 m cells. The 5 m target is out of reach for symmetric models: the lidar
   against itself shifted 1.5 m scores 2.3-2.7 m there. Raw lidar tops instead of smoothed ones remove the -0.7 m
-  bias but not the RMSE. pax and Boulder rerun with the gap trees (numbers in the morning summary).
+  bias but not the RMSE. Rerun with the gap trees (every 4th tile): pax cover 56.8 vs 59.8 %, gap r 0.895
+  (p10 0.83), RMSE 3.38 m at 5 m, 2.29 m at 10 m: met but for the 5 m RMSE. Boulder cover 29.8 vs 35.8 % (6
+  points short), gap r 0.775 (p10 0.64), RMSE 3.6 / 2.84 m, bias -1.6 m: its open ponderosa and riparian stands
+  get the eastern models; Front Range species are the fix.
 
 ### 4.3 Species and form
 - **Do**: assign each tree a species from the region's ecoregion palette using: conifer vs broadleaf
