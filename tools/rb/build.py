@@ -222,6 +222,55 @@ def reindex_imagery(r: Region) -> dict:
     return out
 
 
+def mask_pyramid(slug: str, lo: int = 5) -> dict:
+    """Material weights at levels 9..lo, averaged from the level-10 masks on disk (WORKPLAN 4.8): the far terrain
+    needs to know where forest is to shade it as canopy, and pages coarser than level 10 had no masks. Tiles keep
+    the 258 px layout (1 px of each neighbour around 256); outside the region the weights are 0. Adds the levels
+    to the mask layer's index (the manifest is left unsealed)."""
+    from PIL import Image
+    import region as reg
+    d = reg.region_dir(slug)
+    m = reg.load(slug)
+    lay = m["layers"]["mask"]
+    t10 = lay["tiles"]["10"]
+    ij = [tuple(int(v) for v in k.split("_")) for k in t10]
+    f = 2 ** (10 - lo)
+    i0, j0 = min(i for i, _ in ij) // f * f, min(j for _, j in ij) // f * f
+    ni = (max(i for i, _ in ij) // f * f + f - i0) // f
+    nj = (max(j for _, j in ij) // f * f + f - j0) // f
+    # level 9 mosaic (128 px per level-10 tile), row 0 = north
+    W, H = ni * f * 128, nj * f * 128
+    mos = np.zeros((H, W, 4), np.uint8)
+    for (i, j) in ij:
+        a = np.asarray(Image.open(d / "m" / "10" / f"{i}_{j}.webp").convert("RGBA"), np.uint16)[1:-1, 1:-1]
+        a = ((a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2] + 2) // 4).astype(np.uint8)
+        r0, c0 = (nj * f - 1 - (j - j0)) * 128, (i - i0) * 128
+        mos[r0:r0 + 128, c0:c0 + 128] = a
+    tiles = dict(lay["tiles"])
+    n = 0
+    for L in range(9, lo - 1, -1):
+        if L < 9:
+            x = mos.astype(np.uint16)
+            mos = ((x[0::2, 0::2] + x[1::2, 0::2] + x[0::2, 1::2] + x[1::2, 1::2] + 2) // 4).astype(np.uint8)
+        pad = np.pad(mos, ((1, 1), (1, 1), (0, 0)))
+        k = 2 ** (L - lo)                       # tiles per side of the mosaic at this level
+        ti0, tj0 = i0 >> (10 - L), j0 >> (10 - L)
+        (d / "m" / str(L)).mkdir(parents=True, exist_ok=True)
+        tiles[str(L)] = {}
+        for tj in range(nj * k):
+            for ti in range(ni * k):
+                blk = pad[tj * 256:tj * 256 + 258, ti * 256:ti * 256 + 258]
+                if not blk.any():
+                    continue
+                i, j = ti0 + ti, tj0 + nj * k - 1 - tj
+                Image.fromarray(np.ascontiguousarray(blk), "RGBA").save(d / "m" / str(L) / f"{i}_{j}.webp", "WEBP", quality=85, method=4, exact=True)
+                tiles[str(L)][f"{i}_{j}"] = 1
+                n += 1
+    reg.update_layer(slug, "mask", levels=sorted(int(x) for x in tiles), tiles=tiles,
+                     **{k: v for k, v in lay.items() if k not in ("dir", "ext", "levels", "tiles")})
+    return {"tiles": n, "levels": [lo, 9]}
+
+
 def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
     import multiprocessing as mp
     import region as reg
@@ -277,6 +326,7 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
             tiles.setdefault(L, {}).update(tt)
         extra = {"channels": ["asphalt", "concrete", "grass", "forest_floor"]} if name == "mask" else {}
         reg.update_layer(r.slug, name, levels=sorted(int(x) for x in tiles), tiles=tiles, **extra)
+    mask_pyramid(r.slug)
     return {"blocks": len(blocks), "naip_cover_in_blocks": round(float(np.mean(cov)), 4), "gains": {k: an[k] for k in ("pairs", "overlap_log_diff_before", "overlap_log_diff_after")},
             "seconds": round(time.time() - t)}
 

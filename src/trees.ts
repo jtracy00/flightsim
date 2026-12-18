@@ -35,8 +35,10 @@ export class Trees implements Drawable {
   fade: [number, number] = [0, 0];
   /** shadow cascades this set casts into (the photo already carries the far trees' shadows) */
   shadowCascades = 3;
-  /** brightness of the impostor LOD only (set before load) */
-  impostorGain = 1;   // crown radius / half-screen height: mesh LOD0 > LOD1 > impostor > culled
+  /** foliage brightness per LOD (mesh LOD0, mesh LOD1, impostor): the simpler LODs lack the full mesh's
+   *  self-shadowing and read brighter at the same tint. setLodGain() applies a change to a loaded set. */
+  lodGain: [number, number, number] = [1, 1, 1];
+  private drawInfo?: Uint32Array;
   visible = true;
   private instBuf!: GPUBuffer;
   private visBuf!: GPUBuffer;
@@ -266,6 +268,17 @@ export class Trees implements Drawable {
     depth.destroy();
   }
 
+  setLodGain(g: [number, number, number]) {
+    this.lodGain = g;
+    const di = this.drawInfo;
+    if (!di) return;
+    const f = new Float32Array(di.buffer);
+    for (let p = 0; p < PASSES; p++) for (let k = 0; k < this.nDraw; k++) {
+      f[((p * this.nDraw + k) * SLOT) / 4 + 2] = g[k === this.nDraw - 1 ? 2 : k & 1];
+    }
+    this.device.queue.writeBuffer(this.drawBuf, 0, di);
+  }
+
   /** Culling outputs, indirect args and pipelines for this instance set. */
   private buildDraws(frameLayout: GPUBindGroupLayout) {
     const d = this.device, A = this.assets, nv = this.nv;
@@ -284,11 +297,12 @@ export class Trees implements Drawable {
       const mesh = imp ? A.quad : A.meshes[k];
       args.set([mesh.count, 0, mesh.firstIndex, mesh.baseVertex, 0], (p * this.nDraw + k) * 5);
       drawInfo.set([p * this.stride + (imp ? 0 : meshBase[k]), imp ? 0 : k >> 1], ((p * this.nDraw + k) * SLOT) / 4);
-      new Float32Array(drawInfo.buffer).set([imp ? this.impostorGain : 1], ((p * this.nDraw + k) * SLOT) / 4 + 2);
+      new Float32Array(drawInfo.buffer).set([this.lodGain[imp ? 2 : k & 1]], ((p * this.nDraw + k) * SLOT) / 4 + 2);
     }
     this.argsTemplate = buffer(d, args, GPUBufferUsage.COPY_SRC);
     this.argsBuf = d.createBuffer({ size: args.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     this.drawBuf = buffer(d, drawInfo, GPUBufferUsage.UNIFORM);
+    this.drawInfo = drawInfo;
     const baseBuf = buffer(d, meshBase, GPUBufferUsage.STORAGE);
 
     const cmod = shader(d, cullWGSL, "tree_cull.wgsl");

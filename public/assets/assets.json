@@ -1,7 +1,7 @@
 {
  "version": 1,
- "sealed_at": "2026-12-18T01:16:46-0500",
- "tools_rev": "2e9f051+dirty-tools",
+ "sealed_at": "2026-12-18T11:28:20-0500",
+ "tools_rev": "76598bc+dirty-tools",
  "sets": {
   "trees": "tools/make_trees.py (procedural, no outside data)",
   "ground": "tools/ground_textures.py from ambientCG Asphalt031, Concrete034, Grass004, Ground078, Ground037 (CC0)"
@@ -88,8 +88,8 @@
   "trees/tree_pine_a_lod2.glb": "75f678c68988fc33f8e1df78a22eea9faf8e68c8ad6454ebd7893431a612fbef",
   "trees/tree_pine_b_lod1.glb": "120269afc9f49810f6698473b521e21dbddd406aceea4413b47b6be20e039ce9",
   "trees/tree_pine_b_lod2.glb": "7aa137e6d1df6ac76e9dfb264255d992ddd80d2242fc91aa5b407cde546117e8",
-  "trees/trees.json": "a7441a10a6fb6ee291736ca221eb39792b1158757af805dceed8e6408f68bfac",
-  "trees/trees_blender.json": "0c05ff0ddfc8cff77123305488e83b42610f08c37e63eb463b9a101cd22c4676",
+  "trees/trees.json": "4146dce9384ba2ef3d202cacb1ce85ef535ee9a0303da495cbb86cf9971688ee",
+  "trees/trees_blender.json": "e745316f4b6ccaf5d85b45a5af378e8fc8452739f4ea36fe6c7971b3085825a9",
   "trees/tulip_poplar_forest_0_lod1.glb": "5e9c4af477aa29376582acbbb927840bac980bcfda0cd6314fa7769cd1f520dc",
   "trees/tulip_poplar_forest_0_lod2.glb": "1552983a6a744ab38ff906906386b78bbecb6a0db5255824402e66dfd9ebdb3a",
   "trees/tulip_poplar_forest_1_lod1.glb": "cbadbfd3ffe70c7e804a1360728ba60bc06173a828fb1f73c72e2ba1c4e39137",

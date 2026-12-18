@@ -404,6 +404,7 @@ def main() -> None:
     v = sub.add_parser("verify"); v.add_argument("slug"); v.add_argument("--quick", action="store_true", help="skip per-file hashing")
     mg = sub.add_parser("migrate"); mg.add_argument("src"); mg.add_argument("slug")
     sub.add_parser("seal-assets")
+    mp_ = sub.add_parser("mask-pyramid", help="material weights at levels 9..5 from the level-10 masks (4.8)"); mp_.add_argument("slug")
     pl = sub.add_parser("plan", help="what data exists for a region in tools/regions.json, and the build cost")
     pl.add_argument("slugs", nargs="+", help="region slugs, or 'all'")
     b = sub.add_parser("build", help="plan -> fetch -> bake -> verify; resumable")
@@ -430,6 +431,12 @@ def main() -> None:
     if a.cmd == "build":
         from rb import build as rbbuild
         rbbuild.build(rbspec.load(a.slug), [x for x in a.stages.split(",") if x], [x for x in a.force.split(",") if x])
+        return
+    if a.cmd == "mask-pyramid":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rb import build as rbbuild
+        print(rbbuild.mask_pyramid(a.slug))
+        seal(a.slug)
         return
     if a.cmd == "info":
         info(a.slug)

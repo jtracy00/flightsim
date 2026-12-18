@@ -424,6 +424,9 @@ fn runways(pw: vec2f, fw: f32) -> RwyHit {
 
 struct FOut { @location(0) c: vec4f };
 
+const CAN_C0 = vec3f(-0.19, 0.024, -0.185);
+const CAN_C1 = vec3f(0.376, 0.277, 0.159);
+const CAN_C2 = vec3f(0.251, 0.192, 0.058);
 @fragment
 fn fs(i: VOut) -> FOut {
   // the ring's own imagery, blended toward the parent level's toward its outer edge, so the sharpness step at
@@ -484,7 +487,16 @@ fn fs(i: VOut) -> FOut {
     alb *= 1.0 + d * oct(0.6, fw);
   }
   let sh = shadowAt(i.world, n);
-  let land = shade(alb, n, V, i.world, rough, 0.03, sh);
+  var land = shade(alb, n, V, i.world, rough, 0.03, sh);
+  // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
+  // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
+  // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one
+  // forest (14 views, pax) so the hand-over from trees to ground doesn't step: ln K = C0 + C1 cos(phase) + C2 (1 - mu)
+  let fcan = mw.a * i.hasMat * smoothstep(800.0, 2000.0, length(i.rel));
+  if (fcan > 0.001) {
+    let K = exp(CAN_C0 + CAN_C1 * dot(V, F.sunDir) + CAN_C2 * (1.0 - V.z));
+    land = mix(land, land * K, fcan);
+  }
   var col = land;
   let wmask = smoothstep(0.35, 0.75, c.a);
   if (wmask > 0.0) {

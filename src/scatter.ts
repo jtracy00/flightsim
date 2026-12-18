@@ -80,7 +80,9 @@ export class Scatter implements Drawable {
     const meta = { trees: { count: 0, stride_floats: 12, fields: [], variants } } as unknown as Meta;
     if (share && share.vars.map((v) => v.name).join() !== variants.map((v) => v.name).join()) throw new Error("scatter: variant lists differ");
     this.trees = new Trees(this.device, meta, { capacity: NEAR_SLOTS * NEAR_CAP + FAR_SLOTS * FAR_CAP, share });
-    this.trees.impostorGain = 1.5;   // overhead closed canopy vs the photo (eye-level meshes stay as calibrated)
+    // simpler LODs read brighter than the full mesh at the same tint (fewer cards, less self-shadow): LOD1 1.33-1.66x
+    // and impostors 1.0-1.2x LOD0 over pax forest from 150 m oblique to 400 m straight down (4.8, 2026-12-18)
+    this.trees.lodGain = [1, 0.7, 0.88];
     await this.trees.load(null, frameLayout, frameGroup);
     this.trees.fade = [FAR_M - 1500, FAR_M - 150];
     // cheaper than the hero set: meshes only when big on screen, sub-2-px crowns dropped, near shadows only

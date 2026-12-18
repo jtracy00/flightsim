@@ -792,8 +792,8 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
   the transition band in a slow climb video.
 - **Done when**: 4.7's criteria at 400 and 1500 m; no visible band where instances stop (frame ΔE < 2 in the
   climb video); no round or evenly spaced crowns in a 1 km² scan.
-- **Status (2026-12-18): crowns and colour done; the far canopy (instances stop, canopy shading, cross-fade) not
-  started.**
+- **Status (2026-12-18): crowns, colour and the far-canopy brightness match done; not done: the climb video
+  check and frame time (the machine was busy indexing when measured).**
   - Crowns are the ellipse of each lidar segment's N/E/S/W extents (stretch up to 1.35:1). Each is centred on
     the segment rather than the top, shifted at most half its radius. Meshes and impostors are stretched in world
     space; the cull sphere holds the long axis. Round discs are gone and neighbours interlock.
@@ -808,8 +808,8 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
 
     Result: spread 0.21 → 0.18, pale crowns 7 % → 1.8 %. The rest is lighting: crowns are lit as smooth balls
     where the photo's have dark self-shadowed holes (5.6 crown self-shadowing).
-  - Seen at 60 and 150 m (before and after): scattered orange-yellow crowns, which read as autumn in a July
-    scene. Not caused by today's change; still open.
+  - Seen at 60 and 150 m: scattered orange-yellow crowns, which read as autumn in a July scene. Fixed in round 2
+    of the colour work below (one leaf hue).
   - Found: young dense pine stands (pax's plantation, ~7 m tall) get ~23 trees/ha from the detector, as tops can't
     be separated at 0.5 m. They show as bare photo with a soft blotchy layer. They need a fill from the CHM where
     canopy is detected but tops are sparse.
@@ -840,9 +840,41 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
     - Ruled out: per-tree hue as the brightness cause, leaf translucency, and transparent-texel bleed (small).
     - Round-2 pairs: `ab.html?tag=t49_leaf`. 1500 m crown size is now +19 % (limit 20 %); the far canopy
       will change that view.
-  - Next: the far canopy (stop instances past a few pixels per tree, shade the photo as canopy with view and sun
-    dependence, dithered cross-fade, check the climb video), then crown outlines from the watershed polygons if
-    the ellipses aren't enough.
+  - **Far canopy.** Trees already thin out past 2 km and fade away (dithered) by 4 km, where a crown is ~2-3 px
+    wide at a 60° field of view. Past that the photo is the forest. At the hand-over the trees were far brighter
+    and greener than the photo ground (region_1500m: ΔE 16-20 at 2-3 km). Three causes, all fixed:
+    1. Far trees were too bright. The full mesh (LOD0) from above matches the photo's forest (G 0.107 vs the
+       ground's 0.093 at 400 m). The simpler LODs read brighter at the same tint: LOD1 1.33-1.66x, impostors
+       1.0-1.2x. The main canopy at 400 m is LOD1, not impostors. Per-LOD foliage gains `lodGain`
+       [1, 0.7, 0.88] (scatter.ts). The old `impostorGain` 1.5 is gone.
+    2. From high up, the shadow map's texels grow to metres, and trees cast only into the first two cascades.
+       Crowns lost their dark insides: LOD0 at 1500 m was 1.8x the photo. Foliage now gets a fixed share of
+       sunlight (0.5) as texels grow from 0.3 to 2 m (`canopyShadow`, trees.wgsl).
+    3. The photo is taken straight down, so the ground forest had no view or sun dependence. The terrain now
+       shades forest (mask channel 4) with ln K = C0 + C1 cos(phase) + C2 (1 - mu) per channel, fading in from
+       0.8-2 km. It was fitted to the trees over one forest from 14 views (4 heights x 4 sun-relative directions;
+       fit error ≤ 11 %): x1.5 with the sun behind the viewer down to x0.7 looking toward it, at a low angle.
+       The masks stopped at level 10 (640 m pages), so far pages had no forest weight. `tools/region.py
+       mask-pyramid` now averages them down to level 5 (390 tiles, 12 MB for pax); the imagery bake runs it too.
+
+    Results (pax, photo sun for nadir shots):
+    | | before | after |
+    |---|---|---|
+    | trees vs ground, region_1500m 2-2.5 km (ΔE) | 20.2 | 1.6 |
+    | same, 2.5-3 km | 16.0 | 1.5 |
+    | 14-view probe, trees / ground (G) | 0.89-2.7 | 0.89-1.15 (one view at 0.71, half water) |
+    | forest_top_400m: gap / crown / rg | +0.027 / -0.026 / -0.001 | +0.027 / -0.084 / +0.001, pass |
+    | forest_top_1500m: crown | +0.193 | +0.135, pass |
+    | luma CV, 400 / 1500 m (photo 0.085 / 0.199) | 0.147 / 0.181 | 0.142 / 0.146 |
+
+    Not done:
+    - The climb video check (ΔE < 2 frame to frame).
+    - Frame time. Spotlight and a system download used ~150 % CPU and the GPU while measuring, so even the old
+      build read 20-40 % slower than this morning. The new shading adds a few ALU ops per pixel and no
+      fetches, but this needs a quiet-machine check.
+    - Fade distance by screen size rather than metres, so zoomed views keep trees.
+  - Next: the climb video and frame time, then crown outlines from the watershed polygons if the ellipses aren't
+    enough.
 
 ## Phase 5: Realistic tree assets built in Blender
 

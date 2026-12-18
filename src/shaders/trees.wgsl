@@ -2,7 +2,7 @@
 // Prepended: frame, atmo_common, render_common.
 
 struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z
-struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: impostor brightness
+struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: foliage brightness of this LOD
 
 @group(1) @binding(0) var<storage, read> inst: array<vec4f>;
 @group(1) @binding(1) var<storage, read> visible: array<u32>;
@@ -32,6 +32,20 @@ fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f
 // Sparse sprays (red maple, sweetgum) show much of their red-brown stems, which averaged from 60-150 m away into
 // yellow-olive crowns (R/G 0.94 and 1.01 rendered vs 0.80 for the rest, pax); per-species gains can't fix a mix
 // that changes with distance. LEAF_HUE: the mean linear leaf colour of the tree atlases over its luma.
+// Sunlight reaching foliage when the shadow map is too coarse to resolve it. Leaf-clump and crown-to-crown
+// shadows need texels of a few tens of cm; from high up the first cascade's texels grow to metres, and past the
+// trees' own cascades (shadowCascades) trees cast nothing, so a closed canopy lost its dark interior and read up
+// to 1.8x the photo's forest from 1500 m (4.8, pax). Fades in over that loss: CANOPY_VIS is the share of sun
+// the fine map leaves on canopy foliage, calibrated from 400 m nadir (fine map) against 1500 m.
+const CANOPY_VIS: f32 = 0.5;
+fn canopyShadow(world: vec3f, n: vec3f) -> f32 {
+  let s = shadowAt(world, n);
+  let d = dot(world - F.camPos, F.camFwd);
+  var c = 0u;
+  if (d > F.cascadeSplits.x) { c = 1u; }
+  let tx = select(F.cascadeTexel[c], 100.0, d > F.cascadeSplits.y);
+  return s * mix(1.0, CANOPY_VIS, smoothstep(0.3, 2.0, tx));
+}
 const LEAF_HUE = vec3f(0.72, 1.146, 0.388);
 fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))) * LEAF_HUE, tc, 0.3); }
 // per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
@@ -91,7 +105,7 @@ struct MVO {
   let nr = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
   o.nrm = normalize(vec3f(nr.xy / an, nr.z));
   o.uv = uv;
-  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN;
+  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * D.gain;
   o.ao = crownAO(p, vi);
   o.atlas = u32(vi.info.y);
   return o;
@@ -124,7 +138,7 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   else { tc = leafColour(tc); }
   let base = tc * select(i.tint, vec3f(1.0), bark) * i.ao;
   let V = normalize(F.camPos - i.world);
-  let sh = shadowAt(i.world, normalize(i.nrm));
+  let sh = canopyShadow(i.world, normalize(i.nrm));
   var o: FOut;
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
@@ -230,7 +244,7 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   // the floor: light scattered between crowns and leaves fills a real canopy's shade. From straight above the
   // render's crown-to-crown brightness spread was twice the photo's (luma CV 0.18 vs 0.085 at 400 m, pax) with
   // full-depth shade; a floor of 0.5 overshot at 1500 m (4.8)
-  let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * shadowAt(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
+  let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * canopyShadow(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
   var o: FOut;
   o.c = vec4f(foliage(base, n, V, i.world, sh), a);
   return o;
