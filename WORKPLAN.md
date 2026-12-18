@@ -27,12 +27,59 @@ against photos like the trees.
 3. Compact region format, then terrain rendering at full resolution
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
+5B. Buildings: every roof shape, suburb to downtown (**next**; added 2026-12-18)
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
 7. Acceptance across biomes and conditions
 8. Packaging and machine-to-machine
 9. Visuals/physics split (design now, build later)
 10. Order, effort and risks
+
+---
+
+## Open threads (read this first in a new session)
+Loose ends, so none gets lost between sessions. Each points to where the detail lives. Strike items when done.
+
+**Repo and working state**
+- Not pushed: the WORKPLAN commits after `e41ab35` (tree-height check, buildings phase, this list). Push when you
+  say so, or when Phase 4 or 5B completes.
+- Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
+  `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`. Also left uncommitted:
+  `reference/labels/pax/ab_t47_base.json` (your single pick on the old pairs).
+- `cache/lidar_check_2024/` holds two 2024 USGS LAZ tiles over the pax test forest (111 MB, git-ignored), and
+  `18suh770340.chm.tif` built from the first. Keep them for the 5B.2 lidar work or delete them.
+
+**Forest (Phase 4 and 5), not finished**
+- 4.8: the slow-climb video check (frame ΔE < 2 where trees hand over to the ground) and frame time after the far
+  canopy. Measure on a quiet machine: on 2026-12-18 Spotlight (`mds`) and `mobileassetd` used ~150 % CPU and
+  inflated even GPU timings. Last good numbers: forest_150m 24.9-25.1 ms, forest_canopy_60m 26.8 ms,
+  region_1500m 18.5 ms (rAF, 1280 x 800).
+- 4.8: tree fade by screen size instead of metres (a zoomed view keeps trees); fade is FAR_M - 1500 to FAR_M - 150.
+- 4.8: `lodGain` [1, 0.7, 0.88] is a compromise. Straight down, LOD1 wants ~0.6; at 150 m oblique, ~0.8.
+- 4.8: the far-canopy fit (`CAN_C0..C2`, world.wgsl) is fitted on pax only, under a 34° sun. Check it on Boulder
+  conifers and under a high sun.
+- 4.8: round-2 blind A/B not run yet: `ab.html?tag=t49_leaf`. Round 1 (`t48_tint`) failed: you picked the sim
+  in 24/24 pairs. Remaining colour gaps at 400 m: B/G 0.66 vs the photo's 0.705, luma CV 0.142 vs 0.085.
+- 4.8: the understory still takes the photo's hue without the ±6 % limit (`scatter_worker.ts`,
+  `Math.min(mixc(0), g * 1.1)`).
+- 4.8: young pine plantation at ~23 trees/ha (detector can't split tops at 0.5 m): fill from the CHM.
+- 4.8: crown outlines from watershed polygons, if the ellipses aren't enough.
+- Tree proportions: you saw the trees as tall. Heights are right (4.8, checked against 2024 lidar); the likely
+  cause is high bare trunks on forest-grown models at edges and gaps. Lower crown base for edge trees.
+- Use the newest lidar: pax has a 2024 USGS delivery (`MD_4County_2_D24`, LAZ only, ~2.4 m taller canopy, fixes
+  the marsh that died back after 2014). `lidar_tiles.py` reads only EPT, so it needs a LAZ reader. Shared with
+  5B.2.
+- 4.7: run the top-down check on Boulder.
+- Coarse mask levels 5-9 (`region.py mask-pyramid`) were added to pax, boulder and pax_dev. Not to knhk,
+  pax_north or the `_v1` archives; new builds get them automatically.
+
+**Region data, not finished**
+- 2.4 hand checks: 30 trees, 20 buildings (heights). 2.5: the 300-point mask confusion matrix.
+- 2.7 building precision/recall against 200 hand-traced footprints, the TIGER road filter and the old-lidar flag:
+  now part of 5B.2.
+- Boulder lidar: 15 of 256 tiles (resume with `region.py build boulder`).
+- `lidar_tiles.py` and `buildings_tiles.py` cap heights at 80 m (`HeightAboveGround[-1:80]`,
+  `nd > 80`). Fine for pax, but it cuts every tower in Manhattan. Fix in 5B.2.
 
 ---
 
@@ -50,7 +97,7 @@ against photos like the trees.
   | R2 | a Front Range site near Boulder, CO | mountains, conifers, steep 1 m DEM |
   | R3 | a central Iowa farm county | fields, shelterbelts, flat, sparse trees |
   | R4 | Luke AFB / west Phoenix, AZ | desert, urban grid, palms, little lidar canopy |
-  | R5 | a dense downtown (e.g. Baltimore) | tall buildings, street canyons |
+  | R5 | Lower Manhattan, NY (changed 2026-12-18 from "e.g. Baltimore") | towers, setbacks, street canyons, water towers; the buildings test (5B) |
 - **Reference machine**: the 8 GB M1 MacBook Air (GOALS.md). All performance targets are measured there,
   with the window in front (background tabs throttle).
 - **Licences**: public domain (USGS, USDA, FAA, Census, EPA) or CC0 (ambientCG, Poly Haven) only.
@@ -972,6 +1019,148 @@ after 3.0, in parallel with Phase 4 (it needs no region data).
 
 ---
 
+## Phase 5B: Buildings: every roof shape, suburb to downtown
+*Added 2026-12-18. **Next** after this session's tree work.* The trees now match the photo; the buildings look
+cartoonish beside them. This phase gives buildings the trees' treatment: real data first, then assets and
+shading, checked against public-domain photos with numbers and a blind A/B. Tested in two places: **R1 pax**
+(houses, base buildings and hangars, the Lexington Park commercial strip) and **R5 Lower Manhattan** (towers,
+setbacks, street canyons). Public domain / CC0 only, as everywhere.
+
+What exists (2026-12-18):
+- `tools/buildings_tiles.py` writes one record per building: kind (house or commercial), eave and ridge height,
+  pitched flag, NAIP roof colour, seed, and a shape. The shape is a rectangle, or a polygon when it isn't
+  rectangular enough. pax: 12,722 buildings.
+- `src/buildings_worker.ts` builds the geometry at runtime: walls with window-bay UVs, gable roofs along the long
+  axis with 0.4 m overhangs, flat roofs with parapets and a few rooftop units. `src/shaders/meshes.wgsl` shades
+  them.
+
+Why they look cartoonish:
+- shapes: footprints squared to rectangles, only two roof forms, no building parts (podium, tower, garage,
+  porch);
+- walls: one flat colour from a palette of 8, a shader-drawn window grid, no texture, normal maps, depth or
+  reflections;
+- roofs: the photo's colour pulled into a "shingle range", so they don't match the photo from above;
+- light: no occlusion where walls meet the ground, under eaves or in street canyons.
+
+### 5B.0 What others do (short survey first, as 5.0 did for trees)
+- **Do**: note how others build roofs and buildings from lidar and footprints, and what they ship:
+  - 3DBAG / roofer (LoD2.2 roof planes from lidar, the Netherlands);
+  - CityGML LoD2 reconstructions;
+  - Microsoft Flight Simulator's procedural buildings outside photogrammetry cities;
+  - X-Plane autogen and facades;
+  - procedural rule systems (CityEngine-style).
+
+  Licences: a build-time tool's licence doesn't reach the shipped data, but record it anyway.
+- **Done when**: a page of notes with the chosen method per step below.
+
+### 5B.1 Test regions, shots and references
+- **Do**:
+  - Build R5 as a region: about 3 km radius centred near Lower Manhattan (40.708, -74.011), with Jersey City
+    and Brooklyn waterfronts in view. Run the plan stage first; it decides the data.
+    - USGS lidar is `NY_CMPG_2013` (2013, misses everything since, e.g. Hudson Yards).
+    - Newer: the 2017 NYC topobathymetric lidar and NYC's building footprints with heights. **Check their
+      licences first; ask you before using anything that isn't public domain.**
+    - NAIP NY and TIGER as for pax.
+  - Shot sets per region:
+    - pax: house 8 m and 30 m, suburb 150 m, hangar 30 m, base 400 m;
+    - NYC: street 2 m, street canyon 30 m, rooftop 150 m, nadir 400 m, skyline oblique 1500 m.
+  - Reference photos, public domain only, with the ledger (photos git-ignored):
+    - DVIDS (US military) for NAS Patuxent River;
+    - HABS/HAER and other Library of Congress PD collections, and NARA, for houses and Manhattan;
+    - Wikimedia only when the file itself is PD or CC0.
+- **Done when**: R5 is built and sealed; both shot sets exist; 10+ references per building type.
+
+### 5B.2 Footprints, parts and heights
+- **Do**:
+  - Lift the 80 m height cap in `lidar_tiles.py` and `buildings_tiles.py` (One WTC is 541 m including its
+    spire).
+  - Read LAZ-only lidar projects and take the newest per tile (pax 2024, see Open threads).
+  - Footprints from the nDSM at 0.5 m as polygons regularised to right angles, not forced rectangles.
+  - Courtyards as holes.
+  - Party walls: rowhouses and city blocks share walls, so split a block into buildings by height and roof
+    breaks.
+  - Building parts by height jumps: podium and tower, setbacks, attached garage, porch.
+  - Carry over from 2.7: the TIGER road filter, the old-lidar flag, and precision/recall against 200
+    hand-traced footprints per region.
+- **Done when**: precision ≥ 0.9, recall ≥ 0.85, median IoU ≥ 0.75 (pax and NYC); part heights within 1 m RMS of
+  the lidar; no tower clipped.
+
+### 5B.3 Roof shapes from the lidar
+- **Do**:
+  - Fit roof planes to the lidar points of each building part (region growing or RANSAC, from points rather
+    than the raster where density allows), then build the plane adjacency graph.
+  - Classify, with a straight-skeleton fallback: flat, shed, gable, hip, half-hip, gambrel, mansard, pyramid,
+    cross-gable and cross-hip (L, T, U plans), dormers, barrel and arched (pax's hangars), sawtooth
+    (industrial), domes, stepped setbacks, spires and crowns.
+  - Watertight roof meshes from plane intersections.
+  - Rooftop objects from what stands above the fitted planes: parapets, HVAC, elevator bulkheads, mechanical
+    penthouses, NYC water towers, skylights, solar panels, chimneys.
+- **Validate**: hand labels of roof form on 100 pax and 100 NYC buildings; roof surface vs lidar.
+- **Done when**: roof form ≥ 85 % right; roof surface RMS < 0.5 m on houses; ridge height within 0.5 m.
+
+### 5B.4 Walls, windows and materials (the side view)
+- **Do**:
+  - CC0 PBR materials (ambientCG, Poly Haven) at real scale, with normal and roughness maps.
+    - Walls: vinyl siding, brick in several bonds and colours, stucco, block, metal panel, precast,
+      limestone, glass curtain wall.
+    - Roofs: asphalt shingle, standing seam, membrane, gravel ballast, slate, clay tile, corrugated metal.
+  - Building type from size, height, shape, roof form and land use: house, rowhouse, small commercial, office,
+    tower, warehouse, hangar, church, school. NAIP can't see walls, so wall colour and material come from
+    per-type distributions for the region, kept plausible against the references.
+  - Windows at real floor heights (3.0-4.2 m by type):
+    - LOD0: real frames, recess depth and sills;
+    - glass: sky and surroundings reflection with Fresnel, interiors by parallax interior mapping;
+    - curtain walls: mullions and slightly uneven panels, so reflections wobble like the real thing.
+  - Street level: storefronts, doors, garage doors, awnings; houses get porches, chimneys, gutters and
+    downspouts.
+  - A Blender kit of parts (windows, doors, HVAC, water towers), built like the trees (Phase 5 pipeline).
+  - Weathering: grime at the base and under sills, roof staining.
+- **Done when**: facade luminance and colour within 15 % of the references per type; review sheets at 8 and
+  30 m signed off by you.
+
+### 5B.5 The view from above
+- **Do**:
+  - Roof colour from the photo: drape the 0.3 m NAIP roof onto the 3D roof, shift it for lean, and take out
+    the photo's shadows.
+  - No doubled roofs: remove the photo's own roof beside the 3D one.
+  - **NAIP is not a true ortho**: tall buildings lean away from the camera, by tens of metres in Manhattan.
+    The photo shows their facades and deep shadows on the streets. Where 3D buildings stand, the ground is
+    rebuilt:
+    - streets, sidewalks and plazas from TIGER and the masks, as materials;
+    - the photo kept only for low-frequency colour;
+    - no photo shadows under the sim's own.
+- **Done when**: no doubled roofs or leaning photo facades in a 1 km² scan of each region; roof ΔE vs the photo
+  < 5 at 400 m nadir.
+
+### 5B.6 Light in streets and canyons
+- **Do**:
+  - Ambient occlusion per building (baked) and at contact with the ground.
+  - Sky visibility in street canyons: today's ambient light is unoccluded, so canyons look too bright.
+  - Long tower shadows: check the cascade reach (now up to 16 km).
+  - Bounce light from sunlit facades into shaded streets.
+- **Done when**: street-canyon luminance at 2 and 30 m within 15 % of references.
+
+### 5B.7 Scale and performance (Manhattan is the test)
+- **Do**:
+  - GPU culling and an LOD chain like the trees:
+    - LOD0 detailed within ~300 m;
+    - LOD1 textured shells;
+    - LOD2 merged blocks.
+  - Instanced window and rooftop modules.
+  - Hi-Z occlusion culling (canyons hide most buildings).
+  - Per-tile streaming within the 8 GB budget.
+- **Done when**, on the reference machine:
+  - ≥ 45 fps over Lower Manhattan at 300 m;
+  - buildings ≤ 3 ms GPU at 150 m over the pax suburb and ≤ 8 ms at 300 m over Manhattan;
+  - no visible LOD pop (frame ΔE < 2 in a fly-by).
+
+### 5B.8 Sign-off
+- **Validate**: blind A/B (`ab.html`, as for the forest) at 150 and 400 m nadir and at 150 m oblique, pax and
+  NYC; review sheets per building type at 8, 30, 150 and 400 m.
+- **Done when**: you pick the photo no better than 75 % of the time; 5B.2-5B.7 criteria met.
+
+---
+
 ## Phase 6: Cultural features up close
 
 These carry over the open items from GOALS.md, and treat every man-made feature the way Phase 5 treats
@@ -986,39 +1175,7 @@ type, with numbers where they can be measured.
   smeared car shadows at < 30 m.
 
 ### 6.2 Buildings
-*Expanded 2026-12-18: with the trees now photo-matched, the buildings look cartoonish beside them. This gets the
-same treatment the trees got in Phases 4-5. Suggested as the next piece of work.*
-
-Why they look cartoonish today (`buildings_tiles.py`, `buildings_worker.ts`, `meshes.wgsl`):
-- shapes: footprints squared to rectangles; roofs only gable-along-the-long-axis or flat;
-- surfaces: one flat colour per wall from a fixed palette of 8, a shader-drawn window grid, no textures, normal
-  maps or weathering;
-- roofs: the photo's colour pulled into a "shingle range", so they don't match the photo from above;
-- light: no ambient occlusion where walls meet the ground or under eaves; glass doesn't reflect.
-
-- **Do**:
-  1. Shape from the lidar: fit roof planes to the nDSM, then classify each building as hip, gable, cross-gable,
-     shed or flat. Keep L and T footprints as polygons. Split attached garages, porches and multi-level flat
-     roofs by height. Use the newest lidar per tile (2024 at pax, see 4.8).
-  2. Materials: CC0 PBR sets (ambientCG) at real scale, with normal and roughness maps. Walls: vinyl siding,
-     brick, stucco, concrete block, metal panel and glass curtain. Roofs: asphalt shingle, standing-seam metal,
-     membrane and gravel. Choose by building type and region, with a little weathering: grime at the base and
-     streaks under sills.
-  3. Detail: real window frames with sky reflection and dark interiors; doors and garage doors; chimneys,
-     gutters, porches; rooftop HVAC; hangar doors at airfields. LOD0/1/2, like the trees.
-  4. Roofs from the photo: drape the 0.3 m NAIP roof onto the 3D roof (shadows taken out) so it matches the
-     ground photo from above. Remove the photo's own roof beside the 3D one (no doubled roofs). Wall bases not
-     buried.
-  5. Light: baked AO per building, contact shadow at the base, glass specular.
-- **References**: public-domain photos only, e.g. DVIDS (US military, PD) for NAS Patuxent River hangars and
-  base buildings, and HABS/HAER (Library of Congress, PD) for houses. Still no OSM, Overture or FEMA USA
-  Structures (not PD).
-- **Validate**: a review sheet per type (house, hangar, office, warehouse) at 8, 30, 150 and 400 m beside
-  reference photos; blind A/B at 150 and 400 m (`ab.html`, as for the forest); `bldg_25m`, `bldg_60m`,
-  `lex_350m`.
-- **Done when**: you pick the photo in the A/B no better than 75 % of the time; roof form matches hand labels
-  on 100 buildings ≥ 85 %; height RMS < 1 m vs the lidar; no doubled roofs in a 1 km² scan; buildings
-  < 3 ms GPU at 150 m over the suburb.
+Moved to its own phase, **5B** (2026-12-18).
 
 ### 6.3 Fields, fences and hedgerows
 - **Do**: crop rows and tillage direction from the photo's dominant texture orientation; field edges,
@@ -1066,10 +1223,9 @@ forest: real data first, then assets checked against photos. Public domain / CC0
   marsh), R9 a sprawling Sun Belt city edge (e.g. Dallas–Fort Worth: freeways, warehouses, subdivisions).
   Swap any for your own picks.
 ### 6B.2 Urban
-- **Do**: tall buildings from lidar (heights, setbacks, roof shapes) with facade materials by type (glass,
-  brick, concrete), rooftop clutter, street-canyon shadows, street trees from the lidar, freeway interchanges
-  and elevated roads (TIGER + lidar heights). Builds on 6.2.
-- **Done when**: R5 and R9 pass 6.2's criteria; 150 m and 1500 m sheets vs photos; frame time held at
+- **Do**: tall buildings come from 5B (tested in Lower Manhattan). This item adds the rest of a city: street
+  trees from the lidar, freeway interchanges and elevated roads (TIGER + lidar heights), Sun Belt sprawl (R9).
+- **Done when**: R9 passes 5B's criteria; 150 m and 1500 m sheets vs photos; frame time held at
   ≥ 45 fps over downtown at 300 m.
 ### 6B.3 Desert and dry land
 - **Do**: ground materials for desert pavement, washes, caliche and rock outcrops (from imagery + slope);
@@ -1156,11 +1312,12 @@ attitude. The F/A-18 flight model becomes just one source.
 ### Order
 ```
 0 Harness ─> 1 Portable ─> 2 Region builder ─> 3.0 Format v2 ─┬─> 4 Trees from lidar ─┐
-                                                               ├─> 5 Blender trees ─────┼─> 6 Cultural ─> 6B More biomes ─> 7 Acceptance ─> 8 Package
+                                                               ├─> 5 Blender trees ─────┼─> 5B Buildings ─> 6 Cultural ─> 6B More biomes ─> 7 Acceptance ─> 8 Package
                                                                └─> 3.1–3.5 Rendering ───┘
 Revised 2026-12-16: 3.0 first (it changes the region format, so regions are rebuilt once), then trees are
 the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's sharp imagery.
 9.1–9.2 any time (small); 9.3 after 8.
+Revised 2026-12-18: 5B Buildings next, before the rest of Phase 6, with Phase 4's open threads alongside.
 ```
 
 ### Milestones
@@ -1181,6 +1338,7 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 | 3 | 2–4 for 3.0 (more if the own-codec experiment is adopted), 2–4 for 3.1–3.5 |
 | 4 | 3–4 |
 | 5 | 6–10 (the hardest to get to photo level) |
+| 5B | 8–12 (two regions, roof reconstruction, urban scale) |
 | 6 | 3–5 |
 | 6B | 5–8 (one or two per biome) |
 | 7 | 4–6 |
@@ -1197,6 +1355,8 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 | Download servers slow or rate-limited | long cold builds | shared source cache; alternative NAIP source (2.2) |
 | Licence creep (CC BY/ODbL data looks tempting) | can't ship freely | PD/CC0 only unless you decide otherwise, per source |
 | UTM zone edges | distorted or rejected regions | refuse at first, handle in 2.9 |
+| NYC's public-domain lidar is 2013 | newer towers missing | check the 2017 NYC lidar and NYC footprints' licences; ask before using non-PD (5B.1) |
+| NAIP leans tall buildings | photo facades and shadows on the streets | rebuild the ground under and around 3D buildings (5B.5) |
 
 ### Decisions needed from you
 1. ~~Imagery resolution default~~ Decided 2026-12-16: 0.3 m everywhere in the region; size comes from 3.0.
@@ -1213,3 +1373,5 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 6. ~~Centre snapping~~ Decided 2026-12-17: yes. New regions snap to a 1,280 m grid (`snap_m` keeps the built
    ones where they are; `snap_to` aligns with another region: pax_dev with pax). Lidar tiles are shared through
    `cache/lidar_shared/<epsg>/` by UTM corner (hard links, no extra disk), taken only when at least as dense.
+7. **Open:** newer NYC data (2017 NYC lidar, NYC building footprints with heights) if its licence turns out not
+   to be public domain (5B.1). The default is USGS 2013 only.
