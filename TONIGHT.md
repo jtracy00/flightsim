@@ -10,9 +10,10 @@ Long jobs that don't need Jay's eye. Kept current during the day; started at bed
    black gum) with the same generator (`tools/blender/trees/`: prep.py, sprays.py, atlas.py, tree.py);
    review sheets ready for the morning. Also: 4-6 individuals x 3 ages per species (today: 2 per form).
    Leaf/bark sources needed per species (ambientCG/Poly Haven CC0; add to SOURCES.md).
-3. **Blender tree fixes known today**: open-grown oak needs a forked (decurrent) trunk with heavy low limbs
-   and a crown wider than tall; LOD1 is 11-27k tris (plan says 8-15k) -> fewer, larger sprays or merged
-   cards; reference photos (Wikimedia Commons, local only) beside the review sheets and the 5.3 measures
-   (crown width/height and base ratios within 10 %, gap fraction).
+3. **Blender tree fixes still open**: open-grown oak LOD1 is ~21k tris (budget 8-15k; forest oaks 11k and
+   pines 8-15k are in); open-grown loblolly needs long near-horizontal limbs with dense end-tufts (large-crown
+   photo) rather than upturned brushes; no forest-grown oak individual photo yet (find one); the 5.3 measures
+   against the photos in reference/trees/photos (crown width/height and base ratios within 10 %, gap fraction).
+   Done today: forked open oaks, denser foliage, crossed pine tufts, darker bark, twig tubes dropped at LOD1.
 4. **LOD switch checks (5.5)**: render each LOD at its switch distance from 8 directions; IoU and ΔE.
 5. **Full pax + Boulder sheets** with the new trees (`sim.sheet`), plus a frame-time run on pax.

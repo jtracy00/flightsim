@@ -63,14 +63,14 @@
     "whorls": 7
    },
    "l2": {
-    "per_m": 1.6,
+    "per_m": 2.2399999999999998,
     "angle_deg": 60,
     "len_frac": 0.35,
     "wobble": 0.2
    },
    "l3": null,
-   "spray_every_m": 0.18,
-   "spray_from": 0.65
+   "spray_every_m": 0.2,
+   "spray_from": 0.55
   },
   "open": {
    "sim_forms": [
@@ -80,43 +80,44 @@
     20,
     24
    ],
-   "crown_base": 0.4,
+   "crown_base": 0.42,
    "radius_m": [
-    5.5,
-    7
+    6,
+    7.5
    ],
-   "widest_at": 0.45,
-   "blunt": 0.4,
+   "widest_at": 0.5,
+   "blunt": 0.35,
    "dbh_m": 0.6,
    "lean_deg": 3,
    "sweep": 0.04,
    "stubs": 4,
    "l1": {
-    "count": 30,
+    "count": 20,
     "angle_deg": [
-     85,
-     65
+     88,
+     72
     ],
-    "curve_up": 0.3,
-    "wobble": 0.25,
-    "radius_frac": 0.32,
-    "whorls": 8
+    "curve_up": 0.55,
+    "wobble": 0.3,
+    "radius_frac": 0.38,
+    "whorls": 7
    },
    "l2": {
-    "per_m": 1.6,
+    "per_m": 1.68,
     "angle_deg": 60,
-    "len_frac": 0.35,
+    "len_frac": 0.3,
     "wobble": 0.2
    },
    "l3": null,
-   "spray_every_m": 0.18,
-   "spray_from": 0.65
+   "spray_every_m": 0.2,
+   "spray_from": 0.55
   }
  },
  "flare": 0.25,
  "tip_sprays": [
-  5,
-  8
+  3,
+  6
  ],
- "spray_scale": 1.3
+ "spray_scale": 1.25,
+ "cross_cards": true
 }

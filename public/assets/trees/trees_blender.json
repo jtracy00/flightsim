@@ -1,120 +1,4 @@
 {
-  "loblolly_pine_forest_0": {
-    "species": "loblolly_pine",
-    "kind": "evergreen",
-    "form": "pine",
-    "height_m": 29.459102630615234,
-    "crown_radius_m": 4.461442947387695,
-    "atlas": "pine_loblolly",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      2365.1482385263434
-    ],
-    "crown_radii_cm": [
-      446.14429473876953,
-      446.14429473876953,
-      580.7620245351801
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      10186,
-      1650
-    ],
-    "lods": [
-      "loblolly_pine_forest_0_lod1.glb",
-      "loblolly_pine_forest_0_lod2.glb"
-    ],
-    "leaves": 1719
-  },
-  "loblolly_pine_forest_1": {
-    "species": "loblolly_pine",
-    "kind": "evergreen",
-    "form": "pine",
-    "height_m": 28.11171531677246,
-    "crown_radius_m": 4.4707794189453125,
-    "atlas": "pine_loblolly",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      2262.2252552110153
-    ],
-    "crown_radii_cm": [
-      447.07794189453125,
-      447.07794189453125,
-      548.9462764662306
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      9068,
-      1526
-    ],
-    "lods": [
-      "loblolly_pine_forest_1_lod1.glb",
-      "loblolly_pine_forest_1_lod2.glb"
-    ],
-    "leaves": 1442
-  },
-  "loblolly_pine_open_0": {
-    "species": "loblolly_pine",
-    "kind": "evergreen",
-    "form": "pine",
-    "height_m": 23.685707092285156,
-    "crown_radius_m": 6.459850311279297,
-    "atlas": "pine_loblolly",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      1612.254840322823
-    ],
-    "crown_radii_cm": [
-      645.9850311279297,
-      645.9850311279297,
-      756.3158689056925
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      14250,
-      2078
-    ],
-    "lods": [
-      "loblolly_pine_open_0_lod1.glb",
-      "loblolly_pine_open_0_lod2.glb"
-    ],
-    "leaves": 3195
-  },
-  "loblolly_pine_open_1": {
-    "species": "loblolly_pine",
-    "kind": "evergreen",
-    "form": "pine",
-    "height_m": 24.972749710083008,
-    "crown_radius_m": 6.386120796203613,
-    "atlas": "pine_loblolly",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      1674.9458208151761
-    ],
-    "crown_radii_cm": [
-      638.6120796203613,
-      638.6120796203613,
-      822.3291501931246
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      16534,
-      2390
-    ],
-    "lods": [
-      "loblolly_pine_open_1_lod1.glb",
-      "loblolly_pine_open_1_lod2.glb"
-    ],
-    "leaves": 3843
-  },
   "white_oak_forest_0": {
     "species": "white_oak",
     "kind": "deciduous",
@@ -135,7 +19,7 @@
     "tris": 0,
     "lod_tris": [
       0,
-      19516,
+      11524,
       2032
     ],
     "lods": [
@@ -164,7 +48,7 @@
     "tris": 0,
     "lod_tris": [
       0,
-      17904,
+      10560,
       1870
     ],
     "lods": [
@@ -193,7 +77,7 @@
     "tris": 0,
     "lod_tris": [
       0,
-      36354,
+      21180,
       3412
     ],
     "lods": [
@@ -222,7 +106,7 @@
     "tris": 0,
     "lod_tris": [
       0,
-      37132,
+      21500,
       3508
     ],
     "lods": [
@@ -230,5 +114,121 @@
       "white_oak_open_1_lod2.glb"
     ],
     "leaves": 7114
+  },
+  "loblolly_pine_forest_0": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 29.403438568115234,
+    "crown_radius_m": 4.327981472015381,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2362.3650354013434
+    ],
+    "crown_radii_cm": [
+      432.7981472015381,
+      432.7981472015381,
+      577.9788214101801
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      13864,
+      2444
+    ],
+    "lods": [
+      "loblolly_pine_forest_0_lod1.glb",
+      "loblolly_pine_forest_0_lod2.glb"
+    ],
+    "leaves": 2051
+  },
+  "loblolly_pine_forest_1": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 27.755416870117188,
+    "crown_radius_m": 4.208509922027588,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2244.4103328782517
+    ],
+    "crown_radii_cm": [
+      420.8509922027588,
+      420.8509922027588,
+      531.131354133467
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      12052,
+      2180
+    ],
+    "lods": [
+      "loblolly_pine_forest_1_lod1.glb",
+      "loblolly_pine_forest_1_lod2.glb"
+    ],
+    "leaves": 1751
+  },
+  "loblolly_pine_open_0": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 25.26877212524414,
+    "crown_radius_m": 6.466494560241699,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1712.8065662562005
+    ],
+    "crown_radii_cm": [
+      646.6494560241699,
+      646.6494560241699,
+      814.0706462682136
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      13402,
+      2248
+    ],
+    "lods": [
+      "loblolly_pine_open_0_lod1.glb",
+      "loblolly_pine_open_0_lod2.glb"
+    ],
+    "leaves": 2331
+  },
+  "loblolly_pine_open_1": {
+    "species": "loblolly_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 25.16929054260254,
+    "crown_radius_m": 6.437728404998779,
+    "atlas": "pine_loblolly",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1706.088279206704
+    ],
+    "crown_radii_cm": [
+      643.7728404998779,
+      643.7728404998779,
+      810.8407750535498
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      15416,
+      2572
+    ],
+    "lods": [
+      "loblolly_pine_open_1_lod1.glb",
+      "loblolly_pine_open_1_lod2.glb"
+    ],
+    "leaves": 2722
   }
 }

@@ -194,8 +194,9 @@ def grow(form, rng):
 
 
 # ---------------------------------------------------------------- meshing
-SIDES = {1: {0: 12, 1: 6, 2: 4, 3: 3, 4: 4}, 2: {0: 6, 1: 4}}
-RINGS = {1: {0: 18, 1: 7, 2: 4, 3: 2, 4: 2}, 2: {0: 7, 1: 4}}
+# LOD1 has no tubes for 3rd-order twigs: the sprays carry their own twigs
+SIDES = {1: {0: 12, 1: 6, 2: 3, 4: 4}, 2: {0: 6, 1: 4}}
+RINGS = {1: {0: 18, 1: 6, 2: 3, 4: 2}, 2: {0: 7, 1: 4}}
 
 
 def tube(b, lod, V, N, UV, I):
@@ -248,10 +249,14 @@ def cards(tree, lod, rng, V, N, UV, I):
         uvs = [(u0, v0 + 0.5), (u0 + 0.25, v0 + 0.5), (u0 + 0.25, v0), (u0, v0)]
         # normals: half the card's own facing, half outward from the crown centre (soft crown masses)
         n = norm(face * 0.5 + norm(p - centre) * 0.5)
-        o = len(V)
-        for q, uv in zip(quad, uvs):
-            V.append(q); N.append(n); UV.append(uv)
-        I.extend([(o, o + 1, o + 2), (o, o + 2, o + 3)])
+        quads = [quad]
+        if SP.get("cross_cards"):                              # a second card crossed through the shoot axis
+            quads.append([base - face * S / 2, base + face * S / 2, base + face * S / 2 + a * S, base - face * S / 2 + a * S])
+        for qd in quads:
+            o = len(V)
+            for q, uv in zip(qd, uvs):
+                V.append(q); N.append(n); UV.append(uv)
+            I.extend([(o, o + 1, o + 2), (o, o + 2, o + 3)])
 
 
 def build_lod(tree, lod, seed):

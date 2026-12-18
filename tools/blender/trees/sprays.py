@@ -172,7 +172,7 @@ def build_spray(rng, k):
             shoots.append((sp_, sd2, 0.8))
         for pts, d, w in shoots:
             seg = len(pts) - 1
-            n = int(26 * w)
+            n = int(40 * w)
             for j in range(n):
                 t = 0.3 + 0.7 * j / n
                 i = min(int(t * seg), seg - 1)
@@ -181,7 +181,7 @@ def build_spray(rng, k):
                 ax0 = v_norm(v_add(pts[i + 1], v_mul(pts[i], -1)))
                 for _ in range(2):
                     az = rng.uniform(0, 2 * math.pi)
-                    el = math.radians(rng.uniform(25, 55))
+                    el = math.radians(rng.uniform(30, 70))
                     perp = v_norm(v_cross(ax0, (0, 0, 1)))
                     up = v_cross(perp, ax0)
                     rad = v_add(v_mul(perp, math.cos(az)), v_mul(up, math.sin(az)))
