@@ -77,7 +77,9 @@ export class Scatter implements Drawable {
     await this.trees.load(null, frameLayout, frameGroup);
     this.trees.fade = [FAR_M - 1500, FAR_M - 150];
     // cheaper than the hero set: meshes only when big on screen, sub-2-px crowns dropped, near shadows only
-    this.trees.lodScreen = [0.3, 0.15, 0.003];
+    // LOD0 only above 0.45 of half the screen height (was 0.3): forest_canopy_60m 31 -> 26 ms, crowns a little
+    // softer between 0.3 and 0.45 (WORKPLAN 3.5, chosen 2026-12-18)
+    this.trees.lodScreen = [0.45, 0.15, 0.003];
     this.trees.shadowCascades = 2;
     this.slots = new Array(NEAR_SLOTS + FAR_SLOTS).fill(null);
     this.counts = new Array(this.slots.length).fill(0);

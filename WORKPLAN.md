@@ -618,6 +618,9 @@ Measured 2026-12-16 (pax 2.30 GB, boulder 5.58 GB): the material masks take as m
     the screen height where LOD0 gives way to LOD1): 0.3 now; 0.45 gives forest_150m 24.1 ms and
     forest_canopy_60m 26.4; 0.6 gives 24.2 and 22.4. LOD1 crowns read slightly softer and darker, with fewer crisp
     sunlit clumps, so this is a look call, not taken yet. All-impostor near trees look visibly flat (rejected).
+  - **0.45 chosen (2026-12-18).** With it (p50 / p95 ms): forest_150m 24.7 / 29 (40 fps), forest_canopy_60m
+    25.4 / 29.4 (39 fps), region_1500m 17.9 / 21.2. The 45 fps low-level target is still ~3 ms away at 1280 x 800,
+    and has not been run at 1440p on the reference machine.
 
 ### 3.6 Seam check (validation only)
 Imagery joins are already balanced and measured (2.2, 2.10: pax cutlines ΔE 0.07); no visible breaks found so
