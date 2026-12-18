@@ -2,7 +2,7 @@
 // and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
 // tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
 
-export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; open?: boolean }
+export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; open?: boolean }
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
@@ -92,8 +92,13 @@ function lidarTrees(i9: number, j9: number, dir = cfg.treeDir ?? "t"): Promise<L
     const S9 = cfg.root / 512, ox = -cfg.root / 2 + i9 * S9, oy = -cfg.root / 2 + j9 * S9;
     treeCache.set(k, fetch(`${cfg.base}/${dir}/${i9}_${j9}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
       const v = new DataView(b), n = v.getUint32(0, true), out: LidarTree[] = new Array(n);
+      // crown radius: the mean of the segment's N/E/S/W extents x 1.15, not its equal-area radius. Discs of equal
+      // area centred on the tops left a third of the lidar's canopy open (4.2, tools/canopy_check.py); real crowns
+      // are ragged and interlock. Understory records (u/) keep their own radius.
+      const ext = dir !== "u";
       for (let t = 0, o = 4; t < n; t++, o += 10) {
-        out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r: v.getUint8(o + 5) / 10 };
+        const r = ext ? 1.15 * (v.getUint8(o + 6) + v.getUint8(o + 7) + v.getUint8(o + 8) + v.getUint8(o + 9)) / 40 : v.getUint8(o + 5) / 10;
+        out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r };
       }
       return out;
     }).catch(() => []));
@@ -248,6 +253,12 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     if (lt) { H = lt.h; R = lt.r; }
     else H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
     if (job.far) R *= lt ? 1.4 : 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
+    // a crown wide for its height (yards, field trees, gaps) is open-grown: forest models (crown radius ~0.19 x height)
+    // squeezed to 2.2 x would draw it a third too narrow (4.2 canopy check), the open forms are 0.35-0.6 x
+    if (lt && R > 0.32 * H && form !== "sapling" && form !== "cedar") {
+      const ol = openVars[form === "pine" ? "evergreen" : "deciduous"];
+      if (ol.length) list = ol;
+    }
     // species of a form differ in size (Virginia pine 15 m, loblolly 28 m): pick among the variants modelled near this
     // height so none is stretched far past its build; the nearest if none is within 0.75-1.35x
     let fit = list.filter((i) => { const q = H / cfg.variants[i].height_m; return q > 0.75 && q < 1.35; });
@@ -259,7 +270,9 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const vi = fit[Math.floor(hash(gx, gy, 8) * fit.length) % fit.length];
     const V = cfg.variants[vi];
     const sz = Math.max(0.2, H / V.height_m);
-    const sxy = Math.max((lt ? 0.5 : 0.6) * sz, Math.min((lt ? 2.2 : 1.8) * sz, R / V.crown_radius_m));
+    // a lidar crown is matched by the area the mesh covers seen from above, not its widest leaf (4.2: sized by the
+    // widest leaf, the meshes covered 10 points less of the ground than the lidar's canopy)
+    const sxy = Math.max((lt ? 0.5 : 0.6) * sz, Math.min((lt ? 2.2 : 1.8) * sz, R / (lt ? V.cover_radius_m ?? V.crown_radius_m : V.crown_radius_m)));
     // tint: the calibrated species tint, scaled by this canopy's colour relative to the region's dense forest
     const kind = V.kind === "deciduous_open" || V.kind === "shrub" ? "deciduous" : V.kind;
     const base = cfg.tints[kind] ?? cfg.tints.deciduous;
@@ -275,14 +288,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     if (out && byForm.shrub && byForm.sapling) {
       const [nx, ny] = out, tx = -ny, ty = nx;
       // enough to tile the crown's width along the edge (about one per 1.5 m of crown diameter)
-      const m = job.far ? 1 : Math.min(10, 3 + Math.ceil(lt!.r * 0.9 + hash(gx, gy, 30)));
+      // one per ~1.8 m of crown width, so a wide edge crown (radius to 12 m since 4.2) still gets a continuous wall
+      const m = job.far ? 1 : Math.min(18, 3 + Math.ceil(lt!.r * 1.1 + hash(gx, gy, 30)));
       for (let s = 0; s < m; s++) {
         const sap = hash(gx, gy, 31 + s) < 0.4;
         const sl = sap ? byForm.sapling : byForm.shrub;
         const si = sl[Math.floor(hash(gx, gy, 41 + s) * sl.length) % sl.length];
         const SV = cfg.variants[si];
         const along = (hash(gx, gy, 51 + s) - 0.5) * 2.2 * Math.max(lt!.r, 3);
-        const off = lt!.r * (0.2 + 0.8 * hash(gx, gy, 61 + s));
+        const off = lt!.r * (0.6 + 0.45 * hash(gx, gy, 61 + s));   // a band at the drip line, where the light is
         const ex = x + nx * off + tx * along, ey = y + ny * off + ty * along;
         const sh = sap ? 3 + 3.5 * hash(gx, gy, 71 + s) : 1.3 + 2.4 * hash(gx, gy, 71 + s);
         const ssz = sh / SV.height_m;
@@ -331,7 +345,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const g = mixc(1);
       const q = n * 12;
       out_[q] = t.x; out_[q + 1] = t.y; out_[q + 2] = ground(t.x, t.y) - 0.15; out_[q + 3] = hash(gx, gy, 117) * Math.PI * 2;
-      out_[q + 4] = Math.max(0.6 * ssz, Math.min(1.8 * ssz, t.r / SV.crown_radius_m)); out_[q + 5] = ssz; out_[q + 6] = si;
+      out_[q + 4] = Math.max(0.6 * ssz, Math.min(1.8 * ssz, t.r / (SV.cover_radius_m ?? SV.crown_radius_m))); out_[q + 5] = ssz; out_[q + 6] = si;
       out_[q + 7] = hash(gx, gy, 118);
       out_[q + 8] = sb[0] * Math.min(mixc(0), g * 1.1); out_[q + 9] = sb[1] * g; out_[q + 10] = sb[2] * Math.min(mixc(2), g * 1.1);
       n++;

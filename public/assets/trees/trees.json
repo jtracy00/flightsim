@@ -165,7 +165,8 @@
       "shrub_a_lod1.glb",
       "shrub_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "crown_cover_radius_m": 2.015
   },
   "shrub_b": {
     "kind": "shrub",
@@ -193,7 +194,8 @@
       "shrub_b_lod1.glb",
       "shrub_b_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "crown_cover_radius_m": 2.602
   },
   "shrub_sapling_a": {
     "kind": "shrub",
@@ -221,7 +223,8 @@
       "shrub_sapling_a_lod1.glb",
       "shrub_sapling_a_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "crown_cover_radius_m": 2.972
   },
   "shrub_sapling_b": {
     "kind": "shrub",
@@ -249,7 +252,8 @@
       "shrub_sapling_b_lod1.glb",
       "shrub_sapling_b_lod2.glb"
     ],
-    "leaves": 0
+    "leaves": 0,
+    "crown_cover_radius_m": 3.291
   },
   "tree_pine_a": {
     "kind": "evergreen",

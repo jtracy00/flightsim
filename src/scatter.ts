@@ -38,6 +38,7 @@ export async function treeVariants(): Promise<TreeVariant[]> {
   }
   return Object.keys(a).sort().map((n) => ({
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
+    crown_cover_radius_m: a[n].crown_cover_radius_m,
     crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),
     lods: a[n].lods, atlas: a[n].atlas, count: 0,
   }));
@@ -94,7 +95,7 @@ export class Scatter implements Drawable {
       // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
       shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),
-      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, open: /_open(_|$)/.test(v.name) })),
+      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, open: /_open(_|$)/.test(v.name) })),
     };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });

@@ -26,7 +26,8 @@
       "white_oak_forest_0_lod1.glb",
       "white_oak_forest_0_lod2.glb"
     ],
-    "leaves": 3728
+    "leaves": 3728,
+    "crown_cover_radius_m": 5.16
   },
   "white_oak_forest_1": {
     "species": "white_oak",
@@ -55,7 +56,8 @@
       "white_oak_forest_1_lod1.glb",
       "white_oak_forest_1_lod2.glb"
     ],
-    "leaves": 3246
+    "leaves": 3246,
+    "crown_cover_radius_m": 4.975
   },
   "white_oak_open_0": {
     "species": "white_oak",
@@ -84,7 +86,8 @@
       "white_oak_open_0_lod1.glb",
       "white_oak_open_0_lod2.glb"
     ],
-    "leaves": 6765
+    "leaves": 6765,
+    "crown_cover_radius_m": 12.401
   },
   "white_oak_open_1": {
     "species": "white_oak",
@@ -113,7 +116,8 @@
       "white_oak_open_1_lod1.glb",
       "white_oak_open_1_lod2.glb"
     ],
-    "leaves": 7114
+    "leaves": 7114,
+    "crown_cover_radius_m": 11.903
   },
   "loblolly_pine_forest_0": {
     "species": "loblolly_pine",
@@ -142,7 +146,8 @@
       "loblolly_pine_forest_0_lod1.glb",
       "loblolly_pine_forest_0_lod2.glb"
     ],
-    "leaves": 2051
+    "leaves": 2051,
+    "crown_cover_radius_m": 3.884
   },
   "loblolly_pine_forest_1": {
     "species": "loblolly_pine",
@@ -171,7 +176,8 @@
       "loblolly_pine_forest_1_lod1.glb",
       "loblolly_pine_forest_1_lod2.glb"
     ],
-    "leaves": 1751
+    "leaves": 1751,
+    "crown_cover_radius_m": 3.85
   },
   "loblolly_pine_open_0": {
     "species": "loblolly_pine",
@@ -200,7 +206,8 @@
       "loblolly_pine_open_0_lod1.glb",
       "loblolly_pine_open_0_lod2.glb"
     ],
-    "leaves": 2331
+    "leaves": 2331,
+    "crown_cover_radius_m": 5.433
   },
   "loblolly_pine_open_1": {
     "species": "loblolly_pine",
@@ -229,7 +236,8 @@
       "loblolly_pine_open_1_lod1.glb",
       "loblolly_pine_open_1_lod2.glb"
     ],
-    "leaves": 2722
+    "leaves": 2722,
+    "crown_cover_radius_m": 5.445
   },
   "tulip_poplar_forest_0": {
     "species": "tulip_poplar",
@@ -258,7 +266,8 @@
       "tulip_poplar_forest_0_lod1.glb",
       "tulip_poplar_forest_0_lod2.glb"
     ],
-    "leaves": 2620
+    "leaves": 2620,
+    "crown_cover_radius_m": 3.998
   },
   "tulip_poplar_forest_1": {
     "species": "tulip_poplar",
@@ -287,7 +296,8 @@
       "tulip_poplar_forest_1_lod1.glb",
       "tulip_poplar_forest_1_lod2.glb"
     ],
-    "leaves": 2973
+    "leaves": 2973,
+    "crown_cover_radius_m": 4.21
   },
   "tulip_poplar_open_0": {
     "species": "tulip_poplar",
@@ -316,7 +326,8 @@
       "tulip_poplar_open_0_lod1.glb",
       "tulip_poplar_open_0_lod2.glb"
     ],
-    "leaves": 4440
+    "leaves": 4440,
+    "crown_cover_radius_m": 7.131
   },
   "tulip_poplar_open_1": {
     "species": "tulip_poplar",
@@ -345,7 +356,8 @@
       "tulip_poplar_open_1_lod1.glb",
       "tulip_poplar_open_1_lod2.glb"
     ],
-    "leaves": 4133
+    "leaves": 4133,
+    "crown_cover_radius_m": 6.532
   },
   "sweetgum_forest_0": {
     "species": "sweetgum",
@@ -374,7 +386,8 @@
       "sweetgum_forest_0_lod1.glb",
       "sweetgum_forest_0_lod2.glb"
     ],
-    "leaves": 1755
+    "leaves": 1755,
+    "crown_cover_radius_m": 4.062
   },
   "sweetgum_forest_1": {
     "species": "sweetgum",
@@ -403,7 +416,8 @@
       "sweetgum_forest_1_lod1.glb",
       "sweetgum_forest_1_lod2.glb"
     ],
-    "leaves": 3016
+    "leaves": 3016,
+    "crown_cover_radius_m": 4.83
   },
   "sweetgum_open_0": {
     "species": "sweetgum",
@@ -432,7 +446,8 @@
       "sweetgum_open_0_lod1.glb",
       "sweetgum_open_0_lod2.glb"
     ],
-    "leaves": 3224
+    "leaves": 3224,
+    "crown_cover_radius_m": 6.659
   },
   "sweetgum_open_1": {
     "species": "sweetgum",
@@ -461,7 +476,8 @@
       "sweetgum_open_1_lod1.glb",
       "sweetgum_open_1_lod2.glb"
     ],
-    "leaves": 2679
+    "leaves": 2679,
+    "crown_cover_radius_m": 6.291
   },
   "red_maple_forest_0": {
     "species": "red_maple",
@@ -490,7 +506,8 @@
       "red_maple_forest_0_lod1.glb",
       "red_maple_forest_0_lod2.glb"
     ],
-    "leaves": 1632
+    "leaves": 1632,
+    "crown_cover_radius_m": 3.697
   },
   "red_maple_forest_1": {
     "species": "red_maple",
@@ -519,7 +536,8 @@
       "red_maple_forest_1_lod1.glb",
       "red_maple_forest_1_lod2.glb"
     ],
-    "leaves": 4144
+    "leaves": 4144,
+    "crown_cover_radius_m": 4.361
   },
   "red_maple_open_0": {
     "species": "red_maple",
@@ -548,7 +566,8 @@
       "red_maple_open_0_lod1.glb",
       "red_maple_open_0_lod2.glb"
     ],
-    "leaves": 5480
+    "leaves": 5480,
+    "crown_cover_radius_m": 6.765
   },
   "red_maple_open_1": {
     "species": "red_maple",
@@ -577,7 +596,8 @@
       "red_maple_open_1_lod1.glb",
       "red_maple_open_1_lod2.glb"
     ],
-    "leaves": 3410
+    "leaves": 3410,
+    "crown_cover_radius_m": 6.245
   },
   "virginia_pine_forest_0": {
     "species": "virginia_pine",
@@ -606,7 +626,8 @@
       "virginia_pine_forest_0_lod1.glb",
       "virginia_pine_forest_0_lod2.glb"
     ],
-    "leaves": 1250
+    "leaves": 1250,
+    "crown_cover_radius_m": 2.687
   },
   "virginia_pine_forest_1": {
     "species": "virginia_pine",
@@ -635,7 +656,8 @@
       "virginia_pine_forest_1_lod1.glb",
       "virginia_pine_forest_1_lod2.glb"
     ],
-    "leaves": 1680
+    "leaves": 1680,
+    "crown_cover_radius_m": 2.781
   },
   "virginia_pine_open_0": {
     "species": "virginia_pine",
@@ -664,7 +686,8 @@
       "virginia_pine_open_0_lod1.glb",
       "virginia_pine_open_0_lod2.glb"
     ],
-    "leaves": 2646
+    "leaves": 2646,
+    "crown_cover_radius_m": 5.905
   },
   "virginia_pine_open_1": {
     "species": "virginia_pine",
@@ -693,6 +716,7 @@
       "virginia_pine_open_1_lod1.glb",
       "virginia_pine_open_1_lod2.glb"
     ],
-    "leaves": 2312
+    "leaves": 2312,
+    "crown_cover_radius_m": 5.147
   }
 }

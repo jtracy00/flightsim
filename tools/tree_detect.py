@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -92,6 +93,66 @@ def param(name: str, k: int | None, op: np.ndarray | float):
     if k is not None:
         a, b = a[k], b[k]
     return a + (b - a) * op
+
+
+GAP_CELL = 10                                    # cells of 0.5 m: one gap tree per 5 m cell
+GAP_FILL = 0.35                                  # share of the cell that is canopy no drawn crown covers
+GAP_H = 2.5                                      # m, smoothed CHM
+GAP_ON = os.environ.get("FILL_GAPS", "1") == "1"  # 4.2; FILL_GAPS=0 for the detector alone
+
+
+def drawn(shape: tuple, rows: np.ndarray, cols: np.ndarray, rad: np.ndarray) -> np.ndarray:
+    """Cells inside the crown discs the sim draws (radius in cells), row 0 north."""
+    m = np.zeros(shape, bool)
+    for r0, c0, R in zip(rows, cols, rad):
+        k = int(math.ceil(R))
+        a0, a1, b0, b1 = max(r0 - k, 0), min(r0 + k + 1, shape[0]), max(c0 - k, 0), min(c0 + k + 1, shape[1])
+        if a0 >= a1 or b0 >= b1:
+            continue
+        yy, xx = np.ogrid[a0 - r0:a1 - r0, b0 - c0:b1 - c0]
+        m[a0:a1, b0:b1] |= yy * yy + xx * xx <= R * R
+    return m
+
+
+def gap_trees(big: np.ndarray, B: int, n: int, rows: np.ndarray, cols: np.ndarray, cr: np.ndarray, bad: np.ndarray,
+              veg: np.ndarray | None, key: str) -> np.ndarray:
+    """4.2: trees where the lidar has canopy (>= MIN_H) that none of the detected crowns, drawn as the sim draws them
+    (1.15 x the mean N/E/S/W extent, src/scatter_worker.ts), covers. Mostly young dense stands, whose tops the
+    detector merges, and understorey trees beside a big crown. One tree per 5 m cell that is >= 35 % such canopy
+    (smoothed CHM >= 2.5 m), after an opening that drops fringes narrower than ~2 m. Same record as the trees."""
+    rad = 1.15 * cr[:, 1:5].mean(axis=1) / RES
+    cov = drawn(big.shape, rows, cols, rad)
+    # the smoothed CHM: young stands 3-6 m tall are pitted at 0.5 m and a raw threshold leaves only fragments
+    sm = ndimage.gaussian_filter(big, 1.0)
+    m = (sm >= GAP_H) & ~cov & ~bad
+    m = ndimage.binary_opening(m, iterations=2)[B:B + n, B:B + n]
+    if veg is not None:
+        ix = np.clip((np.arange(n) * RES / 1.25).astype(int), 0, veg.shape[0] - 1)
+        m &= veg[np.ix_(ix, ix)] >= VEG_MIN
+    core = sm[B:B + n, B:B + n]
+    k = GAP_CELL
+    nc = n // k
+    mc = m[:nc * k, :nc * k].reshape(nc, k, nc, k)
+    frac = mc.mean((1, 3))
+    rows_, cols_ = np.nonzero(frac >= GAP_FILL)
+    if not len(rows_):
+        return np.zeros(0, REC)
+    hc = np.where(mc, core[:nc * k, :nc * k].reshape(nc, k, nc, k), -1.0)
+    blk = hc[rows_, :, cols_, :].reshape(len(rows_), -1)
+    h90 = np.nanpercentile(np.where(blk >= 0, blk, np.nan), 90, axis=1)
+    top = blk.argmax(axis=1)                       # the trunk under the cell's highest uncovered canopy
+    rr, cc = rows_ * k + top // k, cols_ * k + top % k
+    x = (cc + 0.5) * RES
+    y = n * RES - (rr + 0.5) * RES
+    r = np.clip(np.sqrt(frac[rows_, cols_] * (k * RES) ** 2 / np.pi) * 1.1, 1.3, 3.0)
+    rec = np.zeros(len(rows_), REC)
+    rec["x"], rec["y"] = np.round(np.clip(x, 0, S9 - 0.01) * 50), np.round(np.clip(y, 0, S9 - 0.01) * 50)
+    rec["h"] = np.clip(np.round(h90 / 0.25), 1, 255)
+    rec["r"] = np.clip(np.round(r / 0.1), 1, 255)
+    re_ = np.clip(np.round(r / 1.15 / 0.1), 1, 255)     # the sim draws 1.15 x the mean extent
+    for f in ("rn", "re", "rs", "rw"):
+        rec[f] = re_
+    return rec
 
 
 def detect(h: np.ndarray) -> dict:
@@ -384,6 +445,14 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
     rec["h"] = np.clip(np.round(d["h"][keep] / 0.25), 0, 255)
     for f, c in zip(("r", "rn", "re", "rs", "rw"), cr[keep].T):
         rec[f] = np.clip(np.round(c / 0.1), 1, 255)
+    if GAP_ON and variant == DEFAULT:
+        # coverage from every accepted crown in the bordered window, not only this tile's, so a neighbour's crown
+        # that reaches over the edge counts
+        q = d["rough"] >= ROUGH_MIN
+        q &= cr[:, 0] >= MIN_R
+        g = gap_trees(big, B, n, row[q], col[q], cr[q], ex["water"] | ex["runway"] | ex["building"] | ex["road"],
+                      veg, key)
+        rec = np.concatenate([rec, g])
     out = out_dir(slug, variant)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / f"{key}.bin", "wb") as f:
