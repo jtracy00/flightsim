@@ -27,11 +27,13 @@ interface Slot { key: string; far: boolean; ready: boolean; job: number }
 /** Variant list in the order prep_web assigns indices (sorted names), from the generator's trees.json. */
 export async function treeVariants(): Promise<TreeVariant[]> {
   const a = await (await fetch("/assets/trees/trees.json")).json();
-  // ?trees=blender: the Blender-built species (tools/blender/trees) replace the old variants of the forms they cover
-  if (new URLSearchParams(location.search).get("trees") === "blender") {
+  // The Blender-built species (tools/blender/trees, default since 2026-12-17) take over the forms they cover; the
+  // old variants of those forms stay in the list (AOIs look trees up by name) but the scatter no longer picks them.
+  // ?trees=old: the old library only.
+  if (new URLSearchParams(location.search).get("trees") !== "old") {
     const b = await (await fetch("/assets/trees/trees_blender.json")).json();
     const forms = new Set(Object.values(b).map((v) => (v as { form: string }).form));
-    for (const n of Object.keys(a)) if (forms.has(a[n].form)) delete a[n];
+    for (const n of Object.keys(a)) if (forms.has(a[n].form)) a[n] = { ...a[n], form: `replaced_${a[n].form}` };
     Object.assign(a, b);
   }
   return Object.keys(a).sort().map((n) => ({
