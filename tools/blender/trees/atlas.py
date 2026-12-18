@@ -55,7 +55,10 @@ def main() -> None:
     gain = lin(sp["leaves"]["target_srgb"]) / green.mean(0)
     for k, (a, n) in enumerate(tiles):
         y0, x0 = (k // 2) * 512, (k % 2) * 512
-        rgb = srgb(lin(a[..., :3]) * gain)
+        # the gain is for foliage: twigs and petioles keep their own colour (blend by how green a pixel is)
+        lc = lin(a[..., :3])
+        g = np.clip((lc[..., 1] - np.maximum(lc[..., 0], lc[..., 2])) / (0.08 * lc[..., 1] + 1e-4), 0, 1)[..., None]
+        rgb = srgb(lc * (1 + (gain - 1) * g))
         col[y0:y0 + 512, x0:x0 + 512, :3] = bleed(rgb, a[..., 3])
         col[y0:y0 + 512, x0:x0 + 512, 3] = a[..., 3]
         nn = n.copy()

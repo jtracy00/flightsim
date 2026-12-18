@@ -9,11 +9,13 @@ atlases in `public/assets/trees/` are derived from them.
 | Loblolly needles (10 three-needle bundles; recoloured dead → live) | ambientCG PineNeedles001, https://ambientcg.com/a/PineNeedles001 (2K PNG) | CC0 1.0 | 2026-12-17 |
 | White oak bark (colour, normal; greyed 55 %) | ambientCG Bark012, https://ambientcg.com/a/Bark012 (2K PNG) | CC0 1.0 | 2026-12-17 |
 | Loblolly bark (colour, normal) | Poly Haven pine_bark, https://polyhaven.com/a/pine_bark (2K PNG) | CC0 1.0 | 2026-12-17 |
+| Tulip poplar leaves (6 scanned leaves; the pointed tip cut square with a shallow notch in prep.py, since no CC0 *Liriodendron* scan exists) | ambientCG LeafSet004, https://ambientcg.com/a/LeafSet004 (2K PNG) | CC0 1.0 | 2026-12-17 |
+| Tulip poplar bark (colour, normal; grey with interlacing furrows) | Poly Haven tree_bark_03, https://polyhaven.com/a/tree_bark_03 (2K PNG) | CC0 1.0 | 2026-12-17 |
 | Spare: conifer sprays (cedar later) | ambientCG LeafSet019 | CC0 1.0 | 2026-12-17 |
 | Spare: fir bark | ambientCG Bark014 | CC0 1.0 | 2026-12-17 |
 
 Form and size: USFS Silvics of North America (Agriculture Handbook 654, public domain), species chapters for
-Quercus alba and Pinus taeda; numbers are in `species/<name>.json`.
+Quercus alba, Pinus taeda and Liriodendron tulipifera; numbers are in `species/<name>.json`.
 
 Leaf colour: scaled to the measured summer-leaf mean the sim's existing atlases use (`make_trees.LEAF_MEAN`,
-sRGB 64/82/50 for broadleaf); the USGS spectral-library calibration (5.4) is still to do.
+sRGB 64/82/50 for broadleaf; tulip poplar 74/96/50, lighter and yellower to match the Commons photos); the USGS spectral-library calibration (5.4) is still to do.

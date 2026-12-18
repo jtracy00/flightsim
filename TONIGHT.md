@@ -6,7 +6,7 @@ Long jobs that don't need Jay's eye. Kept current during the day; started at bed
    pine vs broadleaf from the photo + lidar shape, understory shrubs, exclusions (roads, runways, water).
    Rerun the `trees` stage on pax and Boulder after any detector change (~13 + 25 min), then reseal.
 2. **Blender trees, remaining species**: once white oak and loblolly pine are approved, build the rest of
-   the R1 palette (Virginia pine, southern red oak, tulip poplar, red maple, sweetgum, beech, red cedar,
+   the R1 palette (tulip poplar done 2026-12-17; Virginia pine, southern red oak, red maple, sweetgum, beech, red cedar,
    black gum) with the same generator (`tools/blender/trees/`: prep.py, sprays.py, atlas.py, tree.py);
    review sheets ready for the morning. Also: 4-6 individuals x 3 ages per species (today: 2 per form).
    Leaf/bark sources needed per species (ambientCG/Poly Haven CC0; add to SOURCES.md).

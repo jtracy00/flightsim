@@ -162,6 +162,34 @@ def build_spray(rng, k):
             li = rng.randrange(nleaf); meta = LV["leaves"][li]
             cards.append((li, card(p, v_norm((math.sin(a), math.cos(a), 0.15)), (0, 0, 1), ln, ln * meta["w"] / meta["h"],
                                    rng.gauss(0, 0.3))))
+    elif SP["spray"]["kind"] == "alternate":          # leaves set singly along the shoot on long petioles
+        main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.7, 0)
+        shoots = [main]
+        for t, side in ((0.35, -1), (0.6, 1)):
+            p = main[int(t * 6)]
+            ang = side * rng.uniform(0.6, 0.9)
+            sp_, _ = shoot(p, (math.sin(ang), math.cos(ang), 0.05), L * rng.uniform(0.3, 0.42), 1)
+            shoots.append(sp_)
+        for pts in shoots:
+            seg = len(pts) - 1
+            n = 6 if pts is main else 4
+            for j in range(n):
+                t = 0.2 + 0.8 * (j + 0.5) / n
+                i = min(int(t * seg), seg - 1)
+                p = pts[i]
+                ax0 = v_norm(v_add(pts[i + 1], v_mul(pts[i], -1)))
+                side = 1 if j % 2 else -1
+                a = math.atan2(ax0[0], ax0[1]) + side * math.radians(rng.uniform(45, 75))
+                pet = rng.uniform(0.05, 0.09)                # petiole: the blade starts away from the twig
+                stem_end = v_add(p, v_mul((math.sin(a), math.cos(a), 0.0), pet))
+                twigs.append((p, stem_end, 0.0018))
+                ax = v_norm((math.sin(a + side * 0.2), math.cos(a + side * 0.2), rng.uniform(0.0, 0.2)))
+                ln = rng.uniform(lo, hi)
+                li = rng.randrange(nleaf); meta = LV["leaves"][li]
+                cards.append((li, card(stem_end, ax, (0, 0, 1), ln, ln * meta["w"] / meta["h"], rng.gauss(0, 0.3))))
+            tip = pts[-1]
+            ln = rng.uniform(lo, hi); li = rng.randrange(nleaf); meta = LV["leaves"][li]
+            cards.append((li, card(tip, v_norm(v_add(v_norm(v_add(pts[-1], v_mul(pts[-2], -1))), (0, 0, 0.1))), (0, 0, 1), ln, ln * meta["w"] / meta["h"], 0)))
     else:                                             # pine: fascicles bristling forward, tip burst
         main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.55, 0)
         shoots = [(main, d, 1.0)]

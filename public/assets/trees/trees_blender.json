@@ -230,5 +230,121 @@
       "loblolly_pine_open_1_lod2.glb"
     ],
     "leaves": 2722
+  },
+  "tulip_poplar_forest_0": {
+    "species": "tulip_poplar",
+    "kind": "deciduous",
+    "form": "tall",
+    "height_m": 34.72581481933594,
+    "crown_radius_m": 4.935788631439209,
+    "atlas": "poplar_tulip",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2683.518035255865
+    ],
+    "crown_radii_cm": [
+      493.5788631439209,
+      493.5788631439209,
+      789.0634466777285
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9560,
+      1726
+    ],
+    "lods": [
+      "tulip_poplar_forest_0_lod1.glb",
+      "tulip_poplar_forest_0_lod2.glb"
+    ],
+    "leaves": 2620
+  },
+  "tulip_poplar_forest_1": {
+    "species": "tulip_poplar",
+    "kind": "deciduous",
+    "form": "tall",
+    "height_m": 34.41265869140625,
+    "crown_radius_m": 4.862179756164551,
+    "atlas": "poplar_tulip",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2664.968811007034
+    ],
+    "crown_radii_cm": [
+      486.2179756164551,
+      486.2179756164551,
+      776.2970581335909
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      10626,
+      1908
+    ],
+    "lods": [
+      "tulip_poplar_forest_1_lod1.glb",
+      "tulip_poplar_forest_1_lod2.glb"
+    ],
+    "leaves": 2973
+  },
+  "tulip_poplar_open_0": {
+    "species": "tulip_poplar",
+    "kind": "deciduous_open",
+    "form": "tall",
+    "height_m": 26.05289077758789,
+    "crown_radius_m": 8.754045486450195,
+    "atlas": "poplar_tulip",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1521.1296724520469
+    ],
+    "crown_radii_cm": [
+      875.4045486450195,
+      875.4045486450195,
+      1084.1594053067422
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      15126,
+      2524
+    ],
+    "lods": [
+      "tulip_poplar_open_0_lod1.glb",
+      "tulip_poplar_open_0_lod2.glb"
+    ],
+    "leaves": 4440
+  },
+  "tulip_poplar_open_1": {
+    "species": "tulip_poplar",
+    "kind": "deciduous_open",
+    "form": "tall",
+    "height_m": 24.31598472595215,
+    "crown_radius_m": 7.758913993835449,
+    "atlas": "poplar_tulip",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1425.7379518328755
+    ],
+    "crown_radii_cm": [
+      775.8913993835449,
+      775.8913993835449,
+      1005.8605207623394
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      14566,
+      2454
+    ],
+    "lods": [
+      "tulip_poplar_open_1_lod1.glb",
+      "tulip_poplar_open_1_lod2.glb"
+    ],
+    "leaves": 4133
   }
 }

@@ -60,7 +60,19 @@ def leaves(sp: dict, out: Path) -> None:
         sl = ndimage.find_objects((lab == li).astype(int))[0]
         m = (lab[sl] == li)
         rgba = np.dstack([c[sl], (a[sl] * m).astype(np.uint8)])
-        nn = n[sl]
+        if L.get("tip_notch"):
+            # tulip poplar: the scan's pointed tip cut square with a shallow V notch (Silvics: "truncate or
+            # broadly notched at the apex"); the rest of the blade, its veins and colour stay the scan's own
+            h, w = rgba.shape[:2]
+            yy, xx = np.mgrid[0:h, 0:w]
+            cut = 0.2 * h                                         # blade top removed
+            notch = 0.07 * h * np.clip(1 - np.abs(xx - w / 2) / (0.22 * w), 0, 1)
+            rgba[..., 3][yy < cut + notch] = 0
+            rgba = rgba[int(cut):]
+            nn_cut = int(cut)
+        else:
+            nn_cut = 0
+        nn = n[sl][nn_cut:]
         ci, ni = Image.fromarray(rgba, "RGBA"), Image.fromarray(nn, "RGB")
         if L["kind"] == "needles":
             # bundles lie left (base) to right: stand them up, base at the bottom
