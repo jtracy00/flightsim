@@ -1,0 +1,118 @@
+{
+ "name": "sweetgum",
+ "latin": "Liquidambar styraciflua",
+ "kind": "deciduous",
+ "atlas": "sweetgum",
+ "silvics": "USFS Silvics Manual vol. 2 (Kormanik): 24-37 m on good sites, a straight bole; young and open-grown crowns pyramidal (conical), older forest-grown crowns oblong to rounded and narrow. Leaves 10-18 cm, star-shaped with 5-7 pointed lobes, glossy. Bark grey-brown with deep, rounded ridges.",
+ "leaves": {
+  "source": "LeafSet010",
+  "kind": "leaf",
+  "size_m": [
+   0.1,
+   0.15
+  ],
+  "target_srgb": [
+   58,
+   80,
+   46
+  ]
+ },
+ "bark": {
+  "source": "bark_willow_02",
+  "grey": 0.45,
+  "gain": 0.6
+ },
+ "spray": {
+  "kind": "alternate",
+  "length_m": 0.55
+ },
+ "spray_scale": 1.3,
+ "flare": 0.45,
+ "forms": {
+  "forest": {
+   "sim_forms": [
+    "round"
+   ],
+   "height_m": [
+    24,
+    30
+   ],
+   "crown_base": 0.5,
+   "radius_m": [
+    3.8,
+    5.0
+   ],
+   "widest_at": 0.35,
+   "blunt": 0.55,
+   "dbh_m": 0.5,
+   "lean_deg": 2,
+   "sweep": 0.03,
+   "l1": {
+    "count": 26,
+    "angle_deg": [
+     70,
+     40
+    ],
+    "curve_up": 0.35,
+    "wobble": 0.15,
+    "radius_frac": 0.35
+   },
+   "l2": {
+    "per_m": 1.7,
+    "angle_deg": 45,
+    "len_frac": 0.5,
+    "wobble": 0.22
+   },
+   "l3": {
+    "per_m": 1.6,
+    "angle_deg": 50,
+    "len_frac": 0.45
+   },
+   "spray_every_m": 0.28,
+   "spray_from": 0.35
+  },
+  "open": {
+   "sim_forms": [
+    "open"
+   ],
+   "height_m": [
+    17,
+    22
+   ],
+   "crown_base": 0.15,
+   "radius_m": [
+    5.5,
+    7.0
+   ],
+   "widest_at": 0.25,
+   "blunt": 0.35,
+   "dbh_m": 0.6,
+   "lean_deg": 2,
+   "sweep": 0.03,
+   "l1": {
+    "count": 30,
+    "angle_deg": [
+     82,
+     50
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.2,
+    "radius_frac": 0.35
+   },
+   "l2": {
+    "per_m": 1.5,
+    "angle_deg": 45,
+    "len_frac": 0.45,
+    "wobble": 0.25
+   },
+   "l3": {
+    "per_m": 0.85,
+    "angle_deg": 50,
+    "len_frac": 0.4
+   },
+   "spray_every_m": 0.6,
+   "spray_from": 0.35,
+   "spray_scale": 1.55
+  }
+ }
+}

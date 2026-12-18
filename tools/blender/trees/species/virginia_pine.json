@@ -1,0 +1,124 @@
+{
+ "name": "virginia_pine",
+ "latin": "Pinus virginiana",
+ "kind": "evergreen",
+ "atlas": "pine_virginia",
+ "silvics": "USFS Silvics Manual vol. 1 (Carter & Snow): a small pine, 15-21 m, on poor and old-field sites; crown open and irregular, long limbs, dead lower branches persist for years; trunk often crooked. Needles in twos, 4-8 cm, twisted, yellow-green; bark thin, scaly, orange-brown plates.",
+ "leaves": {
+  "source": "PineNeedles001",
+  "kind": "needles",
+  "size_m": [
+   0.06,
+   0.09
+  ],
+  "target_srgb": [
+   60,
+   76,
+   44
+  ],
+  "recolour_srgb": [
+   78,
+   98,
+   52
+  ]
+ },
+ "bark": {
+  "source": "knotted_pine_bark",
+  "grey": 0.2,
+  "gain": 0.7
+ },
+ "spray": {
+  "kind": "pine",
+  "length_m": 0.55
+ },
+ "forms": {
+  "forest": {
+   "sim_forms": [
+    "pine"
+   ],
+   "height_m": [
+    15,
+    19
+   ],
+   "crown_base": 0.45,
+   "radius_m": [
+    2.6,
+    3.4
+   ],
+   "widest_at": 0.42,
+   "blunt": 0.55,
+   "dbh_m": 0.3,
+   "lean_deg": 5,
+   "sweep": 0.07,
+   "stubs": 22,
+   "l1": {
+    "count": 30,
+    "angle_deg": [
+     86,
+     62
+    ],
+    "curve_up": 0.25,
+    "wobble": 0.35,
+    "radius_frac": 0.3,
+    "whorls": 9
+   },
+   "l2": {
+    "per_m": 2.6,
+    "angle_deg": 60,
+    "len_frac": 0.35,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.12,
+   "spray_from": 0.4
+  },
+  "open": {
+   "sim_forms": [
+    "pine"
+   ],
+   "height_m": [
+    10,
+    14
+   ],
+   "crown_base": 0.05,
+   "radius_m": [
+    5.0,
+    6.5
+   ],
+   "widest_at": 0.3,
+   "blunt": 0.6,
+   "dbh_m": 0.35,
+   "lean_deg": 6,
+   "sweep": 0.08,
+   "stubs": 10,
+   "l1": {
+    "count": 26,
+    "angle_deg": [
+     92,
+     75
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.4,
+    "radius_frac": 0.38,
+    "whorls": 9
+   },
+   "l2": {
+    "per_m": 1.6,
+    "angle_deg": 60,
+    "len_frac": 0.3,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.22,
+   "spray_from": 0.4,
+   "spray_scale": 1.9
+  }
+ },
+ "flare": 0.2,
+ "tip_sprays": [
+  4,
+  8
+ ],
+ "spray_scale": 1.6,
+ "cross_cards": true
+}

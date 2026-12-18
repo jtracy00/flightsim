@@ -243,6 +243,22 @@ ROAD_SHIFT_MAX = 4.0                             # m a trunk may move off a road
 ROUGH_MIN = 1.3                                  # m; roofs 0.45-0.65 (higher where footprints cut them), crowns 2.2+ (p10) on pax
 
 
+def paved_grid(slug: str, i: int, j: int) -> np.ndarray | None:
+    """Asphalt + concrete >= 0.3 at 1.25 m (L11 masks) over lidar tile (i, j), grown by 4 px (5 m); row 0 north.
+    Shrubs (4.4) stay off it: cars, traffic, fences and guardrails stand on or beside pavement."""
+    from PIL import Image
+    n = 1024
+    out = np.zeros((n, n), bool)
+    for dj in range(4):
+        for di in range(4):
+            f = ROOT_DIR / "regions" / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
+            if not f.exists():
+                continue
+            m = np.asarray(Image.open(f).convert("RGBA"))[1:-1, 1:-1].astype(np.float32) / 255.0
+            out[(3 - dj) * 256:(4 - dj) * 256, di * 256:(di + 1) * 256] = (m[..., 0] + m[..., 1]) >= 0.3
+    return ndimage.binary_dilation(out, iterations=4)          # the mask misses outer lanes by a few metres
+
+
 def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     """Grass + forest weight at 1.25 m (L11 masks) over lidar tile (i, j), 3 x 3 mean; row 0 north."""
     from PIL import Image
@@ -258,6 +274,51 @@ def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     if np.isnan(out).all():
         return None
     return ndimage.uniform_filter(np.nan_to_num(out, nan=1.0), 3)
+
+
+SHRUB_H = (0.5, 4.0)                             # m: low growth the tree detector (MIN_H 3 m, crowns >= 1.2 m) leaves out
+SHRUB_CELL = 6                                   # cells of 0.5 m: one shrub per 3 m cell that is >= 40 % low growth
+SHRUB_FILL = 0.4
+
+
+def shrubs(big: np.ndarray, B: int, n: int, bad: np.ndarray, veg: np.ndarray | None, key: str,
+           paved: np.ndarray | None = None) -> np.ndarray:
+    """Understory (4.4): one shrub per 3 m cell where the CHM is 0.5-4 m over vegetation, away from exclusions.
+    Same record as the trees; h is the cell's 90th percentile height, r from the low-growth area."""
+    raw = big[B:B + n, B:B + n]
+    core = ndimage.gaussian_filter(big, 1.0)[B:B + n, B:B + n]
+    m = (raw >= SHRUB_H[0]) & (raw < SHRUB_H[1]) & ~bad[B:B + n, B:B + n]
+    # fences, guardrails and kerbs are lines one or two cells wide in the raw CHM: an opening by two cells
+    # removes anything narrower than ~2.5 m (2026-12-17: tennis-court fences read as rings of shrubs)
+    m = ndimage.binary_opening(m, iterations=2)
+    if paved is not None:
+        ix = np.clip((np.arange(n) * RES / 1.25).astype(int), 0, paved.shape[0] - 1)
+        m &= ~paved[np.ix_(ix, ix)]
+    if veg is not None:
+        v = veg[np.clip((np.arange(n) * RES / 1.25).astype(int), 0, veg.shape[0] - 1)]
+        v = v[:, np.clip((np.arange(n) * RES / 1.25).astype(int), 0, veg.shape[1] - 1)]
+        m &= v >= VEG_MIN
+    k = SHRUB_CELL
+    nc = n // k
+    mc = m[:nc * k, :nc * k].reshape(nc, k, nc, k)
+    frac = mc.mean((1, 3))
+    rows, cols = np.nonzero(frac >= SHRUB_FILL)
+    if not len(rows):
+        return np.zeros(0, REC)
+    hc = np.where(mc, core[:nc * k, :nc * k].reshape(nc, k, nc, k), np.nan)
+    h90 = np.nanpercentile(hc[rows, :, cols, :].reshape(len(rows), -1), 90, axis=1)
+    rng = np.random.default_rng(abs(hash(key)) % (2 ** 32))
+    jit = rng.uniform(-0.3, 0.3, (len(rows), 2)) * k * RES
+    x = (cols + 0.5) * k * RES + jit[:, 0]
+    y = n * RES - (rows + 0.5) * k * RES + jit[:, 1]
+    r = np.clip(np.sqrt(frac[rows, cols] * (k * RES) ** 2 / np.pi) * 1.15, 0.8, 2.5)
+    rec = np.zeros(len(rows), REC)
+    rec["x"], rec["y"] = np.round(np.clip(x, 0, S9 - 0.01) * 50), np.round(np.clip(y, 0, S9 - 0.01) * 50)
+    rec["h"] = np.clip(np.round(h90 / 0.25), 1, 255)
+    rr = np.clip(np.round(r / 0.1), 1, 255)
+    for f in ("r", "rn", "re", "rs", "rw"):
+        rec[f] = rr
+    return rec
 
 
 def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, float]:
@@ -280,6 +341,7 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
             re, ce = min(r0 + n, n + 2 * B), min(c0 + n, n + 2 * B)
             if rs < re and cs < ce:
                 big[rs:re, cs:ce] = a[rs - r0:re - r0, cs - c0:ce - c0]
+    big0 = big.copy()
     big[footprints(slug, i, j, B, n)] = 0.0         # roofs are not crowns (older lidar leaves them unclassified)
     d = detect(big)
     cr = crowns(d)
@@ -327,6 +389,17 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
     with open(out / f"{key}.bin", "wb") as f:
         f.write(np.uint32(len(rec)).tobytes())
         f.write(rec.tobytes())
+    if variant == DEFAULT:
+        sh = shrubs(big0, B, n, ex["water"] | ex["runway"] | ex["building"] | ex["road"], veg, key,
+                    paved_grid(slug, i, j))
+        u = ROOT_DIR / "regions" / slug / "u"
+        u.mkdir(exist_ok=True)
+        if len(sh):
+            with open(u / f"{key}.bin", "wb") as f:
+                f.write(np.uint32(len(sh)).tobytes())
+                f.write(sh.tobytes())
+        else:
+            (u / f"{key}.bin").unlink(missing_ok=True)
     return key, len(rec), time.time() - t
 
 
@@ -413,6 +486,12 @@ def main() -> None:
         region.update_layer(a.slug, "trees", level=9, tiles=tiles, count=total,
                             record="uint32 count, then per tree uint16 x, y (2 cm from the tile's SW corner), "
                                    "uint8 h (0.25 m), r, rN, rE, rS, rW (0.1 m)")
+        ut = {}
+        for f in sorted((ROOT_DIR / "regions" / a.slug / "u").glob("*.bin")):
+            ut[f.stem] = int(np.frombuffer(f.read_bytes()[:4], np.uint32)[0])
+        region.update_layer(a.slug, "understory", level=9, tiles=ut, count=sum(ut.values()),
+                            record="as trees: shrubs where the CHM is 0.5-4 m, one per 3 m cell (WORKPLAN 4.4)")
+        print(f"understory: {sum(ut.values())} shrubs in {len(ut)} tiles")
     print(f"trees: {total} in {len(keys)} tiles, {time.time() - t0:.0f} s")
 
 

@@ -250,6 +250,35 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     }
     return out;
   };
+  /** 4.4 measure: for each edge (point p, outward normal n; tools/edge_shots.py), the share of the 0-5 m band
+   *  over +-halfLen m along the edge that crown envelopes of instances within `depth` m behind the edge line (and
+   *  up to 8 m in front of it) cover, seen face-on. Envelopes are the variants' crown ellipsoids, scaled. */
+  const edgeCover = (edges: { p: number[]; n: number[] }[], depth = 15, halfLen = 50, cell = 0.25) => {
+    if (!scatter) return null;
+    const vars = scatter.variantList, inst = scatter.instances();
+    return edges.map(({ p, n }) => {
+      const tx = -n[1], ty = n[0], W = Math.round((2 * halfLen) / cell), H = Math.round(5 / cell);
+      const cov = new Uint8Array(W * H);
+      for (const a of inst) for (let k = 0; k < a.length; k += 12) {
+        const dx = a[k] - p[0], dy = a[k + 1] - p[1];
+        const d = dx * n[0] + dy * n[1], u = dx * tx + dy * ty;
+        if (d < -depth || d > 8 || Math.abs(u) > halfLen + 20) continue;
+        const v = vars[a[k + 6]], sxy = a[k + 4], sz = a[k + 5];
+        const rh = v.crown_radii_m[0] * sxy, rv = v.crown_radii_m[2] * sz, hc = 0.3 + v.crown_centre_m[2] * sz;
+        if (hc - rv > 5) continue;
+        for (let r = 0; r < H; r++) {
+          const h = (r + 0.5) * cell, q = 1 - ((h - hc) / rv) ** 2;
+          if (q <= 0) continue;
+          const w = rh * Math.sqrt(q);
+          const c0 = Math.max(0, Math.floor((u - w + halfLen) / cell)), c1 = Math.min(W - 1, Math.ceil((u + w + halfLen) / cell));
+          for (let c = c0; c <= c1; c++) cov[r * W + c] = 1;
+        }
+      }
+      let s = 0;
+      for (const x of cov) s += x;
+      return Math.round((1000 * s) / cov.length) / 10;
+    });
+  };
   // look-dev shot list (world metres from KNHK; z is height above ground): one call -> one contact sheet.
   // Hand-placed for KNHK; region-relative sets come from tools/shots.py (see useShots below).
   const LEGACY: Record<string, Shot> = {
@@ -573,7 +602,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+  (window as any).sim = { edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

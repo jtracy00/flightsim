@@ -46,7 +46,7 @@ FILES = "files.sha256"
 # layer -> (folder, file extension); the tile index lives in manifest["layers"][layer]["tiles"]
 LAYERS = {"height": ("h", ".h16z"), "colour": ("c", ".avif"), "mask": ("m", ".webp"),
           "veg": ("v", ".webp"), "buildings": ("b", ".json"), "roads": ("r", ".json"),
-          "trees": ("t", ".bin")}
+          "trees": ("t", ".bin"), "understory": ("u", ".bin")}
 
 
 

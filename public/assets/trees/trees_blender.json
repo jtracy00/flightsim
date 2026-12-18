@@ -346,5 +346,353 @@
       "tulip_poplar_open_1_lod2.glb"
     ],
     "leaves": 4133
+  },
+  "sweetgum_forest_0": {
+    "species": "sweetgum",
+    "kind": "deciduous",
+    "form": "round",
+    "height_m": 28.876049041748047,
+    "crown_radius_m": 4.971574783325195,
+    "atlas": "sweetgum",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2156.0262348172264
+    ],
+    "crown_radii_cm": [
+      497.15747833251953,
+      497.15747833251953,
+      731.5786693575782
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      6966,
+      1406
+    ],
+    "lods": [
+      "sweetgum_forest_0_lod1.glb",
+      "sweetgum_forest_0_lod2.glb"
+    ],
+    "leaves": 1755
+  },
+  "sweetgum_forest_1": {
+    "species": "sweetgum",
+    "kind": "deciduous",
+    "form": "round",
+    "height_m": 30.238906860351562,
+    "crown_radius_m": 5.411308288574219,
+    "atlas": "sweetgum",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      2231.3995807608976
+    ],
+    "crown_radii_cm": [
+      541.1308288574219,
+      541.1308288574219,
+      792.4911052742585
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      10100,
+      1794
+    ],
+    "lods": [
+      "sweetgum_forest_1_lod1.glb",
+      "sweetgum_forest_1_lod2.glb"
+    ],
+    "leaves": 3016
+  },
+  "sweetgum_open_0": {
+    "species": "sweetgum",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 22.05217170715332,
+    "crown_radius_m": 7.435965538024902,
+    "atlas": "sweetgum",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1244.5973043508943
+    ],
+    "crown_radii_cm": [
+      743.5965538024902,
+      743.5965538024902,
+      960.6198663644377
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      13270,
+      2152
+    ],
+    "lods": [
+      "sweetgum_open_0_lod1.glb",
+      "sweetgum_open_0_lod2.glb"
+    ],
+    "leaves": 3224
+  },
+  "sweetgum_open_1": {
+    "species": "sweetgum",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 21.709468841552734,
+    "crown_radius_m": 6.971375942230225,
+    "atlas": "sweetgum",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1225.4504813151812
+    ],
+    "crown_radii_cm": [
+      697.1375942230225,
+      697.1375942230225,
+      945.4964028400923
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      11622,
+      1938
+    ],
+    "lods": [
+      "sweetgum_open_1_lod1.glb",
+      "sweetgum_open_1_lod2.glb"
+    ],
+    "leaves": 2679
+  },
+  "red_maple_forest_0": {
+    "species": "red_maple",
+    "kind": "deciduous",
+    "form": "broad",
+    "height_m": 22.266185760498047,
+    "crown_radius_m": 5.1354146003723145,
+    "atlas": "maple_red",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1583.7432633431963
+    ],
+    "crown_radii_cm": [
+      513.5414600372314,
+      513.5414600372314,
+      642.8753127066084
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      7692,
+      1596
+    ],
+    "lods": [
+      "red_maple_forest_0_lod1.glb",
+      "red_maple_forest_0_lod2.glb"
+    ],
+    "leaves": 1632
+  },
+  "red_maple_forest_1": {
+    "species": "red_maple",
+    "kind": "deciduous",
+    "form": "broad",
+    "height_m": 22.093469619750977,
+    "crown_radius_m": 4.876236915588379,
+    "atlas": "maple_red",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1505.9530306154163
+    ],
+    "crown_radii_cm": [
+      487.6236915588379,
+      487.6236915588379,
+      703.3939313596816
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      14354,
+      2498
+    ],
+    "lods": [
+      "red_maple_forest_1_lod1.glb",
+      "red_maple_forest_1_lod2.glb"
+    ],
+    "leaves": 4144
+  },
+  "red_maple_open_0": {
+    "species": "red_maple",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 18.16829490661621,
+    "crown_radius_m": 8.602477073669434,
+    "atlas": "maple_red",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1017.2617230552668
+    ],
+    "crown_radii_cm": [
+      860.2477073669434,
+      860.2477073669434,
+      799.5677676063543
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      17458,
+      2996
+    ],
+    "lods": [
+      "red_maple_open_0_lod1.glb",
+      "red_maple_open_0_lod2.glb"
+    ],
+    "leaves": 5480
+  },
+  "red_maple_open_1": {
+    "species": "red_maple",
+    "kind": "deciduous_open",
+    "form": "open",
+    "height_m": 18.97979164123535,
+    "crown_radius_m": 7.4391655921936035,
+    "atlas": "maple_red",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1071.8790855705204
+    ],
+    "crown_radii_cm": [
+      743.9165592193604,
+      743.9165592193604,
+      826.1000785530147
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      12328,
+      2210
+    ],
+    "lods": [
+      "red_maple_open_1_lod1.glb",
+      "red_maple_open_1_lod2.glb"
+    ],
+    "leaves": 3410
+  },
+  "virginia_pine_forest_0": {
+    "species": "virginia_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 15.780669212341309,
+    "crown_radius_m": 3.1602838039398193,
+    "atlas": "pine_virginia",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1135.1270865247275
+    ],
+    "crown_radii_cm": [
+      316.02838039398193,
+      316.02838039398193,
+      442.93983470940344
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      8988,
+      1784
+    ],
+    "lods": [
+      "virginia_pine_forest_0_lod1.glb",
+      "virginia_pine_forest_0_lod2.glb"
+    ],
+    "leaves": 1250
+  },
+  "virginia_pine_forest_1": {
+    "species": "virginia_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 17.41978645324707,
+    "crown_radius_m": 3.42992901802063,
+    "atlas": "pine_virginia",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1259.7587513539188
+    ],
+    "crown_radii_cm": [
+      342.992901802063,
+      342.992901802063,
+      482.21989397078806
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      11140,
+      2068
+    ],
+    "lods": [
+      "virginia_pine_forest_1_lod1.glb",
+      "virginia_pine_forest_1_lod2.glb"
+    ],
+    "leaves": 1680
+  },
+  "virginia_pine_open_0": {
+    "species": "virginia_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 15.372719764709473,
+    "crown_radius_m": 6.464737415313721,
+    "atlas": "pine_virginia",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      799.4283396542326
+    ],
+    "crown_radii_cm": [
+      646.4737415313721,
+      646.4737415313721,
+      737.8436368167147
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      15928,
+      2744
+    ],
+    "lods": [
+      "virginia_pine_open_0_lod1.glb",
+      "virginia_pine_open_0_lod2.glb"
+    ],
+    "leaves": 2646
+  },
+  "virginia_pine_open_1": {
+    "species": "virginia_pine",
+    "kind": "evergreen",
+    "form": "pine",
+    "height_m": 13.303370475769043,
+    "crown_radius_m": 6.076234817504883,
+    "atlas": "pine_virginia",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      694.2430623516171
+    ],
+    "crown_radii_cm": [
+      607.6234817504883,
+      607.6234817504883,
+      636.0939852252872
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      14106,
+      2460
+    ],
+    "lods": [
+      "virginia_pine_open_1_lod1.glb",
+      "virginia_pine_open_1_lod2.glb"
+    ],
+    "leaves": 2312
   }
 }

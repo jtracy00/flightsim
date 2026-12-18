@@ -49,8 +49,8 @@ def leaves(sp: dict, out: Path) -> None:
     lab, k = ndimage.label(ndimage.binary_closing(a > 40, iterations=4))
     sizes = ndimage.sum(np.ones_like(a), lab, range(1, k + 1))
     keep = [i + 1 for i, s in enumerate(sizes) if s > 0.15 * sizes.max()]
-    if L["kind"] == "needles":
-        # dead needles -> live: keep relative luminance, take the species' colour
+    if L["kind"] == "needles" or L.get("recolour_srgb"):
+        # dead needles or autumn leaves -> summer: keep relative luminance (veins, shading), take the species' colour
         lum = srgb_to_lin(c) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         ref = np.median(lum[a > 128])
         target = srgb_to_lin(L["recolour_srgb"])

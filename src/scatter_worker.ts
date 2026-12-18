@@ -8,6 +8,8 @@ export interface ScatterInit {
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
   treeTiles?: string[];   // level-9 tiles with lidar trees (tools/tree_detect.py, WORKPLAN 4.1)
   treeDir?: string;       // "t", or a detector variant's folder (t_a, t_c) for look-dev
+  shrubTiles?: string[];  // level-9 tiles with an understory layer (u/, WORKPLAN 4.4)
+  edges?: boolean;        // forest-edge treatment on (default)
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -81,13 +83,14 @@ function footprints(i: number, j: number): Promise<Foot[]> {
 interface LidarTree { x: number; y: number; h: number; r: number }
 const treeCache = new Map<string, Promise<LidarTree[]>>();
 let treeSet: Set<string> | null = null;
+let shrubSet: Set<string> | null = null;
 /** detected trees of a level-9 tile, world metres (record layout in tools/tree_detect.py) */
-function lidarTrees(i9: number, j9: number): Promise<LidarTree[]> {
-  const k = `${i9}_${j9}`;
+function lidarTrees(i9: number, j9: number, dir = cfg.treeDir ?? "t"): Promise<LidarTree[]> {
+  const k = `${dir}/${i9}_${j9}`;
   if (!treeCache.has(k)) {
-    if (treeCache.size > 16) treeCache.delete(treeCache.keys().next().value!);
+    if (treeCache.size > 24) treeCache.delete(treeCache.keys().next().value!);
     const S9 = cfg.root / 512, ox = -cfg.root / 2 + i9 * S9, oy = -cfg.root / 2 + j9 * S9;
-    treeCache.set(k, fetch(`${cfg.base}/${cfg.treeDir ?? "t"}/${k}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
+    treeCache.set(k, fetch(`${cfg.base}/${dir}/${i9}_${j9}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
       const v = new DataView(b), n = v.getUint32(0, true), out: LidarTree[] = new Array(n);
       for (let t = 0, o = 4; t < n; t++, o += 10) {
         out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r: v.getUint8(o + 5) / 10 };
@@ -213,7 +216,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const edge = 1 - sstep(0.45, 0.85, d);       // 0 deep in the forest, 1 at a thin edge or a lone tree
     const u = hash(gx, gy, 4);
     let form: string;
-    const out = lt && occ ? edgeOut(lt) : null;
+    const out = lt && occ && cfg.edges !== false ? edgeOut(lt) : null;
     if (lt) {
       // from the measured tree: low ones are saplings, isolated wide crowns open-grown, narrow ones tall
       const slender = lt.h / Math.max(lt.r, 0.5);
@@ -233,8 +236,6 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const ol = openVars[form === "pine" ? "evergreen" : "deciduous"];
       if (ol.length) list = ol;
     }
-    const vi = list[Math.floor(hash(gx, gy, 8) * list.length) % list.length];
-    const V = cfg.variants[vi];
     // height: stand-scale variation, shorter at edges; crown radius sized to close the canopy at this spacing
     const tallness = vnoise(x, y, 260, 21);
     const nz = hash(gx, gy, 9) - 0.5;
@@ -247,6 +248,16 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     if (lt) { H = lt.h; R = lt.r; }
     else H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
     if (job.far) R *= lt ? 1.4 : 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
+    // species of a form differ in size (Virginia pine 15 m, loblolly 28 m): pick among the variants modelled near this
+    // height so none is stretched far past its build; the nearest if none is within 0.75-1.35x
+    let fit = list.filter((i) => { const q = H / cfg.variants[i].height_m; return q > 0.75 && q < 1.35; });
+    if (!fit.length) {
+      const dq = (i: number) => Math.abs(Math.log(H / cfg.variants[i].height_m));
+      const best = Math.min(...list.map(dq));
+      fit = list.filter((i) => dq(i) < best + 0.1);
+    }
+    const vi = fit[Math.floor(hash(gx, gy, 8) * fit.length) % fit.length];
+    const V = cfg.variants[vi];
     const sz = Math.max(0.2, H / V.height_m);
     const sxy = Math.max((lt ? 0.5 : 0.6) * sz, Math.min((lt ? 2.2 : 1.8) * sz, R / V.crown_radius_m));
     // tint: the calibrated species tint, scaled by this canopy's colour relative to the region's dense forest
@@ -263,14 +274,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // lidar forest edge (4.4): saplings and shrubs under the crown's outer half and beyond it, along the edge
     if (out && byForm.shrub && byForm.sapling) {
       const [nx, ny] = out, tx = -ny, ty = nx;
-      const m = job.far ? 1 : 3 + Math.floor(2 * hash(gx, gy, 30)) + (lt!.r > 4 ? 1 : 0);
+      // enough to tile the crown's width along the edge (about one per 1.5 m of crown diameter)
+      const m = job.far ? 1 : Math.min(10, 3 + Math.ceil(lt!.r * 0.9 + hash(gx, gy, 30)));
       for (let s = 0; s < m; s++) {
         const sap = hash(gx, gy, 31 + s) < 0.4;
         const sl = sap ? byForm.sapling : byForm.shrub;
         const si = sl[Math.floor(hash(gx, gy, 41 + s) * sl.length) % sl.length];
         const SV = cfg.variants[si];
         const along = (hash(gx, gy, 51 + s) - 0.5) * 2.2 * Math.max(lt!.r, 3);
-        const off = lt!.r * (0.35 + 0.75 * hash(gx, gy, 61 + s));
+        const off = lt!.r * (0.2 + 0.8 * hash(gx, gy, 61 + s));
         const ex = x + nx * off + tx * along, ey = y + ny * off + ty * along;
         const sh = sap ? 3 + 3.5 * hash(gx, gy, 71 + s) : 1.3 + 2.4 * hash(gx, gy, 71 + s);
         const ssz = sh / SV.height_m;
@@ -283,7 +295,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       }
     }
     // photo forest edge (no lidar): a wall of saplings and shrubs in the edge light, leafy to the ground (near tiles only)
-    if (!lt && !job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
+    if ((!lt || cfg.edges === false) && !job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
       const sap = hash(gx, gy, 15) < 0.45;
       const sl = sap ? byForm.sapling : byForm.shrub;
       const si = sl[Math.floor(hash(gx, gy, 16) * sl.length) % sl.length];
@@ -297,6 +309,32 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const sb = cfg.tints.deciduous;
       out_[q + 8] = sb[0] * tint[0] / base[0]; out_[q + 9] = sb[1] * tint[1] / base[1]; out_[q + 10] = sb[2] * tint[2] / base[2];
       if (++n >= job.cap) break grid;
+    }
+  }
+  // understory (4.4): low growth from the lidar (0.5-4 m), near tiles only
+  shrubSet ??= new Set(cfg.shrubTiles ?? []);
+  if (!job.far && byForm.shrub && byForm.sapling && shrubSet.has(`${job.i >> 1}_${job.j >> 1}`)) {
+    const us = (await lidarTrees(job.i >> 1, job.j >> 1, "u")).filter((t) => t.x >= x0 && t.x < x0 + S && t.y > y1 - S && t.y <= y1);
+    const sb = cfg.tints.deciduous;
+    for (const t of us) {
+      if (n >= job.cap) break;
+      const gx = Math.round(t.x * 50), gy = Math.round(t.y * 50);
+      const sap = t.h > 2.6;
+      const sl = sap ? byForm.sapling : byForm.shrub;
+      const si = sl[Math.floor(hash(gx, gy, 116) * sl.length) % sl.length];
+      const SV = cfg.variants[si];
+      const ssz = Math.max(0.3, t.h) / SV.height_m;
+      // canopy colour under the shrub, as for the trees
+      const c = Math.min(N - 1, Math.max(0, Math.floor((t.x - x0) / px))), r = Math.min(N - 1, Math.max(0, Math.floor((y1 - t.y) / px)));
+      const o = (r * N + c) * 4;
+      const mixc = (k: number) => Math.min(1.4, Math.max(0.7, (0.6 * lin(veg[o + k]) + 0.4 * ref[k]) / ref[k]));
+      const g = mixc(1);
+      const q = n * 12;
+      out_[q] = t.x; out_[q + 1] = t.y; out_[q + 2] = ground(t.x, t.y) - 0.15; out_[q + 3] = hash(gx, gy, 117) * Math.PI * 2;
+      out_[q + 4] = Math.max(0.6 * ssz, Math.min(1.8 * ssz, t.r / SV.crown_radius_m)); out_[q + 5] = ssz; out_[q + 6] = si;
+      out_[q + 7] = hash(gx, gy, 118);
+      out_[q + 8] = sb[0] * Math.min(mixc(0), g * 1.1); out_[q + 9] = sb[1] * g; out_[q + 10] = sb[2] * Math.min(mixc(2), g * 1.1);
+      n++;
     }
   }
   return { type: "done", id: job.id, data: out_, count: n };

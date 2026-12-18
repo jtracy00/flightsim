@@ -11,7 +11,7 @@ import type { ScatterInit, ScatterJob, ScatterResult } from "./scatter_worker";
 const L = 10;
 const NEAR_M = 2000, FAR_M = 4200, MAX_AGL = 6000;
 const NEAR_SLOTS = 44, FAR_SLOTS = 120;
-const NEAR_CAP = Math.ceil(92 * 92 * 1.3), FAR_CAP = 46 * 46;
+const NEAR_CAP = Math.ceil(92 * 92 * 2.2), FAR_CAP = 46 * 46;   // near: trees, edge shrubs and the understory layer (4.4)
 const WORKERS = 3;
 // Species tints (linear albedo multipliers) as calibrated for the hero lidar trees against the same imagery
 // (tools/prep_web.py medians for knhk_hero); the scatter scales them by each tree's own canopy colour.
@@ -55,6 +55,10 @@ export class Scatter implements Drawable {
   private nextJob = 1;
   private zeros = new Float32Array(NEAR_CAP * 12);
   stats = { tiles: 0, trees: 0, pending: 0, missing: 0, starved: 0 };
+  private cpu: (Float32Array | null)[] = [];
+  /** every placed instance (12 floats each: x, y, z, rot, sxy, sz, variant, ...) of the ready slots */
+  instances(): Float32Array[] { return this.slots.map((sl, k) => (sl && sl.ready ? this.cpu[k] : null)).filter((a): a is Float32Array => !!a); }
+  get variantList() { return this.trees.vars; }
   private counts: number[] = [];
 
   private base: string;
@@ -85,6 +89,11 @@ export class Scatter implements Drawable {
       // ?lidartrees=0 falls back to the scatter (A/B against the lidar trees)
       treeTiles: new URLSearchParams(location.search).get("lidartrees") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).trees?.tiles ?? {}),
+      // ?edges=0 turns off the forest-edge treatment (open-grown edge trees, edge shrubs; 4.4) for A/B
+      edges: new URLSearchParams(location.search).get("edges") !== "0",
+      // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
+      shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
+        Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),
       variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, open: /_open(_|$)/.test(v.name) })),
     };
     for (let k = 0; k < WORKERS; k++) {
@@ -120,6 +129,7 @@ export class Scatter implements Drawable {
     if (!slot || slot.job !== r.id) return;   // released or reassigned while the worker was busy
     const [at] = this.slotRange(s);
     if (r.data.length) this.trees.setInstances(at, r.data);
+    this.cpu[s] = r.data.subarray(0, r.count * 12);   // for sim.edgeCover and other checks
     slot.ready = true;
     this.counts[s] = r.count;
     // the other density of the same tile can go now that this one is drawn
