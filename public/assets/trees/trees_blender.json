@@ -28,7 +28,12 @@
     ],
     "leaves": 3728,
     "crown_cover_radius_m": 5.16,
-    "leaf_lum_lin": 0.0709
+    "leaf_lum_lin": 0.0709,
+    "leaf_rgb_lin": [
+      0.0494,
+      0.0815,
+      0.0289
+    ]
   },
   "white_oak_forest_1": {
     "species": "white_oak",
@@ -59,7 +64,12 @@
     ],
     "leaves": 3246,
     "crown_cover_radius_m": 4.975,
-    "leaf_lum_lin": 0.0709
+    "leaf_lum_lin": 0.0709,
+    "leaf_rgb_lin": [
+      0.0494,
+      0.0815,
+      0.0289
+    ]
   },
   "white_oak_open_0": {
     "species": "white_oak",
@@ -90,7 +100,12 @@
     ],
     "leaves": 6765,
     "crown_cover_radius_m": 12.401,
-    "leaf_lum_lin": 0.0709
+    "leaf_lum_lin": 0.0709,
+    "leaf_rgb_lin": [
+      0.0494,
+      0.0815,
+      0.0289
+    ]
   },
   "white_oak_open_1": {
     "species": "white_oak",
@@ -121,7 +136,12 @@
     ],
     "leaves": 7114,
     "crown_cover_radius_m": 11.903,
-    "leaf_lum_lin": 0.0709
+    "leaf_lum_lin": 0.0709,
+    "leaf_rgb_lin": [
+      0.0494,
+      0.0815,
+      0.0289
+    ]
   },
   "loblolly_pine_forest_0": {
     "species": "loblolly_pine",
@@ -152,7 +172,12 @@
     ],
     "leaves": 2051,
     "crown_cover_radius_m": 3.884,
-    "leaf_lum_lin": 0.0585
+    "leaf_lum_lin": 0.0585,
+    "leaf_rgb_lin": [
+      0.0384,
+      0.0679,
+      0.0245
+    ]
   },
   "loblolly_pine_forest_1": {
     "species": "loblolly_pine",
@@ -183,7 +208,12 @@
     ],
     "leaves": 1751,
     "crown_cover_radius_m": 3.85,
-    "leaf_lum_lin": 0.0585
+    "leaf_lum_lin": 0.0585,
+    "leaf_rgb_lin": [
+      0.0384,
+      0.0679,
+      0.0245
+    ]
   },
   "loblolly_pine_open_0": {
     "species": "loblolly_pine",
@@ -214,7 +244,12 @@
     ],
     "leaves": 2331,
     "crown_cover_radius_m": 5.433,
-    "leaf_lum_lin": 0.0585
+    "leaf_lum_lin": 0.0585,
+    "leaf_rgb_lin": [
+      0.0384,
+      0.0679,
+      0.0245
+    ]
   },
   "loblolly_pine_open_1": {
     "species": "loblolly_pine",
@@ -245,7 +280,12 @@
     ],
     "leaves": 2722,
     "crown_cover_radius_m": 5.445,
-    "leaf_lum_lin": 0.0585
+    "leaf_lum_lin": 0.0585,
+    "leaf_rgb_lin": [
+      0.0384,
+      0.0679,
+      0.0245
+    ]
   },
   "tulip_poplar_forest_0": {
     "species": "tulip_poplar",
@@ -276,7 +316,12 @@
     ],
     "leaves": 2620,
     "crown_cover_radius_m": 3.998,
-    "leaf_lum_lin": 0.0996
+    "leaf_lum_lin": 0.0996,
+    "leaf_rgb_lin": [
+      0.0712,
+      0.1147,
+      0.0332
+    ]
   },
   "tulip_poplar_forest_1": {
     "species": "tulip_poplar",
@@ -307,7 +352,12 @@
     ],
     "leaves": 2973,
     "crown_cover_radius_m": 4.21,
-    "leaf_lum_lin": 0.0996
+    "leaf_lum_lin": 0.0996,
+    "leaf_rgb_lin": [
+      0.0712,
+      0.1147,
+      0.0332
+    ]
   },
   "tulip_poplar_open_0": {
     "species": "tulip_poplar",
@@ -338,7 +388,12 @@
     ],
     "leaves": 4440,
     "crown_cover_radius_m": 7.131,
-    "leaf_lum_lin": 0.0996
+    "leaf_lum_lin": 0.0996,
+    "leaf_rgb_lin": [
+      0.0712,
+      0.1147,
+      0.0332
+    ]
   },
   "tulip_poplar_open_1": {
     "species": "tulip_poplar",
@@ -369,7 +424,12 @@
     ],
     "leaves": 4133,
     "crown_cover_radius_m": 6.532,
-    "leaf_lum_lin": 0.0996
+    "leaf_lum_lin": 0.0996,
+    "leaf_rgb_lin": [
+      0.0712,
+      0.1147,
+      0.0332
+    ]
   },
   "sweetgum_forest_0": {
     "species": "sweetgum",
@@ -400,7 +460,12 @@
     ],
     "leaves": 1755,
     "crown_cover_radius_m": 4.062,
-    "leaf_lum_lin": 0.0685
+    "leaf_lum_lin": 0.0685,
+    "leaf_rgb_lin": [
+      0.0484,
+      0.0788,
+      0.0251
+    ]
   },
   "sweetgum_forest_1": {
     "species": "sweetgum",
@@ -431,7 +496,12 @@
     ],
     "leaves": 3016,
     "crown_cover_radius_m": 4.83,
-    "leaf_lum_lin": 0.0685
+    "leaf_lum_lin": 0.0685,
+    "leaf_rgb_lin": [
+      0.0484,
+      0.0788,
+      0.0251
+    ]
   },
   "sweetgum_open_0": {
     "species": "sweetgum",
@@ -462,7 +532,12 @@
     ],
     "leaves": 3224,
     "crown_cover_radius_m": 6.659,
-    "leaf_lum_lin": 0.0685
+    "leaf_lum_lin": 0.0685,
+    "leaf_rgb_lin": [
+      0.0484,
+      0.0788,
+      0.0251
+    ]
   },
   "sweetgum_open_1": {
     "species": "sweetgum",
@@ -493,7 +568,12 @@
     ],
     "leaves": 2679,
     "crown_cover_radius_m": 6.291,
-    "leaf_lum_lin": 0.0685
+    "leaf_lum_lin": 0.0685,
+    "leaf_rgb_lin": [
+      0.0484,
+      0.0788,
+      0.0251
+    ]
   },
   "red_maple_forest_0": {
     "species": "red_maple",
@@ -524,7 +604,12 @@
     ],
     "leaves": 1632,
     "crown_cover_radius_m": 3.697,
-    "leaf_lum_lin": 0.0665
+    "leaf_lum_lin": 0.0665,
+    "leaf_rgb_lin": [
+      0.0503,
+      0.075,
+      0.0295
+    ]
   },
   "red_maple_forest_1": {
     "species": "red_maple",
@@ -555,7 +640,12 @@
     ],
     "leaves": 4144,
     "crown_cover_radius_m": 4.361,
-    "leaf_lum_lin": 0.0665
+    "leaf_lum_lin": 0.0665,
+    "leaf_rgb_lin": [
+      0.0503,
+      0.075,
+      0.0295
+    ]
   },
   "red_maple_open_0": {
     "species": "red_maple",
@@ -586,7 +676,12 @@
     ],
     "leaves": 5480,
     "crown_cover_radius_m": 6.765,
-    "leaf_lum_lin": 0.0665
+    "leaf_lum_lin": 0.0665,
+    "leaf_rgb_lin": [
+      0.0503,
+      0.075,
+      0.0295
+    ]
   },
   "red_maple_open_1": {
     "species": "red_maple",
@@ -617,7 +712,12 @@
     ],
     "leaves": 3410,
     "crown_cover_radius_m": 6.245,
-    "leaf_lum_lin": 0.0665
+    "leaf_lum_lin": 0.0665,
+    "leaf_rgb_lin": [
+      0.0503,
+      0.075,
+      0.0295
+    ]
   },
   "virginia_pine_forest_0": {
     "species": "virginia_pine",
@@ -648,7 +748,12 @@
     ],
     "leaves": 1250,
     "crown_cover_radius_m": 2.687,
-    "leaf_lum_lin": 0.0646
+    "leaf_lum_lin": 0.0646,
+    "leaf_rgb_lin": [
+      0.0507,
+      0.0728,
+      0.025
+    ]
   },
   "virginia_pine_forest_1": {
     "species": "virginia_pine",
@@ -679,7 +784,12 @@
     ],
     "leaves": 1680,
     "crown_cover_radius_m": 2.781,
-    "leaf_lum_lin": 0.0646
+    "leaf_lum_lin": 0.0646,
+    "leaf_rgb_lin": [
+      0.0507,
+      0.0728,
+      0.025
+    ]
   },
   "virginia_pine_open_0": {
     "species": "virginia_pine",
@@ -710,7 +820,12 @@
     ],
     "leaves": 2646,
     "crown_cover_radius_m": 5.905,
-    "leaf_lum_lin": 0.0646
+    "leaf_lum_lin": 0.0646,
+    "leaf_rgb_lin": [
+      0.0507,
+      0.0728,
+      0.025
+    ]
   },
   "virginia_pine_open_1": {
     "species": "virginia_pine",
@@ -741,7 +856,12 @@
     ],
     "leaves": 2312,
     "crown_cover_radius_m": 5.147,
-    "leaf_lum_lin": 0.0646
+    "leaf_lum_lin": 0.0646,
+    "leaf_rgb_lin": [
+      0.0507,
+      0.0728,
+      0.025
+    ]
   },
   "understory_sapling_0": {
     "species": "understory",
@@ -772,7 +892,12 @@
     ],
     "leaves": 435,
     "crown_cover_radius_m": 2.435,
-    "leaf_lum_lin": 0.0664
+    "leaf_lum_lin": 0.0664,
+    "leaf_rgb_lin": [
+      0.0489,
+      0.0753,
+      0.0288
+    ]
   },
   "understory_sapling_1": {
     "species": "understory",
@@ -803,7 +928,12 @@
     ],
     "leaves": 622,
     "crown_cover_radius_m": 2.409,
-    "leaf_lum_lin": 0.0664
+    "leaf_lum_lin": 0.0664,
+    "leaf_rgb_lin": [
+      0.0489,
+      0.0753,
+      0.0288
+    ]
   },
   "understory_shrub_0": {
     "species": "understory",
@@ -834,7 +964,12 @@
     ],
     "leaves": 363,
     "crown_cover_radius_m": 2.354,
-    "leaf_lum_lin": 0.0664
+    "leaf_lum_lin": 0.0664,
+    "leaf_rgb_lin": [
+      0.0489,
+      0.0753,
+      0.0288
+    ]
   },
   "understory_shrub_1": {
     "species": "understory",
@@ -865,6 +1000,11 @@
     ],
     "leaves": 309,
     "crown_cover_radius_m": 2.539,
-    "leaf_lum_lin": 0.0664
+    "leaf_lum_lin": 0.0664,
+    "leaf_rgb_lin": [
+      0.0489,
+      0.0753,
+      0.0288
+    ]
   }
 }

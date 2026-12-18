@@ -817,6 +817,29 @@ that already shows the real trees, so the scene reads as evenly spaced polka dot
     flagged under 2.7.
   - Frame time (rAF, 1280 x 800): forest_150m 24.9-25.1 ms (24.7 before), forest_canopy_60m 26.8 ms (25.4).
     The LOD choice uses the unstretched crown radius; using the stretched one cost ~1.5 ms.
+  - **Blind A/B, round 1 (`t48_tint`): you picked the sim in all 24 pairs**, so it was always identifiable.
+    You saw more varied colour; the numbers agreed. Exposure was not it: the pairs were already brightness
+    matched, and a lower sim exposure made the canopy's contrast worse (p95/p50 1.44 → 1.55), since highlights
+    are no longer compressed. Round 2 (2026-12-18), measured at crown scale (3 m) from above at 400 m:
+    | | photo | before | after |
+    |---|---|---|---|
+    | R/G spread (SD) | 0.020 | 0.050 | 0.032 |
+    | B/G mean | 0.705 | 0.639 | 0.660 |
+    | saturation | 0.35 | 0.44 | 0.41 |
+    | luma CV | 0.085 | 0.178 | 0.147 |
+    | warm crowns | 0 % | 7 % | 0 % |
+
+    Changes:
+    - One leaf hue for all species in the shader: each texel keeps its brightness and 30 % of its own colour.
+      Red maple and sweetgum sprays are sparse, so their red-brown stems averaged into yellow-olive crowns
+      from 60–150 m (rendered R/G 0.94 and 1.01 vs 0.80). These were the "orange crowns" seen in the obliques.
+    - Per-tree random hue narrowed to mostly brightness.
+    - The photo under a tree sets its brightness but moves its hue at most 6 %.
+    - Canopy tint blue x 1.22.
+    - Impostor shade floor 0.3: light scattered in the canopy fills the shade. 0.5 overshot at 1500 m.
+    - Ruled out: per-tree hue as the brightness cause, leaf translucency, and transparent-texel bleed (small).
+    - Round-2 pairs: `ab.html?tag=t49_leaf`. 1500 m crown size is now +19 % (limit 20 %); the far canopy
+      will change that view.
   - Next: the far canopy (stop instances past a few pixels per tree, shade the photo as canopy with view and sun
     dependence, dithered cross-fade, check the climb video), then crown outlines from the watershed polygons if
     the ellipses aren't enough.

@@ -79,6 +79,14 @@ def height_map(pos: np.ndarray, uv: np.ndarray, tri: np.ndarray, alpha: np.ndarr
     return h, r, RES
 
 
+def leaf_rgb(atlas: str) -> list[float]:
+    """Mean linear colour of an atlas's leaves (as leaf_lum); species colours are evened out with it (4.8)."""
+    a = np.asarray(Image.open(TREES / f"{atlas}.png").convert("RGBA")).astype(np.float32) / 255.0
+    leaf = a[:, : a.shape[1] // 2]
+    lin = leaf[..., :3][leaf[..., 3] > 0.5] ** 2.2
+    return [round(float(v), 4) for v in lin.mean(0)]
+
+
 def leaf_lum(atlas: str) -> float:
     """Mean linear luma of an atlas's leaves (its left half, alpha > 0.5). The sim evens species out toward their
     kind's mean with it (scatter_worker, WORKPLAN 4.8): the tulip poplar atlas is ~40 % brighter than the oaks and
@@ -96,6 +104,7 @@ def write_leaf_lum() -> None:
         for v in d.values():
             if (TREES / f"{v['atlas']}.png").exists():
                 v["leaf_lum_lin"] = leaf_lum(v["atlas"])
+                v["leaf_rgb_lin"] = leaf_rgb(v["atlas"])
         f.write_text(json.dumps(d, indent=2) + "\n")
 
 

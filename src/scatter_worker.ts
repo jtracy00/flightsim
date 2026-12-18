@@ -2,7 +2,7 @@
 // and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
 // tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
 
-export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; leaf_lum?: number; open?: boolean }
+export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; leaf_lum?: number; leaf_rgb?: number[]; open?: boolean }
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
@@ -19,18 +19,23 @@ const HN = 259;
 const GRID = 92;   // near grid per tile side: 640 / 92 = 6.96 m, about one canopy tree per crown in closed forest
 
 let cfg: ScatterInit;
-let kindLum: Record<string, number> | null = null;
-/** brightness gain that pulls a variant's leaf atlas 80 % of the way to the trees' mean (by distinct atlas
- *  brightness; deciduous and evergreen share one mean, shrubs have their own) */
-function speciesGain(V: ScatterVariant): number {
+let kindLum: Record<string, number[]> | null = null;
+/** per-channel gain that pulls a variant's leaf atlas colour 80 % of the way to the trees' mean colour (over
+ *  distinct atlases; deciduous and evergreen share one mean, shrubs have their own). Brightness: the tulip poplar
+ *  atlas is 40 % brighter than the rest; hue: from straight above the photo's crowns differ in R/G by 0.02 (SD at
+ *  3 m), the species atlases by several times that. */
+function speciesGain(V: ScatterVariant): number[] {
   const kindOf = (v: ScatterVariant) => (v.kind === "shrub" ? "shrub" : "tree");
   if (!kindLum) {
-    const by: Record<string, Set<number>> = {};
-    for (const v of cfg.variants) if (v.leaf_lum && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Set()).add(v.leaf_lum);
-    kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => [k, [...s].reduce((a, b) => a + b, 0) / s.size]));
+    const by: Record<string, Map<string, number[]>> = {};
+    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), v.leaf_rgb);
+    kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => {
+      const l = [...s.values()];
+      return [k, [0, 1, 2].map((c) => l.reduce((a, b) => a + b[c], 0) / l.length)];
+    }));
   }
   const ref = kindLum[kindOf(V)];
-  return V.leaf_lum && ref ? Math.min(1.25, Math.max(0.6, Math.pow(ref / V.leaf_lum, 0.8))) : 1;
+  return [0, 1, 2].map((c) => (V.leaf_rgb && ref ? Math.min(1.25, Math.max(0.6, Math.pow(ref[c] / V.leaf_rgb[c], 0.8))) : 1));
 }
 const byForm: Record<string, number[]> = {};
 // open-grown variants (crowns to the ground, tools/blender/trees "open" forms) for trees on a forest edge (4.4)
@@ -304,11 +309,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const base = cfg.tints[kind] ?? cfg.tints.deciduous;
     const mixc = (k: number) => Math.min(1.5, Math.max(0.6, (0.6 * t[k] + 0.4 * ref[k]) / ref[k]));
     const g = mixc(1);
+    // the photo sets the tree's brightness, but its hue moves R/G and B/G by at most 6 %: under an edge tree the
+    // photo is often field or marsh, and a free hue put yellow-orange crowns in a July canopy (4.8; from above the
+    // photo's crowns differ in R/G by only 0.02)
+    const hue = (k: number) => Math.min(1.06, Math.max(0.94, mixc(k) / g));
     // species evened out (4.8): each variant's leaves pulled most of the way to the trees' mean brightness, so a
     // bright atlas (tulip poplar, +40 %) doesn't put pale discs on the canopy the photo doesn't show; a fifth of the
     // difference is kept
     const sg = speciesGain(V);
-    const tint = [base[0] * Math.min(mixc(0), g * 1.1) * sg, base[1] * g * sg, base[2] * Math.min(mixc(2), g * 1.1) * sg];
+    const tint = [base[0] * g * hue(0) * sg[0], base[1] * g * sg[1], base[2] * g * hue(2) * sg[2]];
     const k = n * 12;
     out_[k] = x; out_[k + 1] = y; out_[k + 2] = ground(x, y) - 0.3; out_[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
     out_[k + 4] = sxy; out_[k + 5] = sz; out_[k + 6] = vi; out_[k + 7] = hash(gx, gy, 13);

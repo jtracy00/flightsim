@@ -5,7 +5,7 @@ export interface TreeVariant {
   /** radius of the disc the mesh covers seen from above (tools/canopy_maps.py); lidar trees are sized by it */
   crown_cover_radius_m?: number;
   /** mean linear luma of the variant's leaf atlas (tools/canopy_maps.py); species are evened out with it (4.8) */
-  leaf_lum_lin?: number;
+  leaf_lum_lin?: number; leaf_rgb_lin?: number[];
   crown_centre_m: number[]; crown_radii_m: number[]; lods: string[]; atlas: string; count: number;
 }
 export interface Preset { pos: [number, number, number]; target: [number, number, number]; fov: number }

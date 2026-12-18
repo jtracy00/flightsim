@@ -13,6 +13,7 @@ struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: impost
 @group(2) @binding(0) var<uniform> D: Draw;
 
 const IMP_N: f32 = 8.0;   // impostor frames per side
+const IMP_SHADE_FLOOR: f32 = 0.3;   // impostor sunlight never below this share in shade (fsImp)
 const LEAF_GAIN: f32 = 1.6;   // in-engine canopy shading compensation (render-from-above vs ortho canopy)
 
 fn rotZ(p: vec3f, a: f32) -> vec3f {
@@ -27,7 +28,15 @@ fn crownAO(local: vec3f, vi: VarInfo) -> f32 {
 }
 // horizontal stretch of a lidar crown (4.8: the ellipse of its N/E/S/W extents), world x and y; 0 = round
 fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f(ax, 1.0 / ax); }
-fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.82, 0.9, 0.78), vec3f(1.12, 1.1, 0.92), rnd); }
+// One leaf hue for every species (4.8): a texel keeps its brightness (the leaf detail) and 30 % of its own colour.
+// Sparse sprays (red maple, sweetgum) show much of their red-brown stems, which averaged from 60-150 m away into
+// yellow-olive crowns (R/G 0.94 and 1.01 rendered vs 0.80 for the rest, pax); per-species gains can't fix a mix
+// that changes with distance. LEAF_HUE: the mean linear leaf colour of the tree atlases over its luma.
+const LEAF_HUE = vec3f(0.72, 1.146, 0.388);
+fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))) * LEAF_HUE, tc, 0.3); }
+// per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
+// over 3 m, pax); the wider swing this had (R/G +-5 %) read as olive and yellow crowns in a green canopy (4.8)
+fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.9, 0.93, 0.83), vec3f(1.04, 1.06, 0.9), rnd); }
 
 fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32) -> vec3f {
   let E = sunLight(world.z);
@@ -112,6 +121,7 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   let bark = i.uv.x > 0.5;
   var tc = t.rgb;
   if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85; }   // bark: greyer, real trunks are muted
+  else { tc = leafColour(tc); }
   let base = tc * select(i.tint, vec3f(1.0), bark) * i.ao;
   let V = normalize(F.camPos - i.world);
   let sh = shadowAt(i.world, normalize(i.nrm));
@@ -217,7 +227,10 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   var n = rotZ(normalize(nrm + vec3f(0.0, 0.0, 1e-3)), i.yaw_var.x);
   let V = normalize(F.camPos - i.world);
   // a billboard can't self-shadow through the shadow map: occlude sunlight deep inside the crown instead
-  let sh = shadowAt(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
+  // the floor: light scattered between crowns and leaves fills a real canopy's shade. From straight above the
+  // render's crown-to-crown brightness spread was twice the photo's (luma CV 0.18 vs 0.085 at 400 m, pax) with
+  // full-depth shade; a floor of 0.5 overshot at 1500 m (4.8)
+  let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * shadowAt(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
   var o: FOut;
   o.c = vec4f(foliage(base, n, V, i.world, sh), a);
   return o;
@@ -263,6 +276,7 @@ struct BOut { @location(0) alb: vec4f, @location(1) nrm: vec4f };
   var o: BOut;
   var tc = t.rgb;
   if (i.uv.x > 0.5) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85 / 0.85; }
+  else { tc = leafColour(tc); }
   o.alb = vec4f(tc * i.ao, 1.0);
   // a: bark 0; foliage 0.5 + 0.5 * crown depth term (1 = outer shell, lower = deep inside the crown)
   o.nrm = vec4f(n * 0.5 + 0.5, select(0.5 + 0.5 * saturate((i.ao - 0.38) / 0.62), 0.0, i.uv.x > 0.5));
