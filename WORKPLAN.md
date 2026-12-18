@@ -615,6 +615,16 @@ far. This adds a whole-region check so a new region can't regress silently.
   200 trees each) from the 0.3 m photo and lidar.
 - **Done when**: F1 >= 0.8 for canopy-dominant trees in open and suburban patches, >= 0.7 in dense
   forest; height error < 1.5 m RMS; crown-radius error < 25%.
+- **Status (2026-12-17): detector built, labels needed to tune it.** `tools/tree_detect.py` (also the `trees`
+  build stage, after buildings): pit-free CHM (`tools/chm.py`), tops in a window of 1.5 + 0.15 h m, marker
+  watershed, neighbouring tops merged when the dip between them is shallow and they are close; roofs removed
+  three ways (footprints grown 3 m, crowns as smooth as a roof plane, tops not on vegetation in the mask).
+  10 bytes a tree in `regions/<slug>/t/<i>_<j>.bin`; 18 s per 1.28 km tile. The runtime (`scatter_worker.ts`)
+  puts each 3D tree on a detected crown with its measured height and crown radius when the region has them.
+  On pax by eye: ~80 trees/ha in dense forest, roofs clean, lone open-grown trees still split 2–3 ways.
+  **Labelling page**: `npm run dev`, then http://localhost:5173/label.html. Patches are cut by
+  `tools/label_patches.py <slug> [--near pax_dev]` (3 tree patches and 300 ground-cover points per region);
+  labels save to `reference/labels/<slug>/` (tracked). `tree_detect.py <slug> --score` reports F1 per patch.
 
 ### 4.2 Canopy check against the lidar
 - **Do**: rasterise the placed trees (their meshes' heights) to a synthetic CHM.
@@ -927,8 +937,8 @@ the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's
 2. Surroundings out to ~150 km: OK at ~300 MB per region?
 3. Test regions R2–R5: keep the suggestions or pick your own?
 4. Any non-PD data allowed (e.g. CC BY canopy-height maps for no-lidar areas)? Default: no.
-5. Dense lidar (2.11): coarser read everywhere, full density only near the centre, or accept ~3 h?
-   Default if not decided: full density within 1.5 km of the centre, capped density beyond (3 km measured at
-   ~13 tiles x 20 min on boulder, so it was halved).
-6. Share lidar between overlapping regions by snapping region centres to a 1,280 m grid (centres move up to
-   640 m)? Default: yes.
+5. ~~Dense lidar~~ Decided 2026-12-17: download it (full density within 1.5 km of the centre, capped beyond;
+   boulder's 256 tiles took one day in the background).
+6. ~~Centre snapping~~ Decided 2026-12-17: yes. New regions snap to a 1,280 m grid (`snap_m` keeps the built
+   ones where they are; `snap_to` aligns with another region: pax_dev with pax). Lidar tiles are shared through
+   `cache/lidar_shared/<epsg>/` by UTM corner (hard links, no extra disk), taken only when at least as dense.

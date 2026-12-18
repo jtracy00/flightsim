@@ -105,6 +105,9 @@ class Region:
                 "colour_insets": []}
 
 
+SNAP_M = 1280.0                              # region centre grid (m): one lidar tile, so tiles coincide
+
+
 def load(slug: str) -> Region:
     from pyproj import Transformer
     specs = json.loads(SPECS.read_text())["regions"]
@@ -112,13 +115,19 @@ def load(slug: str) -> Region:
         raise SystemExit(f"no region '{slug}' in {SPECS.relative_to(ROOT_DIR)} (known: {', '.join(specs)})")
     s = specs[slug]
     r = Region(slug=slug, title=s["title"], lat=s["lat"], lon=s["lon"], radius_mi=s["radius_mi"], id=s.get("id", ""),
-               extra={k: v for k, v in s.items() if k not in ("title", "lat", "lon", "radius_mi", "id")})
+               extra={k: v for k, v in s.items() if k not in ("title", "lat", "lon", "radius_mi", "id", "snap_m", "snap_to")})
     if r.area_sqmi > MAX_SQMI + 1e-6:
         raise SystemExit(f"{slug}: radius {r.radius_mi} mi is {r.area_sqmi:.1f} sq mi; the limit is {MAX_SQMI:.0f} "
                          f"(radius <= {math.sqrt(MAX_SQMI / math.pi):.2f} mi)")
     r.epsg = utm_epsg(r.lon, r.lat)
     x, y = Transformer.from_crs(4326, r.epsg, always_xy=True).transform(r.lon, r.lat)
-    r.centre = (round(x / 10) * 10, round(y / 10) * 10)
+    # centres snap to a 1,280 m grid (one lidar tile) so overlapping regions share lidar tiles (decision 6);
+    # "snap_to": <slug> aligns with another region's grid instead, "snap_m" overrides (built regions keep 10 m)
+    snap = float(s.get("snap_m", SNAP_M))
+    ax, ay = load(s["snap_to"]).centre if s.get("snap_to") else (0.0, 0.0)
+    r.centre = (ax + round((x - ax) / snap) * snap, ay + round((y - ay) / snap) * snap)
+    r.centre = (int(r.centre[0]) if float(r.centre[0]).is_integer() else r.centre[0],
+                int(r.centre[1]) if float(r.centre[1]).is_integer() else r.centre[1])
     B = ROOT / 2 ** BLOCK_L
     r.half = math.ceil((r.radius_m + SKIRT_M) / B) * B
     return r

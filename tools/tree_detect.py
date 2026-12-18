@@ -1,0 +1,346 @@
+"""Individual trees from the lidar canopy height model (WORKPLAN 4.1).
+
+    tools/.venv/bin/python -I tools/tree_detect.py <slug> [--only i_j,...] [--jobs 4]
+    tools/.venv/bin/python -I tools/tree_detect.py <slug> --score       # against the hand labels (label.html)
+
+Per 1,280 m lidar tile (cache/<slug>/lidar/<i>_<j>_chm.tif, 0.5 m):
+  1. pit-free CHM (chm.fill: empty cells and returns that fell through the crown take their neighbourhood)
+  2. light smoothing (gaussian, 0.5 m)
+  3. tree tops: local maxima >= 3 m in a window that grows with height (Popescu & Wynne 2004, deciduous:
+     width = 2.51 + 0.00901 h^2 m), keeping the highest top when two sit within 1 m
+  4. crowns: marker-controlled watershed on the inverted CHM, each crown limited to cells >= 45 % of its top
+Per tree: position, height, crown radius (equal-area) and the radius in 4 directions (N, E, S, W).
+
+Writes regions/<slug>/t/<i>_<j>.bin: uint16 header count, then per tree 10 bytes little-endian:
+  x, y  uint16  metres from the tile's SW corner x 50 (2 cm steps)
+  h     uint8   height, 0.25 m steps (to 63.75 m)
+  r     uint8   equal-area crown radius, 0.1 m steps
+  rN rE rS rW   uint8 x 4, crown extent from the top in each direction, 0.1 m steps
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+from scipy import ndimage
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chm as chmlib  # noqa: E402
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+ROOT = 655360.0
+S9 = ROOT / 2 ** 9
+RES = 0.5
+MIN_H = 3.0
+CROWN_FRAC = 0.45
+WINDOWS = (3, 5, 7, 9, 11, 13, 15, 17, 21, 25)             # max-filter sizes (cells)
+REC = np.dtype([("x", "<u2"), ("y", "<u2"), ("h", "u1"), ("r", "u1"), ("rn", "u1"), ("re", "u1"), ("rs", "u1"), ("rw", "u1")])
+
+
+def window_cells(h: np.ndarray) -> np.ndarray:
+    """Local-maximum window width in cells for canopy height h (m): about half a crown's width, so neighbouring
+    crowns in closed forest keep their own tops (Popescu's open-grown rule gave 10 m windows at 28 m height and
+    a third of the crowns); over-split crowns are merged afterwards by the dip between them."""
+    w = (1.5 + 0.15 * h) / RES
+    return np.clip(np.round(w), 3, WINDOWS[-1])
+
+
+def detect(h: np.ndarray) -> dict:
+    """Trees in a CHM array (row 0 north, RES m cells). Returns arrays in cell coordinates."""
+    hs = ndimage.gaussian_filter(h, 1.0)
+    want = window_cells(hs)
+    top = np.zeros(h.shape, bool)
+    for w in WINDOWS:
+        sel = (want <= w) & (want > (WINDOWS[WINDOWS.index(w) - 1] if w != WINDOWS[0] else 0))
+        if not sel.any():
+            continue
+        top |= sel & (hs >= ndimage.maximum_filter(hs, size=w)) & (hs >= MIN_H)
+    # plateaus (equal neighbours) give several tops: keep one per connected group
+    lab, n = ndimage.label(top, np.ones((3, 3), bool))
+    if n == 0:
+        return {"row": np.zeros(0), "col": np.zeros(0), "h": np.zeros(0), "labels": np.zeros(h.shape, np.int32)}
+    pos = np.array(ndimage.center_of_mass(top, lab, range(1, n + 1)))
+    rr, cc = np.round(pos[:, 0]).astype(int), np.round(pos[:, 1]).astype(int)
+    markers = np.zeros(h.shape, np.int32)
+    markers[rr, cc] = np.arange(1, n + 1)
+    # watershed on the inverted, smoothed CHM; background marker on open ground
+    inv = (np.clip(hs.max() - hs, 0, 655) * 100).astype(np.uint16)
+    ground = hs < 2.0
+    mk = markers.copy()
+    mk[ground & (mk == 0)] = n + 1
+    ws = ndimage.watershed_ift(inv, mk)
+    ws[ws == n + 1] = 0
+    ws, keep = merge_shallow(ws, hs, hs[rr, cc], rr, cc)
+    rr, cc = rr[keep], cc[keep]
+    top_h = np.concatenate([[0.0], hs[rr, cc]])
+    ws[hs < CROWN_FRAC * top_h[ws]] = 0
+    # roughness: crowns are rough at 0.5 m, roof planes smooth (older lidar leaves roofs unclassified and
+    # footprints can be undersized): median over the crown of the 5 x 5 median |laplacian| of the CHM
+    rough = ndimage.median_filter(np.abs(ndimage.laplace(h)), 5)
+    nn = len(rr)
+    rmed = np.asarray(ndimage.median(rough, ws, np.arange(1, nn + 1))) if nn else np.zeros(0)
+    return {"row": rr, "col": cc, "h": hs[rr, cc], "labels": ws, "n": nn, "rough": np.nan_to_num(rmed, nan=0.0)}
+
+
+DIP_M, DIP_FRAC = 1.0, 0.05
+MERGE_D0, MERGE_DK = 1.0, 0.12                 # merge only tops closer than 1 + 0.12 h metres
+
+
+def merge_shallow(ws: np.ndarray, hs: np.ndarray, top: np.ndarray, rr: np.ndarray, cc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Merge neighbouring crowns whose boundary is barely lower than the smaller top (two branches of one crown,
+    not two trees): dip = smaller top - highest saddle on the shared boundary < max(DIP_M, DIP_FRAC x top), and
+    the tops closer than MERGE_D(h) (closed-canopy neighbours also meet with shallow dips, but further apart).
+    Returns relabelled crowns 1..m (in the order of the kept tops) and the mask of kept tops."""
+    n = len(top)
+    sad = {}
+    for a, b, ha, hb in ((ws[:, :-1], ws[:, 1:], hs[:, :-1], hs[:, 1:]), (ws[:-1], ws[1:], hs[:-1], hs[1:])):
+        m = (a != b) & (a > 0) & (b > 0)
+        la, lb, v = a[m], b[m], np.minimum(ha[m], hb[m])
+        lo, hi = np.minimum(la, lb).astype(np.int64), np.maximum(la, lb).astype(np.int64)
+        code = lo * (n + 2) + hi
+        order = np.argsort(code)
+        code, v = code[order], v[order]
+        if len(code):
+            u, start = np.unique(code, return_index=True)
+            mx = np.maximum.reduceat(v, start)
+            for c, x in zip(u, mx):
+                if x > sad.get(c, -1):
+                    sad[c] = x
+    parent = np.arange(n + 1)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    t = np.concatenate([[0.0], top])
+    # strongest connections first, so chains merge toward the highest top
+    for c, x in sorted(sad.items(), key=lambda kv: -kv[1]):
+        a, b = divmod(c, n + 2)
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            continue
+        lo = min(t[ra], t[rb])
+        dist = math.hypot(float(rr[a - 1] - rr[b - 1]), float(cc[a - 1] - cc[b - 1])) * RES
+        if lo - x < max(DIP_M, DIP_FRAC * lo) and dist < MERGE_D0 + MERGE_DK * lo:
+            if t[ra] >= t[rb]:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+    root = np.array([find(k) for k in range(n + 1)])
+    keep = root[1:] == np.arange(1, n + 1)
+    new = np.zeros(n + 1, np.int32)
+    new[np.nonzero(keep)[0] + 1] = np.arange(1, int(keep.sum()) + 1)
+    return new[root][ws], keep
+
+
+def crowns(d: dict) -> np.ndarray:
+    """Equal-area radius and N/E/S/W extents (m) per tree."""
+    n = len(d["row"])
+    ws = d["labels"]
+    area = ndimage.sum(np.ones_like(ws), ws, range(1, n + 1)) * RES * RES
+    r = np.sqrt(np.asarray(area) / math.pi)
+    out = np.zeros((n, 5), np.float32)
+    out[:, 0] = r
+    objs = ndimage.find_objects(ws, max_label=n)
+    for k, sl in enumerate(objs):
+        if sl is None:
+            continue
+        r0, c0 = d["row"][k], d["col"][k]
+        out[k, 1] = (r0 - sl[0].start + 0.5) * RES        # north: rows above the top
+        out[k, 2] = (sl[1].stop - c0 - 0.5) * RES         # east
+        out[k, 3] = (sl[0].stop - r0 - 0.5) * RES         # south
+        out[k, 4] = (c0 - sl[1].start + 0.5) * RES        # west
+    return out
+
+
+def footprints(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray:
+    """Building footprints (regions/<slug>/b, world metres) rasterised on the bordered tile, grown by 3 m."""
+    from PIL import Image, ImageDraw
+    size = n + 2 * B
+    img = Image.new("L", (size, size), 0)
+    d = ImageDraw.Draw(img)
+    ox, oy = -ROOT / 2 + i * S9 - B * RES, -ROOT / 2 + (j + 1) * S9 + B * RES      # west edge, north edge
+    px = lambda x, y: ((x - ox) / RES, (oy - y) / RES)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            f = ROOT_DIR / "regions" / slug / "b" / f"{i + di}_{j + dj}.json"
+            if not f.exists():
+                continue
+            for b in json.loads(f.read_text())["b"]:
+                sh = b[8:]
+                if sh[0] == 0:
+                    cx, cy, hl, hs_, a = sh[1:6]
+                    ca, sa = math.cos(a), math.sin(a)
+                    pts = [px(cx + ca * u - sa * v, cy + sa * u + ca * v) for u, v in ((hl, hs_), (-hl, hs_), (-hl, -hs_), (hl, -hs_))]
+                else:
+                    xy = sh[1:]
+                    pts = [px(xy[k], xy[k + 1]) for k in range(0, len(xy) - 1, 2)]
+                if len(pts) >= 3:
+                    d.polygon(pts, fill=255)
+    m = np.asarray(img) > 0
+    return ndimage.binary_dilation(m, iterations=6)          # 3 m: detected footprints run ~2 m small
+
+
+VEG_MIN = 0.35
+MIN_R = 1.2                                      # m, equal-area crown radius
+ROUGH_MIN = 1.3                                  # m; roofs 0.45-0.65 (higher where footprints cut them), crowns 2.2+ (p10) on pax
+
+
+def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
+    """Grass + forest weight at 1.25 m (L11 masks) over lidar tile (i, j), 3 x 3 mean; row 0 north."""
+    from PIL import Image
+    n = 1024
+    out = np.full((n, n), np.nan, np.float32)
+    for dj in range(4):
+        for di in range(4):
+            f = ROOT_DIR / "regions" / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
+            if not f.exists():
+                continue
+            m = np.asarray(Image.open(f).convert("RGBA"))[1:-1, 1:-1].astype(np.float32) / 255.0
+            out[(3 - dj) * 256:(4 - dj) * 256, di * 256:(di + 1) * 256] = m[..., 2] + m[..., 3]
+    if np.isnan(out).all():
+        return None
+    return ndimage.uniform_filter(np.nan_to_num(out, nan=1.0), 3)
+
+
+def run_tile(slug: str, key: str) -> tuple[str, int, float]:
+    t = time.time()
+    lid = ROOT_DIR / "cache" / slug / "lidar"
+    i, j = map(int, key.split("_"))
+    # read the tile with a 30 m border from its neighbours so crowns on the edge are whole
+    B = int(30 / RES)
+    n = int(S9 / RES)
+    big = np.zeros((n + 2 * B, n + 2 * B), np.float32)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            p = lid / f"{i + di}_{j + dj}_chm.tif"
+            if not p.exists():
+                continue
+            a = chmlib.read(p)
+            r0, c0 = B - dj * n, B + di * n                  # row 0 north: the tile to the north is dj = +1
+            rs, cs = max(r0, 0), max(c0, 0)
+            re, ce = min(r0 + n, n + 2 * B), min(c0 + n, n + 2 * B)
+            if rs < re and cs < ce:
+                big[rs:re, cs:ce] = a[rs - r0:re - r0, cs - c0:ce - c0]
+    big[footprints(slug, i, j, B, n)] = 0.0         # roofs are not crowns (older lidar leaves them unclassified)
+    d = detect(big)
+    cr = crowns(d)
+    keep = (d["row"] >= B) & (d["row"] < B + n) & (d["col"] >= B) & (d["col"] < B + n)
+    # a top must stand on vegetation in the photo's material mask (roofs the footprints missed read as
+    # concrete or asphalt): grass + forest weight >= VEG_MIN over 3 x 3 mask pixels (3.75 m)
+    keep &= d["rough"] >= ROUGH_MIN
+    keep &= cr[:, 0] >= MIN_R                     # slivers (roof edges, poles, wires) are not crowns
+    veg = veg_grid(slug, i, j)
+    if veg is not None:
+        vr = np.clip(((d["row"] - B) * RES / 1.25).astype(int), 0, veg.shape[0] - 1)
+        vc = np.clip(((d["col"] - B) * RES / 1.25).astype(int), 0, veg.shape[1] - 1)
+        keep &= veg[vr, vc] >= VEG_MIN
+    x = (d["col"][keep] - B + 0.5) * RES
+    y = (n - (d["row"][keep] - B) - 0.5) * RES
+    rec = np.zeros(int(keep.sum()), REC)
+    rec["x"], rec["y"] = np.round(x * 50), np.round(y * 50)
+    rec["h"] = np.clip(np.round(d["h"][keep] / 0.25), 0, 255)
+    for f, c in zip(("r", "rn", "re", "rs", "rw"), cr[keep].T):
+        rec[f] = np.clip(np.round(c / 0.1), 1, 255)
+    out = ROOT_DIR / "regions" / slug / "t"
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / f"{key}.bin", "wb") as f:
+        f.write(np.uint32(len(rec)).tobytes())
+        f.write(rec.tobytes())
+    return key, len(rec), time.time() - t
+
+
+def load(slug: str, key: str) -> np.ndarray:
+    b = (ROOT_DIR / "regions" / slug / "t" / f"{key}.bin").read_bytes()
+    n = int(np.frombuffer(b[:4], "<u4")[0])
+    return np.frombuffer(b[4:], REC, count=n)
+
+
+def score(slug: str) -> dict:
+    """Detected trees vs hand-labelled tops (reference/labels/<slug>): F1, matched by distance."""
+    from scipy.optimize import linear_sum_assignment
+    sys.path.insert(0, str(ROOT_DIR / "tools"))
+    from rb import spec
+    r = spec.load(slug)
+    idx = json.loads((ROOT_DIR / "reference" / "labels" / slug / "index.json").read_text())
+    res = {}
+    for p in idx["patches"]:
+        if p["task"] != "trees":
+            continue
+        lf = ROOT_DIR / "reference" / "labels" / slug / f"{p['name']}.json"
+        if not lf.exists():
+            continue
+        lab = json.loads(lf.read_text())
+        if not lab["trees"]:
+            continue
+        x0, y0, S = p["x0"], p["y0"], p["size_m"]
+        # labels: x east from the west edge, y south from the north edge -> world
+        L = np.array([(x0 + t["x"], y0 + S - t["y"]) for t in lab["trees"]])
+        D = []
+        for jj in range(math.floor((y0 + ROOT / 2) / S9), math.floor((y0 + S + ROOT / 2) / S9) + 1):
+            for ii in range(math.floor((x0 + ROOT / 2) / S9), math.floor((x0 + S + ROOT / 2) / S9) + 1):
+                try:
+                    t = load(slug, f"{ii}_{jj}")
+                except FileNotFoundError:
+                    continue
+                wx = -ROOT / 2 + ii * S9 + t["x"] / 50
+                wy = -ROOT / 2 + jj * S9 + t["y"] / 50
+                m = (wx >= x0) & (wx < x0 + S) & (wy >= y0) & (wy < y0 + S)
+                D += list(zip(wx[m], wy[m], t["r"][m] / 10, t["h"][m] / 4))
+        D = np.array(D) if D else np.zeros((0, 4))
+        # match within max(1.5 m, half the detected crown radius)
+        if len(D):
+            dist = np.hypot(L[:, None, 0] - D[None, :, 0], L[:, None, 1] - D[None, :, 1])
+            tol = np.maximum(1.5, 0.5 * D[None, :, 2])
+            cost = np.where(dist <= tol, dist, 1e6)
+            a, b = linear_sum_assignment(cost)
+            tp = int((cost[a, b] < 1e6).sum())
+        else:
+            tp = 0
+        prec = tp / max(len(D), 1)
+        rec = tp / len(L)
+        res[p["name"]] = {"labelled": len(L), "detected": len(D), "matched": tp, "precision": round(prec, 3),
+                          "recall": round(rec, 3), "f1": round(2 * prec * rec / max(prec + rec, 1e-9), 3), "finished": lab.get("done", False)}
+    return res
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("slug")
+    ap.add_argument("--only")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--score", action="store_true")
+    a = ap.parse_args()
+    if a.score:
+        print(json.dumps(score(a.slug), indent=1))
+        return
+    lid = ROOT_DIR / "cache" / a.slug / "lidar"
+    keys = a.only.split(",") if a.only else sorted(f.name[:-8] for f in lid.glob("*_chm.tif"))
+    t0, total = time.time(), 0
+    counts = {}
+    with ProcessPoolExecutor(a.jobs) as ex:
+        for k, n, dt in ex.map(run_tile, [a.slug] * len(keys), keys):
+            total += n
+            counts[k] = n
+            print(f"  {k}: {n} trees ({dt:.0f} s)", flush=True)
+    if not a.only:                                  # a partial run leaves the manifest to the full one
+        import region
+        tiles = {k: v for k, v in sorted(counts.items()) if v}
+        for k, v in counts.items():
+            if not v:
+                (ROOT_DIR / "regions" / a.slug / "t" / f"{k}.bin").unlink(missing_ok=True)
+        region.update_layer(a.slug, "trees", level=9, tiles=tiles, count=total,
+                            record="uint32 count, then per tree uint16 x, y (2 cm from the tile's SW corner), "
+                                   "uint8 h (0.25 m), r, rN, rE, rS, rW (0.1 m)")
+    print(f"trees: {total} in {len(keys)} tiles, {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

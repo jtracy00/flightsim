@@ -41,6 +41,32 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use("/regions", staticDir("/regions", "regions"));
       server.middlewares.use("/__shots", staticDir("/__shots", "reference/regions/shots"));
+      // hand labels (label.html): patches cut by tools/label_patches.py, labels saved to reference/labels (tracked)
+      server.middlewares.use("/__labelcache", staticDir("/__labelcache", "cache/labels"));
+      server.middlewares.use("/__labels", (req, res, next) => {
+        const parts = decodeURIComponent(new URL(req.url ?? "", "http://x").pathname).split("/")
+          .map((p) => path.basename(p)).filter((p) => p && p !== "." && p !== "..");
+        if (parts.length !== 2 || !parts[1].endsWith(".json")) { res.statusCode = 400; res.end("want /__labels/<region>/<name>.json"); return; }
+        const file = path.join("reference", "labels", ...parts);
+        if (req.method === "GET") {
+          if (!fs.existsSync(file)) { res.statusCode = 404; res.end("{}"); return; }
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-cache");
+          res.end(fs.readFileSync(file));
+          return;
+        }
+        if (req.method !== "POST") return next();
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8");
+          try { JSON.parse(body); } catch { res.statusCode = 400; res.end("not JSON"); return; }
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file + ".tmp", body);
+          fs.renameSync(file + ".tmp", file);
+          res.end("ok");
+        });
+      });
       server.middlewares.use("/__save", (req, res) => {
         // name may hold sub-folders (renders/<tag>/<shot>.png); each part is reduced to a plain file name
         const raw = new URL(req.url ?? "", "http://x").searchParams.get("name") ?? "capture.png";

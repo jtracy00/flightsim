@@ -1,0 +1,57 @@
+{
+ "region": "boulder",
+ "centre_utm": [
+  476100,
+  4427240
+ ],
+ "epsg": 6342,
+ "patches": [
+  {
+   "name": "dense_-7612_1987",
+   "kind": "dense",
+   "x0": -7612.3264,
+   "y0": 1987.6736,
+   "size_m": 100,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.873,
+   "buildings": 0,
+   "task": "trees"
+  },
+  {
+   "name": "open_-12_187",
+   "kind": "open",
+   "x0": -12.326399999999921,
+   "y0": 187.67360000000008,
+   "size_m": 150,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.377,
+   "buildings": 0,
+   "task": "trees"
+  },
+  {
+   "name": "suburb_-162_-62",
+   "kind": "suburb",
+   "x0": -162.32639999999992,
+   "y0": -62.32639999999992,
+   "size_m": 200,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.293,
+   "buildings": 9,
+   "task": "trees"
+  },
+  {
+   "name": "points",
+   "kind": "points",
+   "task": "points",
+   "count": 300,
+   "chip_m": 64,
+   "photo_m_px": 0.3125
+  }
+ ]
+}

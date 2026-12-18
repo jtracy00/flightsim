@@ -54,6 +54,17 @@ def st_veg(r: Region) -> dict:
     return {"tiles": len(reg.load(r.slug)["layers"]["veg"]["tiles"])}
 
 
+def st_trees(r: Region) -> dict:
+    """Individual trees from the lidar canopy (WORKPLAN 4.1); after buildings (roofs are masked out)."""
+    if not any((ROOT_DIR / "cache" / r.slug / "lidar").glob("*_chm.tif")):
+        return {"skipped": "no lidar tiles (the runtime scatters trees from the forest mask, 4.6)"}
+    t = time.time()
+    run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "4")])
+    import region as reg
+    lay = reg.load(r.slug)["layers"]["trees"]
+    return {"tiles": len(lay["tiles"]), "trees": lay["count"], "seconds": round(time.time() - t)}
+
+
 def st_buildings(r: Region) -> dict:
     if not any((ROOT_DIR / "cache" / r.slug / "lidar").glob("*_ndsm.tif")):
         return {"skipped": "no lidar tiles"}
@@ -123,4 +134,4 @@ def st_finalize(r: Region) -> dict:
 
 
 STAGES = [("lidar", st_lidar), ("veg", st_veg), ("buildings", st_buildings), ("airfields", st_airfields),
-          ("roads", st_roads), ("finalize", st_finalize)]
+          ("roads", st_roads), ("trees", st_trees), ("finalize", st_finalize)]

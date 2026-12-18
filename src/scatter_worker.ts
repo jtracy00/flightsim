@@ -6,6 +6,7 @@ export interface ScatterVariant { kind: string; form: string; height_m: number; 
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
+  treeTiles?: string[];   // level-9 tiles with lidar trees (tools/tree_detect.py, WORKPLAN 4.1)
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -72,10 +73,33 @@ function footprints(i: number, j: number): Promise<Foot[]> {
   return footCache.get(k)!;
 }
 
+interface LidarTree { x: number; y: number; h: number; r: number }
+const treeCache = new Map<string, Promise<LidarTree[]>>();
+let treeSet: Set<string> | null = null;
+/** detected trees of a level-9 tile, world metres (record layout in tools/tree_detect.py) */
+function lidarTrees(i9: number, j9: number): Promise<LidarTree[]> {
+  const k = `${i9}_${j9}`;
+  if (!treeCache.has(k)) {
+    if (treeCache.size > 16) treeCache.delete(treeCache.keys().next().value!);
+    const S9 = cfg.root / 512, ox = -cfg.root / 2 + i9 * S9, oy = -cfg.root / 2 + j9 * S9;
+    treeCache.set(k, fetch(`${cfg.base}/t/${k}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
+      const v = new DataView(b), n = v.getUint32(0, true), out: LidarTree[] = new Array(n);
+      for (let t = 0, o = 4; t < n; t++, o += 10) {
+        out[t] = { x: ox + v.getUint16(o, true) / 50, y: oy + v.getUint16(o + 2, true) / 50, h: v.getUint8(o + 4) / 4, r: v.getUint8(o + 5) / 10 };
+      }
+      return out;
+    }).catch(() => []));
+  }
+  return treeCache.get(k)!;
+}
+
 async function gen(job: ScatterJob): Promise<ScatterResult> {
   const S = cfg.root / 2 ** L, half = cfg.root / 2;
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
-  const [veg, hts, blds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j), footprints(job.i >> 1, job.j >> 1)]);
+  treeSet ??= new Set(cfg.treeTiles ?? []);
+  const lidar = treeSet.has(`${job.i >> 1}_${job.j >> 1}`);
+  const [veg, hts, blds, found] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j),
+    footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([])]);
   // no tree grows through a roof (lidar building footprints, 1.5 m clearance)
   const onRoof = (x: number, y: number) => {
     for (const b of blds) {
@@ -115,15 +139,27 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const ref = cfg.ref, refLum = 0.2126 * ref[0] + 0.7152 * ref[1] + 0.0722 * ref[2];
   const cell = S / GRID;
   const step = job.far ? 2 : 1;
-  grid: for (let gj = 0; gj < GRID; gj += step) for (let gi = 0; gi < GRID; gi += step) {
-    const gx = job.i * GRID + gi, gy = job.j * GRID + gj;   // global grid index: hashes match across tiles
-    const x = x0 + (gi + 0.1 + 0.8 * hash(gx, gy, 1)) * cell;
-    const y = y1 - (gj + 0.1 + 0.8 * hash(gx, gy, 2)) * cell;
+  // lidar trees (4.1): every tree stands on a crown found in the lidar, with its measured height and crown;
+  // otherwise (no lidar, 4.6) a jittered grid thinned by the forest mask
+  const found2 = found.filter((t) => t.x >= x0 && t.x < x0 + S && t.y > y1 - S && t.y <= y1);
+  const count = lidar ? found2.length : (GRID / step) * (GRID / step);
+  grid: for (let q = 0; q < count; q++) {
+    let x: number, y: number, gx: number, gy: number, lt: LidarTree | null = null;
+    if (lidar) {
+      lt = found2[q];
+      x = lt.x; y = lt.y; gx = Math.round(x * 50); gy = Math.round(y * 50);   // per-tree hashes, stable across tiles
+      if (job.far && hash(gx, gy, 3) > 0.3 && lt.h < 22) continue;          // far: tall trees and a third of the rest
+    } else {
+      const gi = (q % (GRID / step)) * step, gj = Math.floor(q / (GRID / step)) * step;
+      gx = job.i * GRID + gi; gy = job.j * GRID + gj;   // global grid index: hashes match across tiles
+      x = x0 + (gi + 0.1 + 0.8 * hash(gx, gy, 1)) * cell;
+      y = y1 - (gj + 0.1 + 0.8 * hash(gx, gy, 2)) * cell;
+    }
     let hole = onRoof(x, y);
     for (const r of cfg.holes) if (x > r[0] && x < r[2] && y > r[1] && y < r[3]) { hole = true; break; }
     if (hole) continue;
     const d = dens(x, y);
-    if (hash(gx, gy, 3) > sstep(0.22, 0.7, d)) continue;
+    if (!lt && hash(gx, gy, 3) > sstep(0.22, 0.7, d)) continue;
     // canopy colour under the tree (dehazed, linear)
     const c = Math.min(N - 1, Math.max(0, Math.floor((x - x0) / px))), r = Math.min(N - 1, Math.max(0, Math.floor((y1 - y) / px)));
     const o = (r * N + c) * 4;
@@ -138,7 +174,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const edge = 1 - sstep(0.45, 0.85, d);       // 0 deep in the forest, 1 at a thin edge or a lone tree
     const u = hash(gx, gy, 4);
     let form: string;
-    if (u < pPine) form = "pine";
+    if (lt) {
+      // from the measured tree: low ones are saplings, isolated wide crowns open-grown, narrow ones tall
+      const slender = lt.h / Math.max(lt.r, 0.5);
+      if (lt.h < 7) form = "sapling";
+      else if (u < pPine) form = "pine";
+      else if (edge > 0.5 && d < 0.5) form = hash(gx, gy, 23) < 0.3 && byForm.cedar ? "cedar" : "open";
+      else if (slender > 5.5) form = "tall";
+      else form = hash(gx, gy, 7) < 0.45 ? "broad" : "round";
+    } else if (u < pPine) form = "pine";
     else if (edge > 0.5 && d < 0.5 && hash(gx, gy, 5) < 0.55) form = hash(gx, gy, 23) < 0.3 && byForm.cedar ? "cedar" : "open";
     else if (rim > 0.4 && hash(gx, gy, 24) < 0.12 && byForm.cedar) form = "cedar";
     else if (edge > 0.25 && hash(gx, gy, 6) < 0.3 * edge) form = "sapling";
@@ -155,10 +199,11 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else if (form === "sapling") { H = 5 + 3 * hash(gx, gy, 10); R = 2.2 + 0.6 * nz; }
     else if (form === "open") { H = 9 + 6 * tallness + 3 * nz; R = 4.5 + 2.0 * hash(gx, gy, 10); }
     else { H = 13 + 11 * tallness + 4 * nz; R = 4.8 + 1.0 * nz; }
-    H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
-    if (job.far) R *= 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
+    if (lt) { H = lt.h; R = lt.r; }
+    else H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
+    if (job.far) R *= lt ? 1.4 : 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
     const sz = Math.max(0.2, H / V.height_m);
-    const sxy = Math.max(0.6 * sz, Math.min(1.8 * sz, R / V.crown_radius_m));
+    const sxy = Math.max((lt ? 0.5 : 0.6) * sz, Math.min((lt ? 2.2 : 1.8) * sz, R / V.crown_radius_m));
     // tint: the calibrated species tint, scaled by this canopy's colour relative to the region's dense forest
     const kind = V.kind === "deciduous_open" || V.kind === "shrub" ? "deciduous" : V.kind;
     const base = cfg.tints[kind] ?? cfg.tints.deciduous;

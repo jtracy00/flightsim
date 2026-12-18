@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -158,6 +159,58 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = 
     return time.time() - t
 
 
+PRODUCTS = ("chm", "veg", "ndsm")          # ndsm last: its presence marks a tile done
+
+
+def shared_dir(w: dict) -> Path:
+    """Tiles by their UTM corner, shared by every region on the same 1,280 m grid (decision 6)."""
+    from webtiles import ROOT_DIR as RD
+    d = RD / "cache" / "lidar_shared" / str(w["epsg"])
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _skey(w: dict, k: str, chm_res: float) -> str:
+    i, j = map(int, k.split("_"))
+    x0, y0, _, _ = tile_bounds(w, i, j)
+    return f"{x0:.0f}_{y0:.0f}_chm{chm_res:g}"
+
+
+def _link(src: Path, dst: Path) -> None:
+    if dst.exists():
+        return
+    try:
+        os.link(src, dst)
+    except OSError:
+        import shutil
+        shutil.copy2(src, dst)
+
+
+def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None) -> None:
+    """Publish a finished region tile to the shared cache (hard links: no extra disk)."""
+    sd, sk = shared_dir(w), _skey(w, k, chm_res)
+    if (sd / f"{sk}_ndsm.tif").exists() or not (out / f"{k}_ndsm.tif").exists():
+        return
+    for p in PRODUCTS:
+        _link(out / f"{k}_{p}.tif", sd / f"{sk}_{p}.tif.part" if p == "ndsm" else sd / f"{sk}_{p}.tif")
+    (sd / f"{sk}.json").write_text(json.dumps({"dataset": dataset, "ept_res": ept_res, "from": w["name"]}))
+    (sd / f"{sk}_ndsm.tif.part").rename(sd / f"{sk}_ndsm.tif")
+
+
+def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None) -> dict | None:
+    """Take a tile from the shared cache if one at least as dense exists."""
+    sd, sk = shared_dir(w), _skey(w, k, chm_res)
+    if not (sd / f"{sk}_ndsm.tif").exists():
+        return None
+    meta = json.loads((sd / f"{sk}.json").read_text()) if (sd / f"{sk}.json").exists() else {}
+    have = meta.get("ept_res")
+    if have and (ept_res is None or have > ept_res):       # cached tile is sparser than wanted
+        return None
+    for p in PRODUCTS:
+        _link(sd / f"{sk}_{p}.tif", out / f"{k}_{p}.tif")
+    return meta
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("world")
@@ -167,10 +220,17 @@ def main():
     ap.add_argument("--chm-res", type=float, default=RES)
     ap.add_argument("--ept-res", type=float, default=0.0, help="cap the point spacing read (0: all points)")
     ap.add_argument("--full-radius", type=float, default=0.0, help="no cap for tiles centred within this many metres of the centre")
+    ap.add_argument("--share-only", action="store_true", help="publish this region's finished tiles to the shared cache")
     a = ap.parse_args()
     w = world(a.world)
     out = cache_dir(w) / "lidar"
     out.mkdir(parents=True, exist_ok=True)
+    meta_old = json.loads((out / "tiles.json").read_text()) if (out / "tiles.json").exists() else {}
+    for f in out.glob("*_ndsm.tif"):              # publish tiles made before the shared cache existed
+        k = f.name[: -len("_ndsm.tif")]
+        share_out(w, out, k, a.chm_res, None, (meta_old.get(k) or {}).get("dataset"))
+    if a.share_only:
+        return
     index, shapely = ept_index(w)
     keys = a.only.split(",") if a.only else sorted(land_tiles(w))
     cx, cy = w["centre"]
@@ -192,7 +252,12 @@ def main():
             return k, None, 0.0, "no EPT coverage"
         try:
             near = np.hypot(i * S + S / 2 - ROOT / 2, j * S + S / 2 - ROOT / 2) < a.full_radius
-            return k, ds, run_tile(w, i, j, ds, out, a.chm_res, None if near else (a.ept_res or None)), None
+            cap = None if near else (a.ept_res or None)
+            if share_in(w, out, k, a.chm_res, cap) is not None:
+                return k, ds, 0.0, None
+            dt = run_tile(w, i, j, ds, out, a.chm_res, cap)
+            share_out(w, out, k, a.chm_res, cap, ds)
+            return k, ds, dt, None
         except Exception as e:  # noqa: BLE001
             return k, ds, 0.0, str(e)
 

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand labels</title>
+<link rel="stylesheet" href="/src/label/label.css">
+</head>
+<body>
+<div class="page">
+  <aside class="side">
+    <section class="card">
+      <div class="band"><h2>Region</h2></div>
+      <div class="body">
+        <label class="field" for="region">Region</label>
+        <select id="region"></select>
+        <p class="hint">Patches are cut by <code>tools/label_patches.py</code>.</p>
+      </div>
+    </section>
+    <section class="card">
+      <div class="band"><h2>Patches</h2></div>
+      <ul class="rows" id="patches"></ul>
+    </section>
+    <section class="card">
+      <div class="band"><h2>How to label</h2></div>
+      <div class="body help" id="help"></div>
+    </section>
+  </aside>
+  <main class="card work">
+    <div class="band workband">
+      <div>
+        <h1 id="title">Pick a patch</h1>
+        <p class="facts" id="facts"></p>
+      </div>
+      <div class="tools" id="tools"></div>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="view"></canvas>
+    </div>
+    <div class="foot">
+      <span id="readout"></span>
+      <span id="status"></span>
+    </div>
+  </main>
+</div>
+<script type="module" src="/src/label/main.ts"></script>
+</body>
+</html>

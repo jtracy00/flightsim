@@ -71,6 +71,9 @@ export class Scatter implements Drawable {
     const init: ScatterInit = {
       type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
       vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: TINTS, holes,
+      // ?lidartrees=0 falls back to the scatter (A/B against the lidar trees)
+      treeTiles: new URLSearchParams(location.search).get("lidartrees") === "0" ? [] :
+        Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).trees?.tiles ?? {}),
       variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m })),
     };
     for (let k = 0; k < WORKERS; k++) {

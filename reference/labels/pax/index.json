@@ -1,0 +1,57 @@
+{
+ "region": "pax",
+ "centre_utm": [
+  376510,
+  4238490
+ ],
+ "epsg": 6347,
+ "patches": [
+  {
+   "name": "dense_-2597_-2597",
+   "kind": "dense",
+   "x0": -2597.4752,
+   "y0": -2597.4752,
+   "size_m": 100,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.941,
+   "buildings": 0,
+   "task": "trees"
+  },
+  {
+   "name": "open_-2647_-2747",
+   "kind": "open",
+   "x0": -2647.4752,
+   "y0": -2747.4752,
+   "size_m": 150,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.573,
+   "buildings": 0,
+   "task": "trees"
+  },
+  {
+   "name": "suburb_-2947_-2247",
+   "kind": "suburb",
+   "x0": -2947.4752,
+   "y0": -2247.4752,
+   "size_m": 200,
+   "photo_m_px": 0.3125,
+   "chm_m_px": 0.5,
+   "chm_step_m": 0.2,
+   "forest": 0.553,
+   "buildings": 9,
+   "task": "trees"
+  },
+  {
+   "name": "points",
+   "kind": "points",
+   "task": "points",
+   "count": 297,
+   "chip_m": 64,
+   "photo_m_px": 0.3125
+  }
+ ]
+}
