@@ -41,8 +41,7 @@ against photos like the trees.
 Loose ends, so none gets lost between sessions. Each points to where the detail lives. Strike items when done.
 
 **Repo and working state**
-- Not pushed: the WORKPLAN commits after `e41ab35` (tree-height check, buildings phase, this list). Push when you
-  say so, or when Phase 4 or 5B completes.
+- Pushed through Phase 5B's build (2026-12-18). 5B's sign-off (your labels and blind A/B) is still open.
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`. Also left uncommitted:
   `reference/labels/pax/ab_t47_base.json` (your single pick on the old pairs).
