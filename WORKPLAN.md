@@ -637,6 +637,20 @@ far. This adds a whole-region check so a new region can't regress silently.
 - **Validate**: compare with the real CHM.
 - **Done when**: canopy cover within 5 percentage points; height RMSE < 2.5 m over forest; gap locations
   correlate (r >= 0.7 at 5 m cells).
+- **Status (2026-12-18): two of three met on pax_dev; height RMSE met at 10 m, not 5 m.** `tools/canopy_maps.py`
+  rasterises every tree model's LOD1 mesh top-down (atlas alpha >= 0.5, 0.15 m) and writes each model's
+  crown_cover_radius_m (the disc it covers at the lidar's ~0.5 m footprint) into the manifests.
+  `tools/canopy_check.py <slug>` stamps those maps for every record as the sim places it (saplings under 7 m,
+  open-grown models for wide crowns, a variant near the record's height, scaled and rotated) and compares the
+  result with the lidar CHM, roofs and water left out. First run: cover 35.6 vs 56.3 %, height RMSE 5.6 m, gap r
+  0.74; discs of the equal-area radius centred on the tops left a third of the canopy open, the meshes covered
+  only 50-70 % of their widest-leaf disc, and young stands 3-6 m tall were dropped. Changes: the sim draws
+  1.15 x the mean N/E/S/W extent, sized by the covered area; crowns wider than 0.32 x height take open-grown
+  models; the detector adds a gap tree per 5 m cell that is >= 35 % canopy no drawn crown covers (smoothed CHM
+  >= 2.5 m). pax_dev now: cover 52.9 vs 56.3 % (within 5), gap r 0.89 median, 0.85 p10 (>= 0.7), height RMSE
+  3.28 m at 5 m cells, 2.41 m at 10 m cells. The 5 m target is out of reach for symmetric models: the lidar
+  against itself shifted 1.5 m scores 2.3-2.7 m there. Raw lidar tops instead of smoothed ones remove the -0.7 m
+  bias but not the RMSE. pax and Boulder rerun with the gap trees (numbers in the morning summary).
 
 ### 4.3 Species and form
 - **Do**: assign each tree a species from the region's ecoregion palette using: conifer vs broadleaf
@@ -665,6 +679,14 @@ far. This adds a whole-region check so a new region can't regress silently.
   stems reads as foliage; it needs the depth buffer (foliage within 15 m of the edge line). (2) Shrubs where the
   CHM is 0.5-4 m (the detector's MIN_H is 3 m, so low growth isn't in t/ yet). (3) Edge shrubs use the old
   library's shrub and sapling models until Blender ones exist.
+- **Status (2026-12-18): understory built; edge cover measured, short of 80 %.** (2) `tools/tree_detect.py` writes
+  `u/` (region layer "understory"): one shrub or sapling per 3 m cell that is >= 40 % CHM 0.5-4 m over
+  vegetation, opened by 2 cells (fences), 5 m clear of pavement (cars). pax 675,326, pax_dev 126,952; loaded on
+  near tiles only. (1) `sim.edgeCover(edges)` projects the crown envelopes of instances within 15 m of an edge
+  onto it and returns the share of the 0-5 m band covered. pax_dev, pax edges 1 and 2: before 3.9 / 10.3 %;
+  edges + understory 63.7 / 80 %. After the 4.2 canopy changes the baseline (no edge treatment) is 23.6 / 42.5 %
+  and the default 44.5 / 72.5 %: gap trees now stand in the fringe and fewer trees count as edge trees. Edge
+  trees get up to 18 shrubs in a band at the drip line. Still open: 80 % on edge 1; (3) Blender shrubs.
 
 ### 4.5 Keep trees where trees are
 - **Do**: exclude building footprints, road corridors (2.6), water and runways.
