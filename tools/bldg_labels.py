@@ -53,6 +53,9 @@ def crop(slug: str, cx: float, cy: float, size_m: float, rings: list, dst: Path)
 def cut(slug: str, n_roofs: int, n_chips: int, seed: int = 61):
     rng = np.random.default_rng(seed)
     recs = records(slug)
+    raw = [r for f in sorted((region.region_dir(slug) / "b").glob("*.json")) for r in json.loads(f.read_text())["b"]
+           if len(bldg.rec_info(r)["ring"]) >= 3]
+    wings = [[q[4] for q in (r.get("q") or [])] or [r["f"]] for r in raw]
     out_dir = ROOT_DIR / "cache" / "labels" / slug / "bldg"
     out_dir.mkdir(parents=True, exist_ok=True)
     forms = np.array([r["form"] for r in recs])
@@ -130,6 +133,9 @@ def rescore(slug: str, st: dict, ans: dict) -> dict | None:
     from shapely.geometry import Polygon
     from shapely.strtree import STRtree
     recs = records(slug)
+    raw = [r for f in sorted((region.region_dir(slug) / "b").glob("*.json")) for r in json.loads(f.read_text())["b"]
+           if len(bldg.rec_info(r)["ring"]) >= 3]
+    wings = [[q[4] for q in (r.get("q") or [])] or [r["f"]] for r in raw]
     polys = [Polygon(r["ring"]).buffer(0) for r in recs]
     tree = STRtree(polys)
     hit = n = 0
@@ -148,8 +154,10 @@ def rescore(slug: str, st: dict, ans: dict) -> dict | None:
             now = "none"
         else:
             forms = [bldg.FORMS[recs[k]["form"]] for o, k in sorted(over, reverse=True)]
-            now = forms[0]
-            ok = (len([f for f in forms if f != "flat"]) >= 2) if a["form"] == "mixed" else (a["form"] == now)
+            wf = [bldg.FORMS[f] for o, k in over for f in wings[k]]          # every wing of every part under it
+            pitched = [f for f in wf if f != "flat"]
+            now = forms[0] if len(pitched) < 2 else forms[0] + "+"
+            ok = (len(pitched) >= 2) if a["form"] == "mixed" else (a["form"] == forms[0])
         n += 1
         hit += ok
         b = by.setdefault(a["form"], [0, 0, {}])

@@ -207,6 +207,45 @@ def split_parts(D: np.ndarray, M: np.ndarray) -> np.ndarray:
     return out.astype(np.int32)
 
 
+def _largest_rect(m: np.ndarray) -> tuple[int, int, int, int, int]:
+    """Largest axis-aligned all-True rectangle in a boolean grid: (area, r0, c0, r1, c1), r1/c1 exclusive."""
+    h = np.zeros(m.shape[1], np.int32)
+    best = (0, 0, 0, 0, 0)
+    for r in range(m.shape[0]):
+        h = np.where(m[r], h + 1, 0)
+        st: list[int] = []
+        for c in range(len(h) + 1):
+            cur = h[c] if c < len(h) else 0
+            while st and h[st[-1]] >= cur:
+                top = st.pop()
+                height = int(h[top])
+                left = st[-1] + 1 if st else 0
+                a = height * (c - left)
+                if a > best[0]:
+                    best = (a, r - height + 1, left, r + 1, c)
+            st.append(c)
+    return best
+
+
+def wings(P: np.ndarray, min_side_m: float = 3.0, max_n: int = 3, min_frac: float = 0.15) -> list:
+    """Roof wings of an aligned part mask: the largest rectangle, then the largest in what is left, while it is at
+    least min_side_m wide and min_frac of the part. Rectangles [x0, y0, x1, y1] in outline coords (cell corners,
+    x = col). What no wing covers keeps the flat cap under the roof (buildings_worker.ts). Squaring up the
+    outline polygon instead cut ragged or diagonal outlines into a slab per vertex (four parallel wings on a
+    plain house, 5B.3 2026-12-19)."""
+    left = P.copy()
+    total = P.sum()
+    ms = int(round(min_side_m / RES))
+    out = []
+    while len(out) < max_n and left.sum() >= min_frac * total:
+        a, r0, c0, r1, c1 = _largest_rect(left)
+        if a == 0 or min(r1 - r0, c1 - c0) < ms or a < min_frac * total:
+            break
+        out.append([c0, r0, c1, r1])
+        left[r0:r1, c0:c1] = False
+    return out
+
+
 def rectangles(poly: Polygon) -> list:
     """Cover a rectilinear polygon (aligned coords) by slabs merged into rectangles [x0, y0, x1, y1]."""
     if poly.area >= 0.9 * (poly.bounds[2] - poly.bounds[0]) * (poly.bounds[3] - poly.bounds[1]):
@@ -248,6 +287,22 @@ def rectangles(poly: Polygon) -> list:
         if best is None or len(rects) < len(best):
             best = rects
     return best or [list(poly.bounds)]
+
+
+def fill_gaps(a: np.ndarray, ok: np.ndarray, sigma: float = 1.5, max_gap: float = 3.0) -> np.ndarray:
+    """Empty lidar cells filled with a Gaussian-weighted mean of the returns around them (normalized convolution).
+    Scan lines ~1.5 m apart leave rows of empty 0.5 m cells; nearest-return filling turns slopes into terraces
+    that the slope tests read as noise. Cells farther than max_gap cells from any return take the nearest one.
+    Measured cells keep their value. Returns the filled grid and the distance to the nearest return (cells)."""
+    w = ok.astype(np.float32)
+    v = np.where(ok, a, 0).astype(np.float32)
+    num = ndimage.gaussian_filter(v, sigma)
+    den = ndimage.gaussian_filter(w, sigma)
+    dist, idx = ndimage.distance_transform_edt(~ok, return_indices=True)
+    near = a[idx[0], idx[1]]
+    nc = np.where(den > 1e-3, num / np.maximum(den, 1e-6), near)
+    out = np.where(ok, a, np.where(dist <= max_gap, nc, near))
+    return out.astype(np.float32), dist
 
 
 def classify(D: np.ndarray, M: np.ndarray, rect_frac: float, area_m2: float):
@@ -309,11 +364,18 @@ def classify(D: np.ndarray, M: np.ndarray, rect_frac: float, area_m2: float):
     xs, ys = cc.astype(float) * RES, rr.astype(float) * RES
     sse, cnt = 0.0, 0
     for cls in (east, west, south, north):
-        if cls.sum() >= 6:
-            A = np.stack([np.ones(cls.sum()), xs[cls], ys[cls]], 1)
-            coef, *_ = np.linalg.lstsq(A, z0[cls], rcond=None)
-            sse += float(((A @ coef - z0[cls]) ** 2).sum())
-            cnt += int(cls.sum())
+        # one plane per connected patch: the two east faces of an L (cross-gable) are separate planes (5B.3)
+        img = np.zeros(M.shape, bool)
+        img[rr[cls], cc[cls]] = True
+        lab, nl = ndimage.label(img)
+        lv = lab[rr, cc]
+        for k in range(1, nl + 1):
+            sel = lv == k
+            if sel.sum() >= 6:
+                A = np.stack([np.ones(sel.sum()), xs[sel], ys[sel]], 1)
+                coef, *_ = np.linalg.lstsq(A, z0[sel], rcond=None)
+                sse += float(((A @ coef - z0[sel]) ** 2).sum())
+                cnt += int(sel.sum())
     plane_rms = math.sqrt(sse / max(cnt, 1))
     if DEBUG is not None:
         DEBUG.append({"area": area_m2, "rms": plane_rms, "sloped": sloped, **fr, "pitch": pitch})
@@ -322,32 +384,70 @@ def classify(D: np.ndarray, M: np.ndarray, rect_frac: float, area_m2: float):
     # model forms from facing areas
     if max(fr["e"], fr["w"], fr["n"], fr["s"]) > 0.75 * sloped:
         axis = 1 if ew > ns else 0
-        return SHED, pitch, axis
+        # a shed's one slope spans the whole roof; half a gable (the other half under a crown, or lost) doesn't
+        dom = max((("e", east), ("w", west), ("s", south), ("n", north)), key=lambda kv: kv[1].sum())[1]
+        acr = cc if axis == 1 else rr                             # across the ridge
+        if np.ptp(acr[dom]) + 1 >= 0.75 * (np.ptp(acr) + 1):
+            return SHED, pitch, axis
     # mansard: a flat or low top ringed by steep faces on all four sides
     edge = ~ndimage.binary_erosion(M, iterations=max(2, int(min(H, W) * 0.2)))[M]
     steep = (~flat) & (s > 1.0)
     if (0.2 < fr["f"] < 0.6 and min(fr["e"], fr["w"], fr["n"], fr["s"]) > 0.06 and steep.sum() > 0.5 * (~flat).sum()
             and (steep & edge).sum() > 0.7 * steep.sum()):
         return MANSARD, float(np.clip(np.percentile(s[~flat], 70), 0.8, 2.5)), long_axis
-    if ew > 0.85 * sloped or ns > 0.85 * sloped:
-        axis = 1 if ew > ns else 0                            # roof faces east/west -> ridge runs north-south (rows)
-        # gambrel: two slopes per side
-        ss = s[~flat]
-        if (ss > 1.0).mean() > 0.25 and (ss < 0.7).mean() > 0.25:
-            return GAMBREL, pitch, axis
-        return GABLE, pitch, axis
     if area_m2 > 800 and rect_frac < 0.8:
         return FLAT, 0.0, long_axis                           # big irregular plans: flat roofs with plant
-    small = min(ew, ns)
-    if small > 0.08 * sloped:
-        if abs(H - W) < 0.15 * max(H, W) and small > 0.35 * sloped:
-            return PYRAMID, pitch, long_axis
-        # half-hip: the end planes stay near the top
-        ends = (north | south) if ew > ns else (east | west)
-        if ends.sum() > 5 and np.percentile(z[ends], 10) > np.percentile(z, 10) + 0.45 * (np.percentile(z, 95) - np.percentile(z, 10)):
-            return HALF_HIP, pitch, 1 if ew > ns else 0
-        return HIP, pitch, 1 if ew > ns else 0
-    return GABLE, pitch, (1 if ew > ns else 0)
+    # ridge direction: the facing split when it is clear (roof faces east/west -> ridge along rows), else the long side
+    if max(ew, ns) > 0.7 * sloped:
+        axis = 1 if ew > ns else 0
+    else:
+        axis = 0 if long_axis == 0 else 1
+    # Ridge ends (5B.3 2026-12-19): on a gable the ridge runs at full height out to the end walls, on a hip it
+    # drops to the eaves, on a half-hip partway. Facing fractions alone confused the two (a hip's end planes
+    # are only W / 2L of a long roof; cross-gabled plans face every way).
+    t = (cc if axis == 0 else rr).astype(int)                # position along the ridge (cells)
+    across = (rr if axis == 0 else cc)
+    span_l = (np.ptp(t) + 1) * RES
+    span_w = (np.ptp(across) + 1) * RES
+    zl, zh = np.percentile(z0, 10), np.percentile(z0, 95)
+    rise = max(zh - zl, 1e-3)
+    # ridge profile: the high side of each slice across the roof; where it first reaches 85 % of the rise, from
+    # each end, as a share of the half width (a hip's ridge starts half the width in; a gable's at the wall;
+    # M is the eroded interior, so ~1 m of the wall side is already off both)
+    lo = t.min()
+    prof = np.full(np.ptp(t) + 1, np.nan)
+    for k in range(len(prof)):
+        zz = z0[t == lo + k]
+        if len(zz) >= 3:
+            prof[k] = np.percentile(zz, 95)
+    good = ~np.isnan(prof)
+    if good.sum() >= 4:
+        pv = ndimage.median_filter(np.where(good, prof, np.nanmin(prof)), 3)
+        # the ridge's own height from the profile (a slice's top, not the roof's p95: one slice holds few ridge cells)
+        rz = np.percentile(pv, 75)
+        top = pv >= zl + 0.8 * (rz - zl)
+        if top.any():
+            first, last = int(np.argmax(top)), int(len(top) - 1 - np.argmax(top[::-1]))
+            erode_m = 1.0                                     # interior erosion (2 cells)
+            d_end = [(first * RES + erode_m), ((len(top) - 1 - last) * RES + erode_m)]
+            kk = [min(2.0, max(0.0, (d - erode_m * 0.6) / max(span_w / 2 + erode_m, 1.0))) for d in d_end]
+            k_hip = max(kk)
+        else:
+            k_hip = 1.0
+    else:
+        k_hip = 0.0
+    if DEBUG is not None:
+        DEBUG[-1].update(er=k_hip, axis=axis)
+    if k_hip > 0.58:
+        if abs(span_l - span_w) < 0.15 * max(span_l, span_w):
+            return PYRAMID, pitch, axis
+        return HIP, pitch, axis
+    if k_hip > 0.45:                                          # half-hips are rare here: a narrow band
+        return HALF_HIP, pitch, axis
+    ss = s[~flat]
+    if (ss > 1.0).mean() > 0.25 and (ss < 0.7).mean() > 0.25:
+        return GAMBREL, pitch, axis
+    return GABLE, pitch, axis
 
 
 def rooftop_objects(D: np.ndarray, M: np.ndarray, roof_z: float, dense_urban: bool):

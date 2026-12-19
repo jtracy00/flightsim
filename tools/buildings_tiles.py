@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -48,6 +49,7 @@ DENSE_URBAN = False             # set from tools/regions.json in main()
 MARGIN = 80                     # metres of neighbouring tiles around a tile, so edge buildings are whole
 MIN_H, MAX_NDVI, MAX_ROUGH, MIN_AREA, RECT_FIT = 2.5, 0.35, 0.8, 30.0, 0.65
 GROW_M = 2.0                    # the 0.5 m mask grows back to the eaves by up to this much (tile())
+DEBUG_AT = [tuple(map(float, p.split(','))) for p in os.environ.get('BLDG_DEBUG_AT', '').split(';') if p]  # dump parts near x,y;x,y
 
 
 def tile_origin(w, i, j):
@@ -89,7 +91,16 @@ def roof_surface(lid: Path, i: int, j: int, nd: np.ndarray) -> np.ndarray:
     if chm is None or chm.shape != nd2.shape:
         D = nd2.copy()
     else:
-        D = np.where((chm > -1) & (chm > nd2 - 1.5), chm, nd2)
+        # Empty 0.5 m cells (2014 lidar: ~1.4 returns per cell) take the nearest 0.5 m return within ~1 m, not the
+        # 1 m maximum: mixing the two grids put a 0.2-0.4 m sawtooth on every slope, and the slope tests read
+        # it as noise (gable vs hip, 5B.3 2026-12-19). The 1 m value fills only wider gaps.
+        ok = (chm > -1) & (chm <= MAX_HAG)
+        if ok.any():
+            filled, dist = bldg.fill_gaps(chm, ok)
+            D = np.where(dist <= 3, filled, nd2)
+            D = np.where(D > nd2 - 1.5, D, nd2)             # the canopy grid lost the roof (class filter): nDSM
+        else:
+            D = nd2.copy()
     bad = (D < -1) | (D > MAX_HAG)
     if bad.any() and (~bad).any():
         _, idx = ndimage.distance_transform_edt(bad, return_indices=True)
@@ -263,6 +274,8 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
     Da = F.to_aligned(np.where(M, D, 0), 1)
     Ma = F.to_aligned(M.astype(np.float32), 1) > 0.5
     rgba = np.stack([F.to_aligned(rgb[..., c], 1) for c in range(3)], -1)
+    nir_a = F.to_aligned(rgb[..., 3], 1) if rgb.shape[-1] > 3 else None
+    green = ((nir_a - rgba[..., 0]) / np.maximum(nir_a + rgba[..., 0], 1) >= MAX_NDVI) if nir_a is not None else np.zeros(Ma.shape, bool)
     Ra = F.to_aligned(roads.astype(np.float32), 1) > 0.5 if roads is not None else np.zeros(Ma.shape if False else F.shape, bool)
     # block-level checks (tree crowns that slipped through, vehicles)
     bb = np.argwhere(Ma)
@@ -306,6 +319,11 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
         inner = ndimage.binary_erosion(P, iterations=2)
         if inner.sum() < 8:
             inner = P
+        # crowns over the roof (green in the photo) don't shape it or set its height (5B.3: small houses read
+        # 6 m eaves / 9 m ridges and "hip" under overhanging trees)
+        clear = inner & ~green
+        if clear.sum() >= 0.5 * inner.sum() and clear.sum() >= 8:
+            inner = clear
         hv = Da[inner]
         area = poly.area * r5 * r5
         if Ra[P].mean() > 0.45 and np.median(hv) < 25:
@@ -317,6 +335,11 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
             form, pitch, axis = bldg.ARCHED, vault[2], vault[0]
         else:
             form, pitch, axis = bldg.classify(Da, inner, rect_frac, area)
+        if DEBUG_AT:
+            c_ = world(np.argwhere(P).mean(0)[None, :])[0]
+            for (dx, dy) in DEBUG_AT:
+                if math.hypot(c_[0] - dx, c_[1] - dy) < 8:
+                    np.savez(f"/tmp/claude-501/bdbg_{int(dx)}_{int(dy)}.npz", D=Da, P=P, inner=inner, green=green, form=form)
         ridge = float(np.percentile(hv, 97))
         eave = float(np.percentile(hv, 8)) if form != bldg.FLAT else float(np.median(hv))
         if form == bldg.FLAT:
@@ -365,14 +388,26 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
             rec["q"] = q
             rec["e"] = round(float(np.percentile(hv, 5)), 2)
         elif form != bldg.FLAT:
-            rects = bldg.rectangles(poly)
+            rects = bldg.wings(P) or bldg.rectangles(poly)
+            # each wing its own form (5B.3): an L of two gables read as one hip when classified whole
+            wform = {}
+            if len(rects) > 1:
+                for kk, (x0r, y0r, x1r, y1r) in enumerate(rects):
+                    Wm = np.zeros_like(P)
+                    Wm[int(y0r):int(y1r), int(x0r):int(x1r)] = True
+                    Wi = Wm & inner
+                    if Wi.sum() >= 12:
+                        f_, p_, a_ = bldg.classify(Da, Wi, 1.0, Wi.sum() * r5 * r5)
+                        wform[kk] = (f_ if f_ != bldg.FLAT else form, a_)
+                if 0 in wform:
+                    rec["f"] = wform[0][0]
             q = []
-            for x0r, y0r, x1r, y1r in rects[:6]:
+            for kk, (x0r, y0r, x1r, y1r) in enumerate(rects[:6]):
                 w_, h_ = x1r - x0r, y1r - y0r                 # along cols (u), along rows (v)
                 if w_ * r5 < 2.0 or h_ * r5 < 2.0:
                     continue
                 if len(rects) > 1:
-                    ra = 0 if w_ >= h_ else 1                  # each wing: ridge along its long side
+                    ra = wform[kk][1] if kk in wform else (0 if w_ >= h_ else 1)   # each wing: its own ridge
                     if len(rects) > 1:                          # reach into the neighbour up to its ridge
                         for other in rects:
                             if other is None or other == [x0r, y0r, x1r, y1r]:
@@ -392,7 +427,7 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
                     ra = axis
                 ctr = world(np.array([[(y0r + y1r) / 2 - 0.5, (x0r + x1r) / 2 - 0.5]]))[0]
                 q.append([round(float(ctr[0]), 2), round(float(ctr[1]), 2), round(w_ * r5 / 2, 2) if len(rects) == 1 else round((x1r - x0r) * r5 / 2, 2),
-                          round(h_ * r5 / 2, 2) if len(rects) == 1 else round((y1r - y0r) * r5 / 2, 2), form, ra])
+                          round(h_ * r5 / 2, 2) if len(rects) == 1 else round((y1r - y0r) * r5 / 2, 2), wform.get(kk, (form,))[0], ra])
             if q:
                 rec["q"] = q
             else:

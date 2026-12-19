@@ -10,12 +10,12 @@
   "mixed": "0/3"
  },
  "now": {
-  "form_accuracy": 0.375,
+  "form_accuracy": 0.438,
   "forms_labelled": 16,
   "by_form": {
-   "flat": "1/2 (now: flat 1, hip 1)",
-   "gable": "5/11 (now: flat 1, gable 5, hip 4, none 1)",
-   "mixed": "0/3 (now: flat 1, hip 1, pyramid 1)"
+   "flat": "0/2 (now: hip 2)",
+   "gable": "6/11 (now: flat 1, gable 6, hip 2, shed 1, shed+ 1)",
+   "mixed": "1/3 (now: gable 1, hip 1, hip+ 1)"
   }
  }
 }

@@ -83,7 +83,8 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
     (`renders/` is git-ignored: the sheets are on this machine only.)
 - Not done in 5B (detail under each step):
   - 5B.2: traced outlines for median IoU; NYC doesn't have the outline fix yet (rebuild ~20 min).
-  - 5B.3: roof form at 37.5 % on 16 labels: gable vs hip on cross-gabled plans, the height clamp.
+  - 5B.3: roof form at 43.8 % on 16 labels (round 2, 2026-12-19): needs more labels to tune further; the
+    6.0/9.0 m height clamp; T-plan stems; two buildings in a parking lot and on a road kept from 2014 lidar.
   - 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels.
   - 5B.4: CC0 PBR texture sets, interior mapping, Blender kit, porches; reference triage and the 15 % facade check;
     more Maryland house/shop references.
@@ -1255,6 +1256,28 @@ Why they look cartoonish:
   - NYC forms: 24,000+ flat, 1,343 hip, 417 shed, 337 gable, 278 pyramid, 38 half-hip, 18 arched.
   - Rooftop objects: boxes (HVAC, bulkheads; 12 at most per roof, inside the roof edge) and NYC water towers
     (round, 3-9.5 m, 4 m+ tall): 915 in NYC. Not done: dormers, sawtooth, spires and crowns, chimneys, solar.
+- **Result, round 2 (2026-12-19)**: form accuracy **43.8 %** on your 16 labels (was 37.5 %); far from 85 %.
+  - Check sheet `tools/bldg_formsheet.py <r> [--labels] [--tile i_j]`: photo beside a lidar hillshade, with each
+    wing's ridge and form drawn on (`renders/forms_labels.jpg`). `BLDG_DEBUG_AT="x,y;..."` dumps chosen parts
+    from `buildings_tiles.py` for inspection; it changes nothing.
+  - Lidar gaps: the 2014 scan leaves rows of empty 0.5 m cells. They used to take the 1 m nDSM, a sawtooth on every
+    slope. Now a Gaussian-weighted fill of the returns nearby (`bldg.fill_gaps`).
+  - Crown pixels (NDVI over 0.35 in the photo) no longer shape a roof or set its height.
+  - Wings: `bldg.wings` takes the largest rectangle, then the largest in what is left (at most 3, each at least
+    3 m wide and 15 % of the part). The old slab cover gave plain houses four parallel strips. Each wing is
+    classified on its own, so an L of two gables is no longer one hip. Pax houses: 7,167 one-wing, 1,304 two, 14 three.
+  - Gable vs hip by the ridge, not facing areas: the 95th-percentile profile along the ridge shows how far in
+    from each end it reaches 80 % of its height, as a share of the half width. Hip above 0.58, half-hip
+    0.45-0.58, else gable. A shed needs one slope across the whole width.
+  - Plane-fit gate: one plane per connected facing patch. Cross-gables had been failing it and turning flat.
+  - Pax houses now: gable 4,048, hip 2,527, pyramid 743, half-hip 606, shed 560 (was hip 3,190, gable 2,848).
+  - Roof ΔE on pax suburb_top_400m 2.27 (pass; 1.93 before). Renders: `renders/b13_pax_beforeafter.jpg`.
+  - Misses left: your two "flat" roofs read pitched in the 2014 lidar, with clean plane fits (RMS 0.12 m),
+    so the roof may have changed since 2014 or the photo misleads. T-plans whose stem is under 15 % stay one
+    wing. Some roofs look shallower after the gap fill. The 6.0/9.0 m clamp still fires on 15 % of houses: probably
+    real two-storey houses, so the clamp, not the heights, needs a look.
+  - Sixteen labels can't separate a few points of accuracy: a second labelling round (30-50 pitched houses,
+    form only, in the label page) is the next real check.
 
 ### 5B.4 Walls, windows and materials (the side view)
 - **Do**:
