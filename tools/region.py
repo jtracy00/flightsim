@@ -340,7 +340,7 @@ def migrate(src: Path, slug: str) -> None:
         m["layers"]["veg"] = {"dir": "v", "ext": ".webp", "level_dirs": True, **veg}
     if bix:
         m["layers"]["buildings"] = {"dir": "b", "ext": ".json", **bix}
-    m["files_extra"] = [f for f in ("airfield.json",) if (d / f).exists()]
+    m["files_extra"] = [f for f in ("airfield.json", "forest_type.png") if (d / f).exists()]
     m["sources"] = SOURCES_KNHK if slug == "knhk" else [{"name": s} for s in w.get("sources", [])]
     m["build"] = {"migrated_from": str(src.relative_to(ROOT)) if src.is_relative_to(ROOT) else str(src),
                   "migrated_at": time.strftime("%Y-%m-%d"),

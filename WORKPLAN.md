@@ -27,8 +27,8 @@ against photos like the trees.
 3. Compact region format, then terrain rendering at full resolution
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
-5B. Buildings: every roof shape, suburb to downtown (**next**; added 2026-12-18)
-11. Fast builds: a region in minutes (after 5B; added 2026-12-19, numbered 11 to keep 6-10 as they are)
+5B. Buildings: every roof shape, suburb to downtown (built; closed 2026-12-19 with deferrals)
+11. Fast builds: a region in minutes (**next**; added 2026-12-19, numbered 11 to keep 6-10 as they are)
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
 7. Acceptance across biomes and conditions
@@ -39,77 +39,70 @@ against photos like the trees.
 ---
 
 ## Open threads (read this first in a new session)
-Loose ends, so none gets lost between sessions. Each points to where the detail lives. Strike items when done.
+Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
-**Repo and working state**
-- Pushed through Phase 5B's build (2026-12-18). 5B's sign-off (your labels and blind A/B) is still open.
-- 5B.4 overnight round (2026-12-19) pushed. Review sheets `renders/review_pax.jpg`, `renders/review_nyc.jpg`.
-  Open in 5B.4: Maryland suburb references, mid-tone luminance and street chroma vs the photos, stoops.
+**Where we are (2026-12-19)**
+- Phases 0-3 done. Phase 4 (trees from lidar), 5 (tree assets) and 5B (buildings) are built and pushed, and closed
+  with the deferrals below. **Next: Phase 11 (fast builds)**, then 6. Build small areas first (`pax_dev`, 2 sq mi)
+  and expand once a stage is right: that is 11's whole point.
+- Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
+  cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
+  and again with `&fly=approach`, then `tools/snapshots.py index`. Keep `renders/` to the gallery and pending A/B
+  folders; test renders go to the scratchpad.
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
-  `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`. Also left uncommitted:
-  `reference/labels/pax/ab_t47_base.json` (your single pick on the old pairs).
-- `cache/lidar_check_2024/` holds two 2024 USGS LAZ tiles over the pax test forest (111 MB, git-ignored), and
-  `18suh770340.chm.tif` built from the first. Keep them for the 5B.2 lidar work or delete them.
+  `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`,
+  `reference/labels/pax/ab_t47_base.json`.
 
-**Forest (Phase 4 and 5), not finished**
-- 4.8: the slow-climb video check (frame ΔE < 2 where trees hand over to the ground) and frame time after the far
-  canopy. Measure on a quiet machine: on 2026-12-18 Spotlight (`mds`) and `mobileassetd` used ~150 % CPU and
-  inflated even GPU timings. Last good numbers: forest_150m 24.9-25.1 ms, forest_canopy_60m 26.8 ms,
-  region_1500m 18.5 ms (rAF, 1280 x 800).
-- 4.8: tree fade by screen size instead of metres (a zoomed view keeps trees); fade is FAR_M - 1500 to FAR_M - 150.
-- 4.8: `lodGain` [1, 0.7, 0.88] is a compromise. Straight down, LOD1 wants ~0.6; at 150 m oblique, ~0.8.
-- 4.8: the far-canopy fit (`CAN_C0..C2`, world.wgsl) is fitted on pax only, under a 34° sun. Check it on Boulder
-  conifers and under a high sun.
-- 4.8: round-2 blind A/B not run yet: `ab.html?tag=t49_leaf`. Round 1 (`t48_tint`) failed: you picked the sim
-  in 24/24 pairs. Remaining colour gaps at 400 m: B/G 0.66 vs the photo's 0.705, luma CV 0.142 vs 0.085.
-- 4.8: the understory still takes the photo's hue without the ±6 % limit (`scatter_worker.ts`,
-  `Math.min(mixc(0), g * 1.1)`).
-- 4.8: young pine plantation at ~23 trees/ha (detector can't split tops at 0.5 m): fill from the CHM.
-- 4.8: crown outlines from watershed polygons, if the ellipses aren't enough.
-- Tree proportions: you saw the trees as tall. Heights are right (4.8, checked against 2024 lidar); the likely
-  cause is high bare trunks on forest-grown models at edges and gaps. Lower crown base for edge trees.
-- Use the newest lidar: pax has a 2024 USGS delivery (`MD_4County_2_D24`, LAZ only, ~2.4 m taller canopy, fixes
-  the marsh that died back after 2014). `lidar_tiles.py` reads only EPT, so it needs a LAZ reader. Shared with
-  5B.2.
-- 4.7: run the top-down check on Boulder.
-- Coarse mask levels 5-9 (`region.py mask-pyramid`) were added to pax, boulder and pax_dev. Not to knhk,
-  pax_north or the `_v1` archives; new builds get them automatically.
+**Your turn (doesn't block the next phase)**
+- Blind A/B at 400 m nadir: `ab.html?tag=b8_nyc` and `ab.html?tag=b8_pax` (5B.8 gate: photo picked 75 % or less).
+  The forest A/B folders (t48, t49) were cleared with the old renders; `tools/metrics.py topdown pax <tag> --ab 24`
+  makes new ones.
+- Labels: `bldg_label.html?region=pax` and `?region=nyc`, then `tools/bldg_labels.py <r> --score` (5B.2, 5B.3).
+- Delete when you're happy (renamed, not deleted, per the rule): `regions/pax_partial_rebake` (a stopped imagery
+  rebake; `regions/pax` is the clean copy) and `regions/nyc_prewater` (NYC before the yard-water fix).
 
-**Phase 5B: built, waiting on your labels and picks (2026-12-18)**
-- Your turn:
-  - `bldg_label.html?region=pax` and `?region=nyc`: 100 roofs (is it a building, which roof) and 25 chips
-    (click missed buildings) each. Then `tools/bldg_labels.py <r> --score` for 5B.2 precision/recall and 5B.3
-    form accuracy.
-  - Blind A/B at 400 m nadir: `ab.html?tag=b8_nyc` and `ab.html?tag=b8_pax` (gate: photo picked 75 % or less).
-  - Review sheets: `renders/b8_nyc_sheet.jpg`, `renders/b8_pax_sheet.jpg`; before: `renders/b0_*_base_sheet.jpg`.
-    (`renders/` is git-ignored: the sheets are on this machine only.)
-- Not done in 5B (detail under each step):
-  - 5B.2: traced outlines for median IoU; NYC doesn't have the outline fix yet (rebuild ~20 min).
-  - 5B.3: roof form at 43.8 % on 16 labels (round 2, 2026-12-19): needs more labels to tune further; the
-    6.0/9.0 m height clamp; T-plan stems; two buildings in a parking lot and on a road kept from 2014 lidar.
-  - 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels.
-  - 5B.4: Maryland suburb references (the census houses are mostly Californian ranches); NYC street mid-tone
-    luminance (0.56-0.74 of the photos) and row-street chroma (0.64); stoops; trees in NYC roadways; Blender
-    kit; texture compression. Textures, depth, glass, interiors, fronts and porches are done.
-  - 5B.5: lean correction for tall roofs; removing the photo's leaning facades and street shadows; roof ΔE
-    passes on the pax suburb (2.4) but not NYC (5.2, 6.5) or the bright pax core (11.9, tone curve). Pax
-    imagery not rebaked with the street-water veto.
-  - 5B.6: baked AO, ground AO, facade bounce, canyon luminance vs references.
-  - 5B.7: LODs, instancing, Hi-Z, per-pass building budgets; quiet-machine timing.
-  - 5B.8: oblique (150 m) A/B needs oblique reference photos; we only have nadir ortho.
-- Deleted 2026-12-19 with your OK (21 GB): old region versions (`*_v1`), old renders, `cache/buildings_v1`,
-  replaced lidar tiles, the 2024 test tiles, Homebrew's download cache. Small backups now: pax building records
-  before the outline fix in `cache/pax/b_before_grow/` and `b_2014/`, one 2024 lidar tile in
-  `cache/pax/lidar_2024/`.
-- Pax trees weren't re-run after the outline fix (30 min): tree exclusion still uses the old, smaller outlines.
-- The look-dev shot list (`shots.py pax`) no longer finds a forest interior on pax, even with the old code: inputs changed.
+**Rebuilds waiting for Phase 11** (each is a slow full-region rebuild today; do them as 11's test builds)
+- pax imagery with the yard water veto (NYC has it; a full pax run is 1024 blocks, ~3.5 h today).
+- pax trees after the 5B.2 outline fix; NYC buildings with the outline fix.
+- pax 2024 lidar (`lidar_tiles.py pax --laz --redo-older`): 17 of 140 tiles done and cached (2014 tiles kept in
+  `cache/pax/lidar_2014/`), ~10 min a tile from rockyweb. Resumable. Then tree_detect, buildings, reseal.
+- `forest_type` stage (LANDFIRE) for pax; boulder and nyc have it.
 
-**Region data, not finished**
-- 2.4 hand checks: 30 trees, 20 buildings (heights). 2.5: the 300-point mask confusion matrix.
-- 2.7 building precision/recall against 200 hand-traced footprints, the TIGER road filter and the old-lidar flag:
-  now part of 5B.2.
-- Boulder lidar: 15 of 256 tiles (resume with `region.py build boulder`).
-- ~~`lidar_tiles.py` and `buildings_tiles.py` cap heights at 80 m~~: 600 m since 5B.2.
+**Deferred to Phase 6B (mountain biome): western conifers**
+- 4.7 on Boulder, measured 2026-12-19 (forest at -1152, -108 after a shots.py CHM fix): gap fraction passes, crown
+  radius fails (+63 % at 400 m, +80 % at 1500 m), R/G fails (-0.13). Cause: no conical conifer model. The library's
+  pines are flat-topped loblolly, and Boulder's forest is 99.5 % conifer (ponderosa, Douglas fir) per LANDFIRE.
+- Built and kept, opt-in: `tools/rb/forest_type.py` (LANDFIRE EVT, public domain, 30 m conifer/hardwood/mixed;
+  a build stage before trees) and `?ftype=1` in the sim (conifer stands drawn as pines, tints follow the region's
+  forest hue; `&conif=cedar` tries the cedar cone). Off by default: with the loblolly models it looked worse.
+  Tested and rejected: narrowing crowns (fixes size, breaks gap fraction), detector variant `a` (no change).
+- Needs: a ponderosa / Douglas fir model in the Blender tree generator (Phase 5 tooling), then turn `ftype` on.
+- Also here: the far-canopy fit (`CAN_C0..C2`, world.wgsl) is fitted on pax only, under a 34° sun.
+
+**Deferred to a performance pass (with 5B.7's LODs; schedule when frame rate blocks something)**
+- Trees, GPU throughput (`busy_ms`, pax, 1280 x 800): forest_canopy_60m 24.6 ms (target 22.2), region_1500m
+  17.7 ms (target 16.7); forest_150m passes. Tree shadows cost ~2.6-3.7 ms. Next idea: no tree shadow casting at
+  high altitude (the photo already carries the shadows).
+- 5B.7: building LODs, instanced modules, Hi-Z occlusion, per-pass budgets. Manhattan at 300 m already 60 fps.
+- Measure on a quiet machine (Spotlight `mds` and big downloads inflate timings).
+
+**Deferred to Phase 6.2 (buildings up close)**
+- 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels; roof form beyond 43.8 % needs your labels.
+- 5B.4: Maryland suburb references, stoops, Blender kit, texture compression.
+- 5B.5: lean correction for tall roofs; NYC roof ΔE (5.2, 6.5) and the bright pax core (11.9).
+- 5B.6: street luminance now 0.80 (row street) and 0.69 (street + canyon) of the photos; target within 15 %.
+  Canyon light from the real opposite building is in (sky visibility, facade bounce, ground fill).
+
+**Deferred to Phase 7 (acceptance)**
+- 4.8 slow-climb video check (frame ΔE < 2 where trees hand over to the ground).
+- 2.4 hand checks (30 trees, 20 building heights), 2.5 mask confusion matrix, 2.7 precision/recall vs traced
+  footprints (with 5B.2's labels).
+- Pine plantation fill from the CHM; crown outlines from watershed polygons; lower crown base for edge trees.
+
+**Fixed this session (2026-12-19)**
+- Approach start fell out of the sky above ~1000 m (trim diverged): solved at the on-speed AoA. The hero region's
+  buildings didn't draw since 5B.4 (shader bindings): fixed. Chunked tree culling, canyon light, NYC yard water,
+  street trees off roadways, zoom-aware tree reach, LOD1 gain by view angle, understory hue limit.
 
 ---
 
@@ -850,7 +843,9 @@ far. This adds a whole-region check so a new region can't regress silently.
     | 1500 m | -0.035 (0.021 vs 0.057) | 3.91 vs 4.31 m (-9 %) | -0.007 |
 
     Baseline under the photo sun (`t47_b0`): 400 m failed gap (+0.063); 1500 m passed.
-  - Not done: the A/B run (the 70 % gate), Boulder.
+  - Not done: the A/B run (the 70 % gate). Boulder measured 2026-12-19 and deferred to 6B (no western conifer
+    model): gap passes, crown radius +63 / +80 %, R/G -0.13. The forest test now classifies the photo at stand
+    scale (1.5 m) with a conifer-tolerant green test; on pax it passes (t72 state), where the old test failed gap.
 
 ---
 
@@ -1466,6 +1461,12 @@ what's missing is what surfaces are made of and how deep they look. Four goals, 
     0.7 at the base). A heuristic from height on the wall, not a baked sky-visibility field.
   - Not done: per-building baked AO, ground AO at wall bases, bounce from sunlit facades, the luminance check
     against references.
+- **Result (2026-12-19)**: canyon light from the real opposite building. The building worker casts a ray from
+  each wall across the street (60 m) and packs street width and the opposite eave height into the wall normal's
+  length; the shader takes sky visibility from it, adds bounce off the sunlit opposite facade and a neutral fill
+  on shaded ground. Street luminance vs photos (`tools/facade_compare.py`): row street 0.56 -> 0.80, street +
+  canyon 0.74 -> 0.69 (the canyon frame is dominated by shaded street and dark glass). Target within 15 %: open,
+  moved to 6.2. Baked per-building AO: not done (not needed so far).
 
 ### 5B.7 Scale and performance (Manhattan is the test)
 - **Do**:
@@ -1627,6 +1628,11 @@ format v2 it is smoothed under water). What's missing is that every water body l
 (Front Range). Phase 7 then checks R3–R5 "with no code changes beyond species", but a downtown or a desert
 needs things that don't exist yet. This phase builds them, one biome at a time, the way Phases 4–6 did for
 forest: real data first, then assets checked against photos. Public domain / CC0 only, as everywhere.
+### 6B.0 Carried in: western conifers (from 4.7, 2026-12-19)
+- Boulder's foothills are 99.5 % conifer (LANDFIRE). Build a ponderosa pine and a Douglas fir in the Blender tree
+  generator (conical, open, olive), then turn on the LANDFIRE forest type (`?ftype=1`, `tools/rb/forest_type.py`)
+  by default and rerun 4.7's top-down check on Boulder (crown radius and R/G failed with the loblolly models).
+
 ### 6B.1 More test regions
 - Keep R1–R5. Add, for later: R6 NAS Fallon, NV (high desert, sagebrush, playa, Navy ranges), R7 NAS Whidbey
   Island, WA (Douglas fir, wet coast), R8 a Gulf coast swamp (e.g. NAS Pensacola or the Atchafalaya: cypress,

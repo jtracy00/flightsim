@@ -10,6 +10,7 @@ export interface ScatterInit {
   treeDir?: string;       // "t", or a detector variant's folder (t_a, t_c) for look-dev
   shrubTiles?: string[];  // level-9 tiles with an understory layer (u/, WORKPLAN 4.4)
   edges?: boolean;        // forest-edge treatment on (default)
+  ftype?: { half: number; px: number; conif?: string };   // forest_type.png (tools/rb/forest_type.py, LANDFIRE EVT): 1 conifer 2 hardwood 3 mixed
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -304,7 +305,10 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const rim = 1 - sstep(0.15, 0.5, Math.min(dens(x + 12, y), dens(x - 12, y), dens(x, y + 12), dens(x, y - 12)));
     // species: dark, blue-green canopy in pine-leaning stands reads as loblolly/Virginia pine
     const stand = vnoise(x, y, 180, 11);
-    const pPine = sstep(1.0, 0.62, dark) * sstep(0.25, 0.65, stand) * 0.9 + 0.04;
+    // LANDFIRE says conifer here (Boulder's ponderosa / Douglas fir): needle-leaf whatever the colour; elsewhere the
+    // colour rule, which compares with the region's own forest and so only finds the minority type (pax pines)
+    const ft = forestType(x, y);
+    const pPine = ft === 1 ? 0.95 : sstep(1.0, 0.62, dark) * sstep(0.25, 0.65, stand) * 0.9 + 0.04;
     const edge = 1 - sstep(0.45, 0.85, d);       // 0 deep in the forest, 1 at a thin edge or a lone tree
     const u = hash(gx, gy, 4);
     let form: string;
@@ -322,6 +326,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else if (rim > 0.4 && hash(gx, gy, 24) < 0.12 && byForm.cedar) form = "cedar";
     else if (edge > 0.25 && hash(gx, gy, 6) < 0.3 * edge) form = "sapling";
     else { const w = hash(gx, gy, 7); form = w < 0.3 ? "broad" : w < 0.45 ? "tall" : "round"; }
+    // conifer stands of the West are cones (ponderosa, Douglas fir), not the flat-topped loblolly the pine models are
+    if (cfg.ftype?.conif && ft === 1 && form === "pine" && byForm[cfg.ftype.conif]) form = cfg.ftype.conif;
     let list = byForm[form] ?? byForm.round;
     // a forest-edge tree gets the open-grown form of its kind: branches low on the lit side, no bare bole
     if (out && lt!.h >= 7) {
@@ -451,10 +457,34 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   return { type: "done", id: job.id, data: out_, count: n };
 }
 
+// forest type grid (region square, north up); null until loaded or when the region has none
+let ftGrid: { a: Uint8Array; n: number; half: number; px: number } | null = null;
+let ftReady: Promise<void> = Promise.resolve();
+const loadForestType = async (c: ScatterInit) => {
+  ftGrid = null;
+  if (!c.ftype) return;
+  try {
+    const bm = await createImageBitmap(await (await fetch(`${c.base}/forest_type.png`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext("2d")!;
+    g.drawImage(bm, 0, 0);
+    const d = g.getImageData(0, 0, bm.width, bm.height).data, a = new Uint8Array(bm.width * bm.height);
+    for (let k = 0; k < a.length; k++) a[k] = d[k * 4];
+    ftGrid = { a, n: bm.width, ...c.ftype };
+  } catch (err) { console.warn("scatter: forest type", err); }
+};
+/** LANDFIRE class at world (x, y): 0 none / outside, 1 conifer, 2 hardwood, 3 mixed */
+const forestType = (x: number, y: number) => {
+  const f = ftGrid;
+  if (!f) return 0;
+  const c = Math.floor((x + f.half) / f.px), r = Math.floor((f.half - y) / f.px);
+  return c < 0 || r < 0 || c >= f.n || r >= f.n ? 0 : f.a[r * f.n + c];
+};
+
 self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
   const m = e.data;
   if (m.type === "init") {
     cfg = m; kindLum = null;
+    ftReady = loadForestType(m);
     m.variants.forEach((v, i) => {
       (byForm[v.form] ??= []).push(i);
       if (v.open && !v.form.startsWith("replaced")) openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);
@@ -462,6 +492,7 @@ self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
     return;
   }
   try {
+    await ftReady;
     const r = await gen(m);
     (self as unknown as Worker).postMessage(r, [r.data.buffer]);
   } catch (err) {

@@ -28,6 +28,17 @@ export const CANOPY_GAIN = [1.7, 1.05, 1.45 * 1.22];
 // from the photo under each tree.
 const TINTS = Object.fromEntries(Object.keys(HERO_TINTS).map((k) => [k, HERO_TINTS.deciduous.map((c, i) => c * CANOPY_GAIN[i] * (k === "evergreen" && i === 0 ? 0.94 : 1))]));
 
+// The tints were matched on pax (forest R/G 0.765, B/G 0.76 linear); a region whose forest is another hue (Boulder's
+// olive ponderosa, R/G 0.85, B/G 0.58) moves the tints by its forest's hue relative to pax, within 25 %. Weighted by
+// how much of the region is treed (LANDFIRE): a city's "forest" colour comes from a few park trees.
+const PAX_FOREST_HUE = [0.765, 0.76];
+function regionTints(ref: number[], treed?: number): Record<string, number[]> {
+  const w = treed == null ? 1 : Math.min(1, treed * 5);
+  const f = (v: number, p: number) => Math.pow(Math.min(1.25, Math.max(0.75, v / p)), w);
+  const fr = f(ref[0] / ref[1], PAX_FOREST_HUE[0]), fb = f(ref[2] / ref[1], PAX_FOREST_HUE[1]);
+  return Object.fromEntries(Object.entries(TINTS).map(([k, t]) => [k, [t[0] * fr, t[1], t[2] * fb]]));
+}
+
 interface Veg { level: number; px: number; tiles: string[]; forest_ref_lin: number[] }
 interface Slot { key: string; far: boolean; ready: boolean; job: number }
 
@@ -103,9 +114,12 @@ export class Scatter implements Drawable {
     this.slots = new Array(NEAR_SLOTS + FAR_SLOTS).fill(null);
     this.counts = new Array(this.slots.length).fill(0);
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
+    // LANDFIRE forest type (conifer stands get needle-leaf models, tints follow the region's forest hue): opt-in with
+    // ?ftype=1 until a western conifer model exists (4.7 Boulder; the loblolly models made it worse, see WORKPLAN 6B)
+    const ftypeOn = new URLSearchParams(location.search).get("ftype") === "1";
     const init: ScatterInit = {
       type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
-      vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: TINTS, holes,
+      vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: ftypeOn ? regionTints(this.veg.forest_ref_lin, (this.world.meta as unknown as { forest_type?: { treed?: number } }).forest_type?.treed) : TINTS, holes,
       // ?treeset=t_a draws a detector variant (tools/tree_detect.py --variant a)
       treeDir: new URLSearchParams(location.search).get("treeset") ?? "t",
       // ?lidartrees=0 falls back to the scatter (A/B against the lidar trees)
@@ -113,6 +127,12 @@ export class Scatter implements Drawable {
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).trees?.tiles ?? {}),
       // ?edges=0 turns off the forest-edge treatment (open-grown edge trees, edge shrubs; 4.4) for A/B
       edges: new URLSearchParams(location.search).get("edges") !== "0",
+      // ?ftype=1&conif=cedar: conifer stands drawn with the cedar cone instead of the loblolly pine
+      ftype: !ftypeOn ? undefined :
+        (this.world.meta as unknown as { forest_type?: { half_m: number; px_m: number } }).forest_type &&
+        { half: (this.world.meta as unknown as { forest_type: { half_m: number } }).forest_type.half_m,
+          px: (this.world.meta as unknown as { forest_type: { px_m: number } }).forest_type.px_m,
+          conif: new URLSearchParams(location.search).get("conif") ?? undefined },
       // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
       shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),

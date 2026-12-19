@@ -163,7 +163,8 @@ def class_mask(a: np.ndarray, cls: str) -> np.ndarray:
     sky = (b > r * 1.08) & (b >= g) & (y > 90)           # blue, bright
     cloud = (sat < 0.12) & (y > 170)                       # grey-white, bright
     if cls == "veg":
-        return (g >= r) & (g >= b) & (y > 8) & (y < 245) & ~sky & ~cloud & (sat > 0.08)
+        # olive conifer needles sit right at G = R (Boulder ponderosa): allow a little red, but keep well above blue
+        return (g >= 0.94 * r) & (g >= 1.05 * b) & (y > 8) & (y < 245) & ~sky & ~cloud & (sat > 0.08)
     if cls == "ground":
         m = ~sky & ~cloud & (y > 4)
         return ndi.binary_opening(m, iterations=2)
@@ -447,7 +448,10 @@ def topdown(world: str, tag: Path, ab: int = 0, seed: int = 47) -> dict:
             continue
         dst, gsd, L, px = nadir_ref(world, tag, k)
         r_img, f_img = load(tag / f"{k}.png"), load(dst)
-        m = class_mask(f_img, "veg")
+        # classify at stand scale (1.5 m box): pixel-level needles and crown shadows speckle the mask, and the
+        # erosion below then dissolves a closed conifer stand
+        kb = max(1, int(round(1.5 / gsd)))
+        m = class_mask(ndi.uniform_filter(f_img.astype(np.float32), size=(kb, kb, 1)), "veg")
         m = ndi.binary_opening(m, iterations=2)
         m = ndi.binary_erosion(m, iterations=max(1, int(round(3.0 / gsd))))
         row = {"gsd_m": round(gsd, 3), "forest_share": round(float(m.mean()), 3)}

@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import discover, roads
+from . import discover, forest_type, roads
 from .spec import ROOT_DIR, Region
 
 PY = [sys.executable, "-I"]
@@ -134,4 +134,4 @@ def st_finalize(r: Region) -> dict:
 
 
 STAGES = [("lidar", st_lidar), ("veg", st_veg), ("buildings", st_buildings), ("airfields", st_airfields),
-          ("roads", st_roads), ("trees", st_trees), ("finalize", st_finalize)]
+          ("roads", st_roads), ("forest_type", forest_type.st_forest_type), ("trees", st_trees), ("finalize", st_finalize)]
