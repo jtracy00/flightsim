@@ -66,7 +66,8 @@ def cut(slug: str, n_roofs: int, n_chips: int, seed: int = 61):
         cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         size = max(40.0, 1.6 * max(max(xs) - min(xs), max(ys) - min(ys)))
         it = crop(slug, cx, cy, size, [r["ring"]], out_dir / f"roof_{k:03d}.jpg")
-        items.append({"id": f"roof_{k:03d}", **it, "det_form": bldg.FORMS[r["form"]], "det_type": r["type"],
+        items.append({"id": f"roof_{k:03d}", **it, "centre": [round(cx, 2), round(cy, 2)], "size_m": round(size, 2),
+                      "det_form": bldg.FORMS[r["form"]], "det_type": r["type"],
                       "eave_m": round(r["eave"], 1), "ridge_m": round(r["ridge"], 1)})
     # chips: centred on random parts (so they land where things are built), all outlines in view
     cents = np.array([[np.mean([p[0] for p in r["ring"]]), np.mean([p[1] for p in r["ring"]])] for r in recs])
@@ -118,8 +119,47 @@ def score(slug: str):
            "recall": None if rec is None else round(rec, 3),
            "form_accuracy": round(ok_form / formed, 3) if formed else None, "forms_labelled": formed,
            "by_form": {f: f"{h}/{n}" for f, (h, n) in sorted(by_form.items())}}
+    res["now"] = rescore(slug, st, ans)
     (base / "bldg_score.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
+
+
+def rescore(slug: str, st: dict, ans: dict) -> dict | None:
+    """Your roof-shape answers against the current build: the part(s) now under each labelled outline. 'mixed'
+    counts as right when two or more pitched parts now cover the roof."""
+    from shapely.geometry import Polygon
+    from shapely.strtree import STRtree
+    recs = records(slug)
+    polys = [Polygon(r["ring"]).buffer(0) for r in recs]
+    tree = STRtree(polys)
+    hit = n = 0
+    by: dict = {}
+    for it in st["roofs"]:
+        a = ans.get("roofs", {}).get(it["id"])
+        if not a or a.get("outline") not in ("match", "off") or not a.get("form") or a["form"] == "unsure" or "centre" not in it:
+            continue
+        cx, cy, size = it["centre"][0], it["centre"][1], it["size_m"]
+        m = size / PX
+        ring = Polygon([((c - 0.0) * m + cx - size / 2, cy + size / 2 - r * m) for c, r in it["rings"][0]]).buffer(0)
+        over = [(polys[k].intersection(ring).area, k) for k in tree.query(ring)]
+        over = [(o, k) for o, k in over if o > 0.2 * polys[k].area]
+        if not over:
+            ok = False
+            now = "none"
+        else:
+            forms = [bldg.FORMS[recs[k]["form"]] for o, k in sorted(over, reverse=True)]
+            now = forms[0]
+            ok = (len([f for f in forms if f != "flat"]) >= 2) if a["form"] == "mixed" else (a["form"] == now)
+        n += 1
+        hit += ok
+        b = by.setdefault(a["form"], [0, 0, {}])
+        b[0] += ok
+        b[1] += 1
+        b[2][now] = b[2].get(now, 0) + 1
+    if not n:
+        return None
+    return {"form_accuracy": round(hit / n, 3), "forms_labelled": n,
+            "by_form": {f: f"{h}/{c} (now: {', '.join(f'{k} {v}' for k, v in sorted(d.items()))})" for f, (h, c, d) in sorted(by.items())}}
 
 
 def main():

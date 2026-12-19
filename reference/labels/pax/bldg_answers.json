@@ -1,0 +1,70 @@
+{
+ "roofs": {
+  "roof_000": {
+   "outline": "off",
+   "form": "flat"
+  },
+  "roof_001": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_002": {
+   "outline": "off",
+   "form": "mixed"
+  },
+  "roof_003": {
+   "outline": "match",
+   "form": "gable"
+  },
+  "roof_004": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_005": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_006": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_007": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_008": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_009": {
+   "outline": "off",
+   "form": "mixed"
+  },
+  "roof_010": {
+   "outline": "match",
+   "form": "mixed"
+  },
+  "roof_011": {
+   "outline": "off",
+   "form": "gable"
+  },
+  "roof_012": {
+   "outline": "match",
+   "form": "gable"
+  },
+  "roof_013": {
+   "outline": "match",
+   "form": "flat"
+  },
+  "roof_014": {
+   "outline": "match",
+   "form": "gable"
+  },
+  "roof_015": {
+   "outline": "off",
+   "form": "gable"
+  }
+ },
+ "chips": {},
+ "updated": "2026-12-19T01:31:33.254Z"
+}

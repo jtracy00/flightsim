@@ -1,0 +1,21 @@
+{
+ "roofs_judged": 16,
+ "precision": 1.0,
+ "recall": null,
+ "form_accuracy": 0.312,
+ "forms_labelled": 16,
+ "by_form": {
+  "flat": "0/2",
+  "gable": "5/11",
+  "mixed": "0/3"
+ },
+ "now": {
+  "form_accuracy": 0.375,
+  "forms_labelled": 16,
+  "by_form": {
+   "flat": "1/2 (now: flat 1, hip 1)",
+   "gable": "5/11 (now: flat 1, gable 5, hip 4, none 1)",
+   "mixed": "0/3 (now: flat 1, hip 1, pyramid 1)"
+  }
+ }
+}

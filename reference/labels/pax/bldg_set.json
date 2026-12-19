@@ -72,7 +72,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.3,
-   "ridge_m": 6.5
+   "ridge_m": 6.5,
+   "centre": [
+    -7615.03,
+    2988.83
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_001",
@@ -101,7 +106,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 5.2,
-   "ridge_m": 9.3
+   "ridge_m": 9.3,
+   "centre": [
+    -2296.22,
+    8120.09
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_002",
@@ -138,7 +148,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 8.8
+   "ridge_m": 8.8,
+   "centre": [
+    -3742.04,
+    -330.99
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_003",
@@ -199,7 +214,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.9,
-   "ridge_m": 5.7
+   "ridge_m": 5.7,
+   "centre": [
+    -1585.1,
+    -8571.85
+   ],
+   "size_m": 43.78
   },
   {
    "id": "roof_004",
@@ -240,7 +260,12 @@
    "det_form": "pyramid",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -6394.46,
+    -2531.12
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_005",
@@ -285,7 +310,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.6,
-   "ridge_m": 6.5
+   "ridge_m": 6.5,
+   "centre": [
+    1317.75,
+    9596.86
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_006",
@@ -338,7 +368,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 5.8,
-   "ridge_m": 5.8
+   "ridge_m": 5.8,
+   "centre": [
+    1880.3,
+    9474.3
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_007",
@@ -431,7 +466,12 @@
    "det_form": "gable",
    "det_type": 2,
    "eave_m": 3.3,
-   "ridge_m": 5.7
+   "ridge_m": 5.7,
+   "centre": [
+    182.57,
+    5300.73
+   ],
+   "size_m": 83.06
   },
   {
    "id": "roof_008",
@@ -460,7 +500,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 4.5,
-   "ridge_m": 6.1
+   "ridge_m": 6.1,
+   "centre": [
+    -8415.05,
+    6761.82
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_009",
@@ -505,7 +550,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -2990.57,
+    4277.41
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_010",
@@ -566,7 +616,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.1,
-   "ridge_m": 6.9
+   "ridge_m": 6.9,
+   "centre": [
+    -3613.18,
+    -218.75
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_011",
@@ -595,7 +650,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -3775.35,
+    -5243.61
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_012",
@@ -656,7 +716,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.9,
-   "ridge_m": 5.9
+   "ridge_m": 5.9,
+   "centre": [
+    -4402.28,
+    5161.77
+   ],
+   "size_m": 42.66
   },
   {
    "id": "roof_013",
@@ -685,7 +750,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -2622.82,
+    -2944.37
+   ],
+   "size_m": 43.79
   },
   {
    "id": "roof_014",
@@ -738,7 +808,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.9,
-   "ridge_m": 8.7
+   "ridge_m": 8.7,
+   "centre": [
+    -6658.18,
+    -4677.42
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_015",
@@ -783,7 +858,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.9,
-   "ridge_m": 5.8
+   "ridge_m": 5.8,
+   "centre": [
+    -5373.16,
+    2004.33
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_016",
@@ -828,7 +908,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.4,
-   "ridge_m": 9.1
+   "ridge_m": 9.1,
+   "centre": [
+    -9779.59,
+    6575.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_017",
@@ -873,7 +958,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.7,
-   "ridge_m": 7.3
+   "ridge_m": 7.3,
+   "centre": [
+    -1201.05,
+    4525.88
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_018",
@@ -918,7 +1008,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.2,
-   "ridge_m": 8.4
+   "ridge_m": 8.4,
+   "centre": [
+    -9614.0,
+    -5371.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_019",
@@ -955,7 +1050,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 4.5,
-   "ridge_m": 4.5
+   "ridge_m": 4.5,
+   "centre": [
+    -8981.73,
+    -5982.8
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_020",
@@ -984,7 +1084,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 6.4,
-   "ridge_m": 6.4
+   "ridge_m": 6.4,
+   "centre": [
+    1190.45,
+    -1637.9
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_021",
@@ -1021,7 +1126,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    984.07,
+    7762.7
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_022",
@@ -1050,7 +1160,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.6,
-   "ridge_m": 5.3
+   "ridge_m": 5.3,
+   "centre": [
+    -129.85,
+    7519.26
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_023",
@@ -1091,7 +1206,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.4,
-   "ridge_m": 4.9
+   "ridge_m": 4.9,
+   "centre": [
+    -3257.26,
+    5835.32
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_024",
@@ -1144,7 +1264,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 4.0,
-   "ridge_m": 6.7
+   "ridge_m": 6.7,
+   "centre": [
+    -8915.85,
+    2544.48
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_025",
@@ -1189,7 +1314,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 5.0,
-   "ridge_m": 7.8
+   "ridge_m": 7.8,
+   "centre": [
+    1077.39,
+    -8696.0
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_026",
@@ -1226,7 +1356,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -3879.27,
+    -5386.29
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_027",
@@ -1263,7 +1398,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.0,
-   "ridge_m": 6.6
+   "ridge_m": 6.6,
+   "centre": [
+    -3771.11,
+    7723.6
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_028",
@@ -1320,7 +1460,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.6,
-   "ridge_m": 5.7
+   "ridge_m": 5.7,
+   "centre": [
+    -9344.24,
+    -6160.0
+   ],
+   "size_m": 44.83
   },
   {
    "id": "roof_029",
@@ -1373,7 +1518,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -7755.63,
+    -701.38
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_030",
@@ -1410,7 +1560,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.2,
-   "ridge_m": 6.4
+   "ridge_m": 6.4,
+   "centre": [
+    -3686.22,
+    7448.86
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_031",
@@ -1463,7 +1618,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 5.1,
-   "ridge_m": 7.2
+   "ridge_m": 7.2,
+   "centre": [
+    219.5,
+    7605.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_032",
@@ -1500,7 +1660,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.4,
-   "ridge_m": 8.2
+   "ridge_m": 8.2,
+   "centre": [
+    -7379.24,
+    -4793.19
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_033",
@@ -1545,7 +1710,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.8,
-   "ridge_m": 5.8
+   "ridge_m": 5.8,
+   "centre": [
+    -8207.61,
+    6696.8
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_034",
@@ -1574,7 +1744,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 4.6,
-   "ridge_m": 4.6
+   "ridge_m": 4.6,
+   "centre": [
+    -6812.59,
+    -3400.48
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_035",
@@ -1619,7 +1794,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 3.5,
-   "ridge_m": 5.0
+   "ridge_m": 5.0,
+   "centre": [
+    -5023.66,
+    1269.07
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_036",
@@ -1672,7 +1852,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.2,
-   "ridge_m": 10.0
+   "ridge_m": 10.0,
+   "centre": [
+    -8804.56,
+    5242.34
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_037",
@@ -1717,7 +1902,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.9,
-   "ridge_m": 6.1
+   "ridge_m": 6.1,
+   "centre": [
+    -8720.25,
+    -9314.85
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_038",
@@ -1762,7 +1952,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.3,
-   "ridge_m": 6.5
+   "ridge_m": 6.5,
+   "centre": [
+    -3939.18,
+    -3305.59
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_039",
@@ -1807,7 +2002,12 @@
    "det_form": "pyramid",
    "det_type": 0,
    "eave_m": 5.1,
-   "ridge_m": 7.3
+   "ridge_m": 7.3,
+   "centre": [
+    -3448.75,
+    -6343.35
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_040",
@@ -1852,7 +2052,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.6,
-   "ridge_m": 6.6
+   "ridge_m": 6.6,
+   "centre": [
+    -4506.5,
+    -5932.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_041",
@@ -1881,7 +2086,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.9,
-   "ridge_m": 6.5
+   "ridge_m": 6.5,
+   "centre": [
+    -552.43,
+    8993.58
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_042",
@@ -1926,7 +2136,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -6489.28,
+    -2910.9
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_043",
@@ -1979,7 +2194,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -5856.58,
+    2772.22
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_044",
@@ -2016,7 +2236,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -2959.2,
+    -4709.9
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_045",
@@ -2061,7 +2286,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.0,
-   "ridge_m": 6.8
+   "ridge_m": 6.8,
+   "centre": [
+    -629.34,
+    4301.21
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_046",
@@ -2250,7 +2480,12 @@
    "det_form": "flat",
    "det_type": 3,
    "eave_m": 20.2,
-   "ridge_m": 20.2
+   "ridge_m": 20.2,
+   "centre": [
+    909.42,
+    9161.44
+   ],
+   "size_m": 98.37
   },
   {
    "id": "roof_047",
@@ -2299,7 +2534,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -3835.89,
+    -5346.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_048",
@@ -2336,7 +2576,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 6.3,
-   "ridge_m": 6.3
+   "ridge_m": 6.3,
+   "centre": [
+    -1498.58,
+    8930.92
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_049",
@@ -2381,7 +2626,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.4,
-   "ridge_m": 10.3
+   "ridge_m": 10.3,
+   "centre": [
+    -3071.59,
+    -5009.34
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_050",
@@ -2418,7 +2668,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.5,
-   "ridge_m": 6.7
+   "ridge_m": 6.7,
+   "centre": [
+    -8463.91,
+    -23.43
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_051",
@@ -2463,7 +2718,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -371.5,
+    -3455.78
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_052",
@@ -2492,7 +2752,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 4.1,
-   "ridge_m": 4.1
+   "ridge_m": 4.1,
+   "centre": [
+    -8801.25,
+    927.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_053",
@@ -2537,7 +2802,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -3666.99,
+    -5317.03
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_054",
@@ -2574,7 +2844,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 4.6,
-   "ridge_m": 6.3
+   "ridge_m": 6.3,
+   "centre": [
+    -7117.56,
+    1749.84
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_055",
@@ -2611,7 +2886,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 5.2,
-   "ridge_m": 8.0
+   "ridge_m": 8.0,
+   "centre": [
+    -590.59,
+    9427.21
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_056",
@@ -2664,7 +2944,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 5.9,
-   "ridge_m": 8.2
+   "ridge_m": 8.2,
+   "centre": [
+    1404.53,
+    8521.34
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_057",
@@ -2701,7 +2986,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.5,
-   "ridge_m": 8.0
+   "ridge_m": 8.0,
+   "centre": [
+    -6868.1,
+    -3361.97
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_058",
@@ -2738,7 +3028,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    533.0,
+    -3043.7
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_059",
@@ -2791,7 +3086,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 8.8
+   "ridge_m": 8.8,
+   "centre": [
+    399.18,
+    -2593.69
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_060",
@@ -2828,7 +3128,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 3.4,
-   "ridge_m": 3.4
+   "ridge_m": 3.4,
+   "centre": [
+    -6933.25,
+    -3995.0
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_061",
@@ -2857,7 +3162,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 3.2,
-   "ridge_m": 7.9
+   "ridge_m": 7.9,
+   "centre": [
+    -5664.6,
+    3755.33
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_062",
@@ -2902,7 +3212,12 @@
    "det_form": "pyramid",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -443.49,
+    -5377.49
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_063",
@@ -2939,7 +3254,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 7.9
+   "ridge_m": 7.9,
+   "centre": [
+    499.9,
+    8153.41
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_064",
@@ -2976,7 +3296,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 3.3,
-   "ridge_m": 3.3
+   "ridge_m": 3.3,
+   "centre": [
+    -7491.81,
+    -1765.91
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_065",
@@ -3021,7 +3346,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.9,
-   "ridge_m": 5.6
+   "ridge_m": 5.6,
+   "centre": [
+    264.5,
+    9160.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_066",
@@ -3066,7 +3396,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 6.0,
-   "ridge_m": 6.6
+   "ridge_m": 6.6,
+   "centre": [
+    -2422.56,
+    -5139.21
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_067",
@@ -3111,7 +3446,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 2.9,
-   "ridge_m": 4.5
+   "ridge_m": 4.5,
+   "centre": [
+    -7632.07,
+    7254.86
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_068",
@@ -3156,7 +3496,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -9987.43,
+    -4629.3
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_069",
@@ -3201,7 +3546,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.1,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -6567.53,
+    -4949.09
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_070",
@@ -3238,7 +3588,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.4,
-   "ridge_m": 6.2
+   "ridge_m": 6.2,
+   "centre": [
+    -9789.17,
+    -6741.73
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_071",
@@ -3287,7 +3642,12 @@
    "det_form": "pyramid",
    "det_type": 0,
    "eave_m": 4.1,
-   "ridge_m": 6.1
+   "ridge_m": 6.1,
+   "centre": [
+    -7925.76,
+    -2278.87
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_072",
@@ -3332,7 +3692,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 8.9
+   "ridge_m": 8.9,
+   "centre": [
+    -6208.78,
+    -2770.99
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_073",
@@ -3361,7 +3726,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 3.6,
-   "ridge_m": 3.6
+   "ridge_m": 3.6,
+   "centre": [
+    -2162.63,
+    9251.33
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_074",
@@ -3406,7 +3776,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -982.06,
+    6169.56
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_075",
@@ -3475,7 +3850,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 2.7,
-   "ridge_m": 2.7
+   "ridge_m": 2.7,
+   "centre": [
+    -2493.51,
+    691.34
+   ],
+   "size_m": 73.79
   },
   {
    "id": "roof_076",
@@ -3520,7 +3900,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.4,
-   "ridge_m": 8.0
+   "ridge_m": 8.0,
+   "centre": [
+    -9930.36,
+    8135.9
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_077",
@@ -3565,7 +3950,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 2.9,
-   "ridge_m": 5.0
+   "ridge_m": 5.0,
+   "centre": [
+    -1766.26,
+    -7315.38
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_078",
@@ -3594,7 +3984,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 5.3,
-   "ridge_m": 5.3
+   "ridge_m": 5.3,
+   "centre": [
+    -1828.49,
+    8035.45
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_079",
@@ -3639,7 +4034,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 4.4,
-   "ridge_m": 6.3
+   "ridge_m": 6.3,
+   "centre": [
+    -3961.98,
+    9289.46
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_080",
@@ -3684,7 +4084,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 3.9,
-   "ridge_m": 3.9
+   "ridge_m": 3.9,
+   "centre": [
+    -7097.89,
+    -3747.03
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_081",
@@ -3737,7 +4142,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 4.8,
-   "ridge_m": 6.4
+   "ridge_m": 6.4,
+   "centre": [
+    606.61,
+    -1466.65
+   ],
+   "size_m": 52.59
   },
   {
    "id": "roof_082",
@@ -3782,7 +4192,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.5,
-   "ridge_m": 9.4
+   "ridge_m": 9.4,
+   "centre": [
+    -4.46,
+    -2682.97
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_083",
@@ -3827,7 +4242,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.0,
-   "ridge_m": 6.7
+   "ridge_m": 6.7,
+   "centre": [
+    -7394.16,
+    -1414.21
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_084",
@@ -3856,7 +4276,12 @@
    "det_form": "shed",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -236.72,
+    6359.58
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_085",
@@ -3893,7 +4318,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.3,
-   "ridge_m": 5.5
+   "ridge_m": 5.5,
+   "centre": [
+    -7137.48,
+    -2257.77
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_086",
@@ -3946,7 +4376,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.2,
-   "ridge_m": 7.4
+   "ridge_m": 7.4,
+   "centre": [
+    -9598.5,
+    -5348.5
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_087",
@@ -3975,7 +4410,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -6230.29,
+    -2654.4
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_088",
@@ -4020,7 +4460,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 6.0,
-   "ridge_m": 8.6
+   "ridge_m": 8.6,
+   "centre": [
+    -6802.49,
+    -915.34
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_089",
@@ -4057,7 +4502,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.3,
-   "ridge_m": 6.8
+   "ridge_m": 6.8,
+   "centre": [
+    -6901.45,
+    -3786.27
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_090",
@@ -4102,7 +4552,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 6.4,
-   "ridge_m": 6.4
+   "ridge_m": 6.4,
+   "centre": [
+    -5191.38,
+    -6955.19
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_091",
@@ -4139,7 +4594,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.8,
-   "ridge_m": 5.5
+   "ridge_m": 5.5,
+   "centre": [
+    -1532.75,
+    -4588.99
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_092",
@@ -4176,7 +4636,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 6.0,
-   "ridge_m": 9.0
+   "ridge_m": 9.0,
+   "centre": [
+    -3362.27,
+    9769.03
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_093",
@@ -4229,7 +4694,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 5.7,
-   "ridge_m": 9.3
+   "ridge_m": 9.3,
+   "centre": [
+    -9401.31,
+    -9739.83
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_094",
@@ -4266,7 +4736,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 3.7,
-   "ridge_m": 5.8
+   "ridge_m": 5.8,
+   "centre": [
+    -7253.61,
+    -1522.03
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_095",
@@ -4311,7 +4786,12 @@
    "det_form": "gable",
    "det_type": 2,
    "eave_m": 4.4,
-   "ridge_m": 7.2
+   "ridge_m": 7.2,
+   "centre": [
+    221.31,
+    -1752.82
+   ],
+   "size_m": 64.56
   },
   {
    "id": "roof_096",
@@ -4340,7 +4820,12 @@
    "det_form": "hip",
    "det_type": 0,
    "eave_m": 5.2,
-   "ridge_m": 6.8
+   "ridge_m": 6.8,
+   "centre": [
+    -3123.54,
+    9445.85
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_097",
@@ -4385,7 +4870,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.5,
-   "ridge_m": 6.0
+   "ridge_m": 6.0,
+   "centre": [
+    -9013.33,
+    7025.11
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_098",
@@ -4438,7 +4928,12 @@
    "det_form": "gable",
    "det_type": 0,
    "eave_m": 3.4,
-   "ridge_m": 5.6
+   "ridge_m": 5.6,
+   "centre": [
+    -2528.32,
+    4391.08
+   ],
+   "size_m": 40.0
   },
   {
    "id": "roof_099",
@@ -4467,7 +4962,12 @@
    "det_form": "flat",
    "det_type": 2,
    "eave_m": 5.0,
-   "ridge_m": 5.0
+   "ridge_m": 5.0,
+   "centre": [
+    -1390.53,
+    6219.19
+   ],
+   "size_m": 40.0
   }
  ],
  "chips": [

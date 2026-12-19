@@ -28,6 +28,7 @@ against photos like the trees.
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
 5B. Buildings: every roof shape, suburb to downtown (**next**; added 2026-12-18)
+11. Fast builds: a region in minutes (after 5B; added 2026-12-19, numbered 11 to keep 6-10 as they are)
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
 7. Acceptance across biomes and conditions
@@ -81,7 +82,8 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
   - Review sheets: `renders/b8_nyc_sheet.jpg`, `renders/b8_pax_sheet.jpg`; before: `renders/b0_*_base_sheet.jpg`.
     (`renders/` is git-ignored: the sheets are on this machine only.)
 - Not done in 5B (detail under each step):
-  - 5B.2: LAZ reader and pax 2024 lidar; traced outlines for median IoU.
+  - 5B.2: traced outlines for median IoU; NYC doesn't have the outline fix yet (rebuild ~20 min).
+  - 5B.3: roof form at 37.5 % on 16 labels: gable vs hip on cross-gabled plans, the height clamp.
   - 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels.
   - 5B.4: CC0 PBR texture sets, interior mapping, Blender kit, porches; reference triage and the 15 % facade check;
     more Maryland house/shop references.
@@ -91,8 +93,11 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
   - 5B.6: baked AO, ground AO, facade bounce, canyon luminance vs references.
   - 5B.7: LODs, instancing, Hi-Z, per-pass building budgets; quiet-machine timing.
   - 5B.8: oblique (150 m) A/B needs oblique reference photos; we only have nadir ortho.
-- Backups: v1 building records and pre-rebuild trees in `cache/buildings_v1/` (git-ignored; delete when happy).
-  Old NJ-only lidar tiles in `cache/nyc/lidar_old/` and `cache/lidar_shared/*/replaced/`.
+- Deleted 2026-12-19 with your OK (21 GB): old region versions (`*_v1`), old renders, `cache/buildings_v1`,
+  replaced lidar tiles, the 2024 test tiles, Homebrew's download cache. Small backups now: pax building records
+  before the outline fix in `cache/pax/b_before_grow/` and `b_2014/`, one 2024 lidar tile in
+  `cache/pax/lidar_2024/`.
+- Pax trees weren't re-run after the outline fix (30 min): tree exclusion still uses the old, smaller outlines.
 - The look-dev shot list (`shots.py pax`) no longer finds a forest interior on pax, even with the old code: inputs changed.
 
 **Region data, not finished**
@@ -1208,8 +1213,25 @@ Why they look cartoonish:
     Median IoU needs traced outlines: not set up.
   - Part heights come from the same lidar they're checked against, so the 1 m RMS check isn't independent
     (NYC's own heights are not public domain).
-  - Not done: the LAZ reader, so pax still uses the 2014 EPT instead of the 2024 `MD_4County_2_D24` delivery
-    (discover now reads its year from the `D24` suffix). The old-lidar flag isn't set either.
+  - **Outline fix (2026-12-19), from your first labels**: only 5 of 16 outlines sat on the house. The 1 m
+    mask lost every edge pixel (its 3 x 3 roughness window takes in the ground) and thin wings (the opening),
+    so outlines came out ~1 m short per side, without wings, porches or garages; garages under 60 m² were
+    also dropped as "vehicles". Now the 0.5 m mask grows back to the eaves over roof-high, non-vegetated
+    pixels (up to 2 m), the wall direction and the crown test use the ungrown core (rotation-free
+    rectness), and small low parts that touch a building stay. Pax: 11,905 -> 13,833 parts, rebuilt in 4 min;
+    suburb roof ΔE 2.4 -> 1.9. Before/after: `renders/outline_v2.jpg`, `outline_v3.jpg` (yellow before,
+    cyan after).
+  - **Photo vs lidar registration**: `tools/bldg_register.py` finds, per part, the shift that puts the outline
+    on the photo's edges. With the fixed outlines the median shift is ~0.3 m: the photo and lidar agree; the
+    per-part estimates are mostly noise (shadows, neighbouring roofs). No shift is applied.
+  - **2024 LAZ lidar** (`lidar_tiles.py --laz`, opt-in): reads newer LAZ-only projects (pax: MD_4County_D24,
+    12.7 pts/m² vs 5.6 in 2014). On test tile 249_256 it changed outlines little next to the outline fix, and
+    rockyweb serves ~100 KB/s per connection (4-5 h for pax with ranged parallel downloads). Not used; the
+    test tile's products are in `cache/pax/lidar_2024/`. Time budgets are Phase 11's job.
+  - Roof form against your 16 labels: 37.5 % (was 31 %). Gables are often called hip (cross-gabled L plans),
+    and e 6.0 / r 9.0 marks the small-building height clamp firing on tree-inflated heights. Next.
+  - `tools/bldg_labels.py --score` now also scores your answers against the current build ("now"); label sets
+    store each roof's world centre.
 
 ### 5B.3 Roof shapes from the lidar
 - **Do**:
@@ -1337,6 +1359,83 @@ Why they look cartoonish:
 - **Validate**: blind A/B (`ab.html`, as for the forest) at 150 and 400 m nadir and at 150 m oblique, pax and
   NYC; review sheets per building type at 8, 30, 150 and 400 m.
 - **Done when**: you pick the photo no better than 75 % of the time; 5B.2-5B.7 criteria met.
+
+---
+
+## Phase 11: Fast builds: a region in minutes (added 2026-12-19)
+Numbered 11 so the numbers of Phases 6-10 (and everything that points at them) stay as they are; it runs
+right after 5B (see Phase 10's order).
+
+**Goal**: pick a place and fly it minutes later. Today a cold 100 sq mi build takes ~75 min (pax) to 3 h+
+(Boulder), and a code change often means hours of re-baking. The pipeline was meant to be quick and
+lightweight; every stage gets a time budget and anything slow becomes opt-in.
+
+**Where the time goes now** (pax, R1, 100 sq mi, M1 / 8 GB; from 2.10, 4.x and 5B):
+| Stage | Time | Bound by |
+|---|---|---|
+| Downloads (imagery, elevation, surroundings, side by side) | ~6 min | network |
+| Terrain | 5.3 min | CPU |
+| Imagery bake (colour + masks, AVIF) | 21 min (10 min for NYC's smaller area) | CPU (encoding, to be confirmed) |
+| Lidar products (EPT streamed from S3) | ~42 min (~30 alone); Boulder ~3 h at 21.6 pts/m² | network + PDAL |
+| Buildings | 4 min (7 processes) | CPU |
+| Trees (detect + understory, 1.7 M trees) | 30 min | CPU, Python |
+| Seal | 30 s | disk |
+| Newer LAZ-only lidar (opt-in since 2026-12-19) | 4-5 h | rockyweb: ~100 KB/s per connection |
+
+**Targets** (Done when, on the same machine):
+- 10 sq mi region, cold: **under 3 minutes** to flyable at full detail.
+- 100 sq mi region, cold: flyable around the centre in **under 5 minutes**, full detail everywhere in **under
+  15 minutes**.
+- Warm rebuild after changing one stage's code: **under 2 minutes** for that stage over the whole region.
+- No stage over its budget without saying so: the build prints each stage's time against its budget.
+
+### 11.0 Measure first
+- Per-stage timer in the build state, split into network wait, CPU and disk, plus bytes downloaded.
+- Profile the Python stages (py-spy) on pax and a 10 sq mi region: find the few functions that dominate.
+- Measure the floor: bytes each source must send for 100 sq mi (imagery ~0.4 GB; EPT lidar to be measured)
+  and the throughput each host gives us. That says what "minutes" can mean on a given connection.
+- **Done when**: a table of stage, time, bound-by, bytes, written here; the targets above re-checked
+  against the floor.
+
+### 11.1 Detail where it's needed (biggest lever)
+- Full density only inside a hero radius (the airfield, the start point); outside it, read the EPT at a
+  coarser octree depth (`--ept-res`, already in `lidar_tiles.py`) and run the cheaper paths for trees and
+  buildings. A 100 sq mi region rarely needs full lidar density at its far edge.
+- Build the centre first and make the region flyable as soon as it is done; the rest fills in behind,
+  tile by tile, nearest first (the sim already streams tiles).
+- Skip work with no result: all-water tiles, tiles with no candidates for buildings or trees.
+
+### 11.2 Lidar
+- One PDAL pass per tile already writes all three products; check point decoding vs network, and tune the
+  number of jobs to the network (more readers) rather than to the cores.
+- Lidar products on one national grid (not each region's own grid), so overlapping regions reuse tiles
+  (2.10 found lidar isn't shared between pax and pax_north).
+- Slow sources stay opt-in: LAZ-only projects (`--laz`), anything over its budget. When USGS publishes a
+  project as EPT/COPC, use it by default.
+
+### 11.3 Imagery bake
+- Profile the 21 min: likely the AVIF encoder. Try a faster encoder speed setting (check the size and
+  quality cost with 0.2's metrics), more processes, or encoding the coarse levels from the finished fine level
+  instead of re-reading the sources.
+- Drop intermediate full-region rasters (`colour_region.raw`, 1 GB each) where tiles can be made directly.
+
+### 11.4 Trees and buildings
+- Trees (30 min) are the slowest bake: vectorise or compile the hot loops (NumPy / Numba), process tiles
+  in parallel like buildings, and skip tiles without canopy.
+- Consider generating trees at load time from the CHM on the GPU (the sim already culls and draws them on
+  the GPU), removing the bake.
+- Buildings: keep under 5 min for 100 sq mi as roof work (5B) adds steps.
+
+### 11.5 Caching and partial rebuilds
+- Each stage's output keyed by its inputs and its code version: change the building code and only buildings
+  re-run; change one area and only its tiles re-run.
+- A `--only` area and `--stage` option everywhere, so look-dev iterations are seconds, not a region rebuild.
+
+### 11.6 Sign-off
+- **Validate**: cold builds of a 10 sq mi and a 100 sq mi region (R1 and a new one) with the per-stage table;
+  a warm one-stage rebuild; blind check that the fast build looks the same as today's full build near the
+  centre (0.2 metrics within tolerance).
+- **Done when**: the targets above are met, or the gap is explained by measured network limits.
 
 ---
 
@@ -1497,6 +1596,7 @@ Revised 2026-12-16: 3.0 first (it changes the region format, so regions are rebu
 the main line of work; 3.1–3.5 run alongside because the tree shots need 3.1's sharp imagery.
 9.1–9.2 any time (small); 9.3 after 8.
 Revised 2026-12-18: 5B Buildings next, before the rest of Phase 6, with Phase 4's open threads alongside.
+Revised 2026-12-19: 11 Fast builds right after 5B, before 6 (5B ─> 11 ─> 6).
 ```
 
 ### Milestones
@@ -1518,6 +1618,7 @@ Revised 2026-12-18: 5B Buildings next, before the rest of Phase 6, with Phase 4'
 | 4 | 3–4 |
 | 5 | 6–10 (the hardest to get to photo level) |
 | 5B | 8–12 (two regions, roof reconstruction, urban scale) |
+| 11 | 3–5 (profiling, hero-radius detail, imagery and tree bakes, caching) |
 | 6 | 3–5 |
 | 6B | 5–8 (one or two per biome) |
 | 7 | 4–6 |

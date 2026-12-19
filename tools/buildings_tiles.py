@@ -47,6 +47,7 @@ DROPS: dict = {}                # why blocks/parts were dropped (debug counts)
 DENSE_URBAN = False             # set from tools/regions.json in main()
 MARGIN = 80                     # metres of neighbouring tiles around a tile, so edge buildings are whole
 MIN_H, MAX_NDVI, MAX_ROUGH, MIN_AREA, RECT_FIT = 2.5, 0.35, 0.8, 30.0, 0.65
+GROW_M = 2.0                    # the 0.5 m mask grows back to the eaves by up to this much (tile())
 
 
 def tile_origin(w, i, j):
@@ -196,6 +197,14 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
     cand = np.repeat(np.repeat(cand1, 2, 0), 2, 1) & (D >= MIN_H - 0.5)
     cand = ndimage.binary_opening(cand, iterations=1)
     rgb5 = naip.grid(x0, y1, D.shape[0], r5)
+    # The 1 m mask loses its edge pixels (their 3 x 3 roughness window takes in the ground) and thin wings (the
+    # opening): every outline came out ~1 m short per side, wings and porches missing (labels 2026-12-19).
+    # Grow it back at 0.5 m over roof-high, non-vegetated pixels, up to GROW_M.
+    ndvi5 = (rgb5[..., 3] - rgb5[..., 0]) / np.maximum(rgb5[..., 3] + rgb5[..., 0], 1)
+    ok = (D >= MIN_H - 0.5) & (ndvi5 < MAX_NDVI)
+    core = cand.copy()
+    for _ in range(int(round(GROW_M / r5))):
+        cand |= ndimage.binary_dilation(cand) & ok
     roads = road_mask(w, i, j, x0, y1, D.shape[0], r5)
     lab, n = ndimage.label(cand, np.ones((3, 3), bool))
     recs = []
@@ -216,7 +225,7 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         if any(h[0] <= cx <= h[2] and h[1] <= cy <= h[3] for h in hero):
             continue
         recs += block_parts(D[r0:r1, c0:c1], M, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k),
-                            roads[r0:r1, c0:c1])
+                            roads[r0:r1, c0:c1], M & core[r0:r1, c0:c1])
     return recs
 
 
@@ -244,10 +253,12 @@ def region_dir_of(w):
     return region.region_dir(w["name"])
 
 
-def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None) -> list:
-    """Parts of one block. D, M, rgb: the block's crop at 0.5 m whose NW corner is (cx0, cy1)."""
+def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None, core=None) -> list:
+    """Parts of one block. D, M, rgb: the block's crop at 0.5 m whose NW corner is (cx0, cy1). core: M before it
+    grew to the eaves (tile()); the crown test judges its shape, since the grown edge is ragged on any roof."""
     r5 = bldg.RES
-    phi = bldg.dominant_angle(M)
+    # wall direction from the core: the grown edge adds stray pixels that can tip the angle
+    phi = bldg.dominant_angle(core if core is not None and core.sum() >= 40 else M)
     F = bldg.Frame(M.shape, phi)
     Da = F.to_aligned(np.where(M, D, 0), 1)
     Ma = F.to_aligned(M.astype(np.float32), 1) > 0.5
@@ -260,9 +271,10 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
     bp = bldg.outline(Ma)
     if bp is None:
         return []
-    bx = bp.bounds
     area = bp.area * r5 * r5
-    rectness = bp.area / max((bx[2] - bx[0]) * (bx[3] - bx[1]), 1e-6)
+    Ca = F.to_aligned(core.astype(np.float32), 1) > 0.5 if core is not None and core.any() else Ma
+    cp = bldg.outline(Ca) or bp
+    rectness = cp.area / max(cp.minimum_rotated_rectangle.area, 1e-6)
     if (rectness < 0.7 and area < 250) or (rectness < 0.6 and area < 500):
         DROPS["ragged"] = DROPS.get("ragged", 0) + 1; return []
     hv = Da[Ma]
@@ -315,10 +327,10 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
                 DROPS["crown_guard"] = DROPS.get("crown_guard", 0) + 1; continue              # a crown (or a house hidden under one): small footprint, 12 m+ eaves
             if area < 400 and eave > 6.5:
                 eave, ridge = 6.0, min(ridge, 9.0)
-        if area < 60 and ridge < 4.5:
-            DROPS["vehicle"] = DROPS.get("vehicle", 0) + 1; continue                  # vehicles and sign gantries
         # neighbours that share a wall (rowhouses, city blocks)
         nb = len([q for q in np.unique(lab[ndimage.binary_dilation(P, iterations=2) & ~P]) if q and q != k])
+        if area < 60 and ridge < 4.5 and nb == 0:
+            DROPS["vehicle"] = DROPS.get("vehicle", 0) + 1; continue                  # vehicles and sign gantries (an attached garage stays)
         btype = bldg.building_type(form, eave, ridge, area, nb, DENSE_URBAN)
         # bridges and long sheds: very long, thin parts are dropped (the 2.7 TIGER filter's job, done by shape)
         if min(bx[2] - bx[0], bx[3] - bx[1]) * r5 < 25 and max(bx[2] - bx[0], bx[3] - bx[1]) / max(min(bx[2] - bx[0], bx[3] - bx[1]), 1) > 8:
