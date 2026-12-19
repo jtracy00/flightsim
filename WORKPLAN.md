@@ -1363,14 +1363,45 @@ what's missing is what surfaces are made of and how deep they look. Four goals, 
     luminance median 0.31x. The low luminance is the shaded street counted as built; to fix.
   - **Performance**: Manhattan at 300 m, 55 fps (p50 18.3 ms, p95 34.7; scene pass 16 ms, up from 13).
   - **Renders**: `renders/b16_*` to `b22_*`; before/after `renders/b21_pax_ba.jpg`, NYC `renders/b18_nyc_grid.jpg`.
+  - **Second half of the night**:
+    - **Fronts**: `buildings_tiles.py front_dirs` stores each building's bearing to the nearest TIGER road
+      (`d`, within 60 m). A house's best-aligned wall facing it is its front (house wall style 1): front door
+      in bay 1, a sectional garage door in bay 3 on ~45 %, a porch over bays 0-2 on ~35 % (deck, four
+      columns, shed roof in the house's roofing, white ceiling). Brick-front colonials: 18 % of sided houses
+      get the front wall in brick. Other walls of a house with a known front get no doors (style 2).
+    - **Glass**: commercial windows reflect the real sky (`skyRadiance`) with a slight per-pane tilt, fading
+      to the facades opposite when the reflection points low and dimmed low in canyons. Curtain walls have
+      thin mullions and glass spandrels. Interior mapping behind commercial windows: ceiling with light panels
+      (lights on in ~65 % of rooms), floor, side walls, back wall 4-7 m deep.
+    - **NYC character**: fire escapes on 22 % of two-bay runs of brick punched walls (platforms, see-through
+      balusters, drop ladders, the platform's shadow); stone cornices on towers; awnings over retail glazing.
+    - **Palettes**: stone, precast and buff brick darkened (the aerial references are mid-greys and beiges);
+      mid-rises shifted to brick. The 150 m oblique still measures luminance median 2.7x the references:
+      from that height most built pixels are flat roofs, coloured from the ortho, which is pale. That is
+      an ortho tone problem, not a facade one.
+    - **Ground**: baked ortho shadows (dark, blue) lifted toward a neutral sunlit tone (`deshadow`,
+      world.wgsl); forest canopy left alone. Shaded NYC streets went from navy to blue-grey.
+    - **References**: census now 43 photos. 18 post-war suburb street views (`md_suburb`, mostly ranch
+      houses, many Californian, so stucco is over-represented): brick ~31 %, vinyl ~23 %. House prior moved to
+      vinyl 64 / brick 25. 11 Manhattan rows, 3 strip malls (stucco/EIFS first: shop prior moved), aerials.
+      The Highsmith street query matched "Broadway and 14th Street" in other cities; fixed, and 27 wrong
+      pulls moved to `photos/buildings/_rejected/`, marked in the ledger.
+    - **Performance, re-measured after all of it** (machine load ~15 from other apps): Manhattan at 300 m
+      54 fps (p50 18.6 ms), canyon_30m 54 fps, row_street_15m 60 fps. Interior mapping on every window had
+      cost 22 fps at 300 m (32 fps; the per-pass GPU timer barely showed it, the frame interval did); it now
+      fades out between 40 and 120 m, where a room is a few pixels anyway. A/B against the shader before
+      the second half: 53.5 fps, so the rest of the night's facade work is free at this view.
+    - **Textures**: WebP doesn't pay: lossless saves 4 %, lossy (4:2:0 chroma) wrecks the normal maps
+      (mean error 12/255). Keep PNG; a GPU-compressed format (KTX2/BC7) would be the real saving.
   - **Not done**:
-    - porches and stoops;
-    - which wall faces the street (garage doors and front doors land on back walls too);
+    - stoops on rowhouses (fronts are computed for houses only);
     - the facade metric on houses (no suburban references yet);
     - material-share check per type against a larger census;
     - window interiors;
     - a curtain-wall look past dark grids (mullion depth, spandrel panels);
-    - webp for the 40 MB of textures.
+    - trees standing in NYC roadways (`row_street_2m`): street trees from the CHM land on the carriageway;
+      a road veto in the scatter;
+    - texture compression for the 35 MB of material maps.
 
 ### 5B.5 The view from above
 - **Do**:

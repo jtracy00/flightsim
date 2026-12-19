@@ -49,7 +49,7 @@ class Builder {
     this.idx.push(k[0], k[1], k[2]);
   }
   /** walls along a counter-clockwise ring (outward normals); inward flips them (parapet inner faces) */
-  walls(ring: P[], z0: number, z1: number, rgb: number[], s: number, floors = 0, inward = false, frontK = -1, frontS = 0) {
+  walls(ring: P[], z0: number, z1: number, rgb: number[], s: number, floors = 0, inward = false, frontK = -1, frontS = 0, frontRgb?: number[]) {
     const fl = floors || Math.max(1, Math.round((z1 - z0) / FLOOR_M));
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length];
@@ -60,7 +60,7 @@ class Builder {
       let pa = a, pb = b;
       if (inward) { n = [-n[0], -n[1], 0]; pa = b; pb = a; }
       this.quad([[pa[0], pa[1], z0], [pb[0], pb[1], z0], [pb[0], pb[1], z1], [pa[0], pa[1], z1]], n,
-        [[0, 0], [bays, 0], [bays, fl], [0, fl]], [...rgb, k === frontK ? frontS : s]);
+        [[0, 0], [bays, 0], [bays, fl], [0, fl]], [...(k === frontK && frontRgb ? frontRgb : rgb), k === frontK ? frontS : s]);
     }
   }
   /** flat polygon at height z (counter-clockwise ring), ear-clipped */
@@ -291,7 +291,8 @@ function wallMaterial(R: () => number, t: number, floors: number, area: number, 
   if (t === HANGAR) return pick(R, [[M.METAL_PANEL, 6], [M.CORRUGATED, 3], [M.PRECAST, 1]]);
   if (t === WAREHOUSE) return pick(R, [[M.METAL_PANEL, 5], [M.CMU, 4], [M.PRECAST, 2]]);
   if (!dense) {
-    if (t === HOUSE) return pick(R, [[M.VINYL, 70], [M.BRICK_RED, 16], [M.BRICK_BUFF, 3], [M.STUCCO, 3], [M.WOOD_SHINGLE, 4], [M.CMU, 1]]);
+    // houses: the 18 suburb references give ~31% brick (they skew Californian, so stucco is left low here)
+    if (t === HOUSE) return pick(R, [[M.VINYL, 64], [M.BRICK_RED, 20], [M.BRICK_BUFF, 5], [M.STUCCO, 4], [M.WOOD_SHINGLE, 6], [M.CMU, 1]]);
     if (t === ROWHOUSE) return pick(R, [[M.VINYL, 60], [M.BRICK_RED, 32], [M.BRICK_BUFF, 8]]);
     // strip retail: beige stucco/EIFS fronts first, then brick and painted block (3 strip-mall references)
     if (t === SHOP) return pick(R, [[M.STUCCO, 42], [M.BRICK_RED, 22], [M.CMU, 20], [M.BRICK_BUFF, 10], [M.METAL_PANEL, 6]]);
@@ -508,10 +509,13 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     }
   }
   const swFront = surf(T_HOUSE, 1, rnd);
+  // brick-front colonials: a sided house with its street wall in brick (common around Pax; suburb references)
+  const brickFront = frontK >= 0 && wm === M.VINYL && R() < 0.18
+    ? withMat(MD_BRICK[Math.floor(R() * MD_BRICK.length)].map((c) => c * jit), M.BRICK_RED) : undefined;
   const wallsOf = (z1: number) => {
     const fl = Math.max(1, Math.round((z1 - base) / floorM));
     // with a front known, the other walls are style 2 (no doors on them)
-    B.walls(outer, base, z1, wall, frontK >= 0 ? surf(T_HOUSE, 2, rnd) : sw, fl, false, frontK, swFront);
+    B.walls(outer, base, z1, wall, frontK >= 0 ? surf(T_HOUSE, 2, rnd) : sw, fl, false, frontK, swFront, brickFront);
     if (frontK >= 0 && R() < 0.35) porch(B, outer[frontK], outer[(frontK + 1) % outer.length], base + 0.3, wall, roofC, rnd);
     for (const h of holes) B.walls(h, base, z1, wall, sw, fl);
   };

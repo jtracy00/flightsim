@@ -328,7 +328,10 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let gY = smoothstep(y0 - w.y, y0 + w.y, gf.y) * (1.0 - smoothstep(y1 - w.y, y1 + w.y, gf.y));
   let reveal = win * (1.0 - gX * gY);
   var inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
-  if (!isHouse && fade > 0.01) {
+  // only up close: it is the costliest part of the facade (Manhattan at 300 m went from 54 to 32 fps with it on
+  // every window), and past ~100 m the room is a few pixels
+  let ifade = saturate(1.0 - (depthCm - 4000.0) / 8000.0);
+  if (!isHouse && ifade > 0.01) {
     // interior mapping (WORKPLAN 5B.4): a room one bay wide, one floor high and 4-7 m deep behind the glass; the
     // view ray picks the ceiling (lit, with light panels), the floor, a side wall or the back wall
     let W = max(mpu.x, 0.5); let H = max(mpu.y, 0.5);
@@ -351,7 +354,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     } else if (hit == 2) { ic = vec3f(0.035, 0.034, 0.033); }
     else if (hit == 3) { ic = vec3f(0.09, 0.088, 0.083); }
     ic *= mix(1.0, 0.45, dep) * (0.6 + 0.6 * lightsOn) * (0.8 + 0.4 * rw);
-    inside = mix(inside, ic, fade);
+    inside = mix(inside, ic, ifade);
   }
   // house glass reads dark from the street (dim rooms behind, a soft sky reflection), not pale blue
   var skyR = vec3f(0.2, 0.23, 0.27);

@@ -311,6 +311,223 @@
     "cmu": 0.5
    },
    "note": "empty strip mall: painted block and stucco"
+  },
+  {
+   "file": "buildings/md_suburb/1950s_Ranch-style_House_California.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "stucco": 0.7,
+    "wood": 0.3
+   },
+   "note": "1950s ranch, double garage door to the street"
+  },
+  {
+   "file": "buildings/md_suburb/Hunter_Avenue_East_1220_Elm_Heights_HD.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "brick_buff": 0.8,
+    "vinyl": 0.2
+   },
+   "note": "buff brick ranch, white trim, grey shingle hip roof"
+  },
+  {
+   "file": "buildings/md_suburb/Milton_south_of_Nora_Clark.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "vinyl": 0.9,
+    "brick_red": 0.1
+   },
+   "note": "white sided houses on lawns, dark shingle roofs"
+  },
+  {
+   "file": "buildings/md_suburb/NEWRANCHWHITE.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "wood": 0.6,
+    "stucco": 0.2,
+    "brick_red": 0.2
+   },
+   "note": "white board-and-batten ranch, porch, stone base"
+  },
+  {
+   "file": "buildings/md_suburb/NEWRANCHYELLOW.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "vinyl": 0.6,
+    "brick_red": 0.4
+   },
+   "note": "yellow siding over brick wainscot, porch, bay window"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE1.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "stucco": 0.7,
+    "brick_red": 0.3
+   },
+   "note": "long ranch, garage, low hip roof"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE2.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "stucco": 0.8,
+    "wood": 0.2
+   },
+   "note": "ranch with porch posts"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE4.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "wood": 0.5,
+    "brick_red": 0.3,
+    "stucco": 0.2
+   },
+   "note": "mid-century ranch, garage door, brick planter"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE6.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "brick_red": 0.5,
+    "stucco": 0.5
+   },
+   "note": "brick and stucco ranch under trees"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE7.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "wood": 0.6,
+    "brick_red": 0.4
+   },
+   "note": "red gambrel garage, board siding"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE8.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "wood": 0.6,
+    "stucco": 0.4
+   },
+   "note": "ranch, board-and-batten gable, porch"
+  },
+  {
+   "file": "buildings/md_suburb/RANCHHOUSE9.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "brick_red": 0.5,
+    "stucco": 0.5
+   },
+   "note": "large hip-roof ranch, stone and brick"
+  },
+  {
+   "file": "buildings/md_suburb/Ranch_houses_on_6th_St_Marshfield_Wisconsin.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "vinyl": 0.8,
+    "brick_buff": 0.2
+   },
+   "note": "ranch street, garages to the street"
+  },
+  {
+   "file": "buildings/md_suburb/Splitlevelranchhouse.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "wood": 0.5,
+    "stucco": 0.5
+   },
+   "note": "split-level ranch"
+  },
+  {
+   "file": "buildings/md_suburb/Sycamore_Drive_in_Wallace_Park.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "brick_red": 0.6,
+    "vinyl": 0.4
+   },
+   "note": "brick and white sided colonials"
+  },
+  {
+   "file": "buildings/md_suburb/Whitehouse204.JPG",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "stucco": 0.6,
+    "brick_red": 0.4
+   },
+   "note": "ranch, overcast"
+  },
+  {
+   "file": "buildings/md_suburb/William_O._Bradley_House_site.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "brick_red": 0.8,
+    "vinyl": 0.2
+   },
+   "note": "brick ranch, white trim, shutters, porch posts"
+  },
+  {
+   "file": "buildings/md_suburb/Vinyl_siding.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "house",
+   "type": "house",
+   "walls": {
+    "vinyl": 1.0
+   },
+   "note": "beige vinyl siding close up: lap shadow, J-channel, white window trim"
   }
  ]
 }
