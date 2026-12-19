@@ -310,6 +310,8 @@ const LIMESTONE = [[0.78, 0.74, 0.66], [0.72, 0.69, 0.62], [0.60, 0.58, 0.55], [
 const RED_BRICK = [[0.42, 0.24, 0.19], [0.36, 0.21, 0.18], [0.48, 0.28, 0.21], [0.33, 0.22, 0.20], [0.52, 0.33, 0.25]];
 // Mid-Atlantic house brick: muted red to red-brown, some with a darker blend
 const MD_BRICK = [[0.42, 0.20, 0.17], [0.38, 0.19, 0.17], [0.46, 0.24, 0.20], [0.36, 0.20, 0.18], [0.50, 0.28, 0.24]];
+// Greenwich Village / federal-style rows: brighter orange-red brick in the references
+const ROW_BRICK = [[0.56, 0.28, 0.20], [0.60, 0.31, 0.22], [0.52, 0.26, 0.20]];
 const BUFF_BRICK = [[0.74, 0.66, 0.54], [0.80, 0.77, 0.70], [0.66, 0.56, 0.44]];
 const BROWNSTONE = [[0.42, 0.31, 0.25], [0.48, 0.36, 0.29]];
 const PAINT = [[0.80, 0.78, 0.72], [0.70, 0.62, 0.50], [0.60, 0.64, 0.66], [0.74, 0.52, 0.40]];
@@ -332,9 +334,12 @@ function denseFacade(R: () => number, t: number, floors: number): Facade {
     return of(M.STUCCO, 1, PAINT);
   }
   if (t === CHURCH) return k < 60 ? of(M.ASHLAR, 1, LIMESTONE) : of(M.BRICK_RED, 1, RED_BRICK);
-  if (k < 45) return of(M.BRICK_RED, 1, RED_BRICK);
-  if (k < 68) return of(M.ASHLAR, 1, BROWNSTONE);
-  if (k < 84) return of(M.STUCCO, 1, PAINT);
+  // rows and small walk-ups: census of 11 Manhattan street photos gives ~56% red brick, ~40% brownstone or
+  // limestone, a few painted fronts (reference/regions/buildings_census.json)
+  if (k < 54) return of(M.BRICK_RED, 1, k < 20 ? ROW_BRICK : RED_BRICK);
+  if (k < 74) return of(M.ASHLAR, 1, BROWNSTONE);
+  if (k < 88) return of(M.ASHLAR, 1, LIMESTONE);
+  if (k < 95) return of(M.STUCCO, 1, PAINT);
   return of(M.VINYL, 1, PAINT);
 }
 /** roof material: pitched houses are asphalt shingle (Mid-Atlantic), flat roofs membrane or gravel ballast */

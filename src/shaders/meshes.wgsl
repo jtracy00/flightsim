@@ -194,6 +194,32 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
       s.col = col; s.rough = mix(0.85, 0.5, dX * dY); s.spec = 0.35; s.gl = saturate(tX * tY + step);
       return s;
     }
+    // garage doors: one ground-floor bay in ~16, a 2.4 x 2.1 m sectional door (four raised panel rows, a row of
+    // lites on some) in a trim frame, set slightly back
+    if (cell.y < 0.5 && rw > 0.78 && rw <= 0.84) {
+      let gX = smoothstep(0.1 - w.x, 0.1 + w.x, f.x) * (1.0 - smoothstep(0.9 - w.x, 0.9 + w.x, f.x));
+      let gY = smoothstep(0.02 - w.y, 0.02 + w.y, f.y) * (1.0 - smoothstep(0.7 - w.y, 0.7 + w.y, f.y));
+      let tX = smoothstep(0.07 - w.x, 0.07 + w.x, f.x) * (1.0 - smoothstep(0.93 - w.x, 0.93 + w.x, f.x));
+      let tY = 1.0 - smoothstep(0.74 - w.y, 0.74 + w.y, f.y);
+      let row = fract((f.y - 0.02) / 0.68 * 4.0);
+      let seamY = 1.0 - smoothstep(0.0, 0.04 + w.y * 8.0, min(row, 1.0 - row));
+      let pc = fract((f.x - 0.1) / 0.8 * 4.0);
+      let pan = smoothstep(0.08, 0.14, pc) * (1.0 - smoothstep(0.86, 0.92, pc)) * smoothstep(0.15, 0.25, row) * (1.0 - smoothstep(0.75, 0.85, row));
+      let gc = select(vec3f(0.78, 0.77, 0.74), vec3f(0.45, 0.42, 0.38), fract(rw * 71.0) < 0.25);
+      var gcol = gc * (1.0 - 0.18 * seamY) * (1.0 - 0.06 * pan);
+      let lites = step(0.75, f.y / 0.7) * step(0.5, fract(rnd * 5.1)) * gX;
+      gcol = mix(gcol, vec3f(0.05, 0.055, 0.06), lites * pan);
+      col = mix(col, vec3f(0.62, 0.61, 0.58), saturate(tX * tY - gX * gY));
+      col = mix(col, gcol, gX * gY);
+      s.col = col; s.rough = 0.6; s.spec = 0.35; s.gl = saturate(tX * tY);
+      return s;
+    }
+    // downspouts at one end of about half the house walls: a 7 cm white pipe 25 cm in from the corner
+    if (rnd > 0.4) {
+      let dx = abs(UV.x * mpu.x - 0.3);
+      let ds = 1.0 - smoothstep(0.04, 0.04 + w.x * mpu.x * 1.5, dx);
+      col = mix(col, vec3f(0.8, 0.79, 0.76) * (0.85 + 0.15 * saturate(1.0 - dx / 0.04)), ds * fade);
+    }
     // corner boards on sided houses: a 15 cm trim at each wall's start
     let cb = 1.0 - smoothstep(0.15 - w.x * mpu.x, 0.15 + w.x * mpu.x, UV.x * mpu.x);
     col = mix(col, vec3f(0.62, 0.61, 0.58) * select(1.0, 0.92, VC.r < 0.5), cb * select(0.0, 1.0, hasM && mm.a < 0.5));

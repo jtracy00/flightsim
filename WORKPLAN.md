@@ -43,6 +43,9 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
 
 **Repo and working state**
 - Pushed through Phase 5B's build (2026-12-18). 5B's sign-off (your labels and blind A/B) is still open.
+- 5B.4 overnight round (2026-12-19) committed locally, not pushed; review sheets in `renders/b16_*`-`b22_*`.
+  Open in 5B.4: porches, street-facing side, suburban references (Highsmith Maryland suburbs), the facade
+  metric's shaded-street mask.
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`. Also left uncommitted:
   `reference/labels/pax/ab_t47_base.json` (your single pick on the old pairs).
@@ -1320,6 +1323,54 @@ what's missing is what surfaces are made of and how deep they look. Four goals, 
     shutters, blinds, storefronts, loading doors, downspouts and rain streaks.
   - Not done: CC0 PBR texture sets, interior mapping, the Blender kit, curtain-wall wobble, porches. The
     references aren't triaged, so the 15 % facade check hasn't been run.
+- **Result (2026-12-19, overnight round)**: much of it done; the photo checks are only partly run.
+  - **Materials**: 16 CC0 PBR layers (`tools/building_materials.py`, ambientCG and Poly Haven, plus generated
+    vinyl lap siding, asphalt shingle courses and standing seam). Sampled in world space at real scale, with
+    normal maps and roughness, in `public/assets/buildings/` (40 MB). Each layer has its own detail strength
+    (stone and precast joints toned down so they don't read as brick across a street).
+  - **Material guess**: pax uses priors by type (houses 70 % vinyl, 16 % red brick, ...). Masonry gets a
+    masonry colour (muted red-brown Maryland brick); a siding colour on brick had given salmon walls.
+    NYC (`dense_urban` in the manifest) picks a whole facade plan: material, window style and colour together:
+    - towers: 52 % glass curtain wall, 28 % limestone, 12 % precast, 8 % buff brick;
+    - mid-rises: brick, buff brick, limestone, precast, some glass;
+    - rows: 54 % red brick, 20 % brownstone, 14 % limestone, a few painted. Calibrated on a census of 11
+      Manhattan row photos (56 % brick, 40 % stone).
+    Commercial glass is tinted per building (grey, blue-green, bronze, silver).
+  - **Depth**:
+    - chimneys on 45 % of pitched houses;
+    - eave fascia and soffit;
+    - recessed windows with parallax jambs and a head shadow;
+    - colonial six-over-six grilles on 40 % of houses; darker house glass (it read pale blue);
+    - panel front doors with a frame and step; sectional garage doors (one ground-floor bay in ~16);
+      downspouts and corner boards on sided houses;
+    - cornices (two stepped bands) on 80 % of masonry mid-rises, rows and stone towers;
+    - shop fronts with a sign band on punched-window ground floors; stone sills and lintels above.
+  - **Weathering**:
+    - algae streaks down asphalt roofs, worst on north faces;
+    - granule-loss patchiness;
+    - ponding stains on flat roofs;
+    - soot runs and base grime on masonry.
+  - **Lighting**:
+    - shaded walls get a neutral fill instead of a second helping of blue sky;
+    - shaded ground gets bounce from its sunlit surroundings (streets in shadow had read blue).
+  - **References**: `reference/regions/buildings_census.json` tags 22 usable photos (wall-material shares,
+    view kind). The earlier pulls were mostly unusable: the base set is indoor ceremonies, nyc_street was NYSE
+    events, nyc_tower was bridges. `building_refs.py` now pulls Highsmith street facades and skips event
+    photos; the md_house set is historic West Virginia homes, not 1960s-2000s suburbs.
+  - **Harness**: `tools/facade_compare.py <tag> --kind street --region nyc` masks out sky and vegetation, then
+    compares luminance (median, IQR at the built area's own exposure), chroma, warm share and detail energy.
+    It writes a side-by-side sheet. First NYC street run (b17): detail fine 0.83x, coarse 0.97x, chroma 1.4x,
+    luminance median 0.31x. The low luminance is the shaded street counted as built; to fix.
+  - **Performance**: Manhattan at 300 m, 55 fps (p50 18.3 ms, p95 34.7; scene pass 16 ms, up from 13).
+  - **Renders**: `renders/b16_*` to `b22_*`; before/after `renders/b21_pax_ba.jpg`, NYC `renders/b18_nyc_grid.jpg`.
+  - **Not done**:
+    - porches and stoops;
+    - which wall faces the street (garage doors and front doors land on back walls too);
+    - the facade metric on houses (no suburban references yet);
+    - material-share check per type against a larger census;
+    - window interiors;
+    - a curtain-wall look past dark grids (mullion depth, spandrel panels);
+    - webp for the 40 MB of textures.
 
 ### 5B.5 The view from above
 - **Do**:

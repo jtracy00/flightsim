@@ -147,6 +147,132 @@
     "curtain": 0.3
    },
    "note": "Bronx school: grey metal panel and glass"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/150-154_E89_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 0.8,
+    "stone": 0.2
+   },
+   "note": "E 89th St: red brick and brownstone, mansard, dark cornice"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/25-29_Harrison_jeh.JPG",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 1.0
+   },
+   "note": "Harrison St federal rows: red brick, white trim, dormers"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/29-41_Harrison_St_jeh.JPG",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 1.0
+   },
+   "note": "Harrison St: red brick, white six-over-six windows"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/A_photographers_Gallery_48_W85_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "stone": 1.0
+   },
+   "note": "W 85th: brownstone and limestone rows"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/Bard_Graduate_Center_38_W86_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 0.6,
+    "stone": 0.4
+   },
+   "note": "W 86th: brick with limestone trim"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/CK_Vandam_HD_NYC.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 0.6,
+    "stucco": 0.4
+   },
+   "note": "Charlton-King-Vandam: orange-red brick, painted fronts"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/Houses_at_26_28_and_30_Jones_Street_Jun_10.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 0.8,
+    "stone": 0.2
+   },
+   "note": "Jones St: red brick walk-ups, stoops, fire escape"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/Lenox_123_rowhouses_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "stone": 1.0
+   },
+   "note": "Lenox Ave: brownstone row, dark cornice"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/Plato_Malozemoff_house_141_W4_cloudy_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 1.0
+   },
+   "note": "W 4th: orange-red brick, black shutters"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/Row_houses_at_89th_Street_Manhattan_-_2011_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "stone": 1.0
+   },
+   "note": "W 89th: buff limestone bowfronts"
+  },
+  {
+   "file": "buildings/nyc_rowhouse/W73_historic_houses_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "rowhouse",
+   "walls": {
+    "brick_red": 0.4,
+    "stone": 0.6
+   },
+   "note": "W 73rd: brick and brownstone, gables"
   }
  ]
 }
