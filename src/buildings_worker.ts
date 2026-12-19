@@ -328,7 +328,8 @@ function denseFacade(R: () => number, t: number, floors: number): Facade {
   const of = (m: number, style: number, pal: number[][]) => ({ m, style, col: pal[Math.floor(R() * pal.length)] });
   const k = R() * 100;
   if (t === TOWER || floors >= 20) {
-    if (k < 52) return of(M.METAL_PANEL, 2, CURTAIN);
+    // towers: prior 52/28 glass/stone, census of 3 Lower Manhattan tower photos 35/48: split the difference
+    if (k < 44) return of(M.METAL_PANEL, 2, CURTAIN);
     if (k < 80) return of(M.ASHLAR, 1, LIMESTONE);
     if (k < 92) return of(M.PRECAST, 0, PRECAST_C);
     return of(M.BRICK_BUFF, 1, BUFF_BRICK);

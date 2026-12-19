@@ -528,6 +528,31 @@
     "vinyl": 1.0
    },
    "note": "beige vinyl siding close up: lap shadow, J-channel, white window trim"
+  },
+  {
+   "file": "buildings/nyc_street/90_West_Street_2025.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "tower",
+   "walls": {
+    "stone": 0.85,
+    "precast": 0.15
+   },
+   "note": "90 West St: limestone and terracotta tower, copper mansard"
+  },
+  {
+   "file": "buildings/nyc_street/90_West_Street_in_Context.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "type": "tower",
+   "walls": {
+    "curtain": 0.5,
+    "stone": 0.3,
+    "precast": 0.2
+   },
+   "note": "Lower Manhattan: glass towers around a stone one"
   }
  ]
 }

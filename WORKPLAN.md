@@ -1381,9 +1381,10 @@ what's missing is what surfaces are made of and how deep they look. Four goals, 
       an ortho tone problem, not a facade one.
     - **Ground**: baked ortho shadows (dark, blue) lifted toward a neutral sunlit tone (`deshadow`,
       world.wgsl); forest canopy left alone. Shaded NYC streets went from navy to blue-grey.
-    - **References**: census now 43 photos. 18 post-war suburb street views (`md_suburb`, mostly ranch
+    - **References**: census now 45 photos. 18 post-war suburb street views (`md_suburb`, mostly ranch
       houses, many Californian, so stucco is over-represented): brick ~31 %, vinyl ~23 %. House prior moved to
-      vinyl 64 / brick 25. 11 Manhattan rows, 3 strip malls (stucco/EIFS first: shop prior moved), aerials.
+      vinyl 64 / brick 25. Towers: 3 Lower Manhattan tower photos (stone 48 %, glass 35 %) moved the tower
+      prior to glass 44 / stone 36; too few to call calibrated. 11 Manhattan rows, 3 strip malls (stucco/EIFS first: shop prior moved), aerials.
       The Highsmith street query matched "Broadway and 14th Street" in other cities; fixed, and 27 wrong
       pulls moved to `photos/buildings/_rejected/`, marked in the ledger.
     - **Performance, re-measured after all of it** (machine load ~15 from other apps): Manhattan at 300 m

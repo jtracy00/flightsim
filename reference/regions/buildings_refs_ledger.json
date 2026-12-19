@@ -721,7 +721,7 @@
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300001_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300001_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300001).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300001).jpg",
   "licence": "Public domain",
@@ -732,11 +732,12 @@
   "source_px": [
    7736,
    4719
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Artemis_II_Crew_Rings_Nasdaq_Closing_Bell_NHQ202604300005_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Artemis_II_Crew_Rings_Nasdaq_Closing_Bell_NHQ202604300005_.jpg",
   "title": "File:NASA Artemis II Crew Rings Nasdaq Closing Bell (NHQ202604300005).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Artemis_II_Crew_Rings_Nasdaq_Closing_Bell_(NHQ202604300005).jpg",
   "licence": "Public domain",
@@ -747,7 +748,8 @@
   "source_px": [
    6019,
    4587
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
@@ -766,7 +768,7 @@
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300009_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300009_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300009).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300009).jpg",
   "licence": "Public domain",
@@ -777,11 +779,12 @@
   "source_px": [
    7195,
    4730
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300002_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300002_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300002).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300002).jpg",
   "licence": "Public domain",
@@ -792,11 +795,12 @@
   "source_px": [
    3833,
    2821
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300003_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300003_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300003).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300003).jpg",
   "licence": "Public domain",
@@ -807,11 +811,12 @@
   "source_px": [
    6893,
    4370
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300006_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300006_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300006).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300006).jpg",
   "licence": "Public domain",
@@ -822,11 +827,12 @@
   "source_px": [
    8187,
    4459
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300011_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300011_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300011).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300011).jpg",
   "licence": "Public domain",
@@ -837,11 +843,12 @@
   "source_px": [
    6830,
    4537
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300008_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300008_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300008).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300008).jpg",
   "licence": "Public domain",
@@ -852,11 +859,12 @@
   "source_px": [
    5836,
    4452
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300010_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300010_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300010).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300010).jpg",
   "licence": "Public domain",
@@ -867,11 +875,12 @@
   "source_px": [
    8154,
    5196
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300004_.jpg",
+  "file": "buildings/_rejected/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300004_.jpg",
   "title": "File:NASA Administrator Rings NYSE Opening Bell (NHQ202604300004).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:NASA_Administrator_Rings_NYSE_Opening_Bell_(NHQ202604300004).jpg",
   "licence": "Public domain",
@@ -882,11 +891,12 @@
   "source_px": [
    5449,
    6400
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Lynn_Martin_NHQ202604300009_cropped_.jpg",
+  "file": "buildings/_rejected/nyc_street/Lynn_Martin_NHQ202604300009_cropped_.jpg",
   "title": "File:Lynn Martin (NHQ202604300009) (cropped).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:Lynn_Martin_(NHQ202604300009)_(cropped).jpg",
   "licence": "Public domain",
@@ -897,7 +907,8 @@
   "source_px": [
    2319,
    2906
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
@@ -916,7 +927,7 @@
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Secretary_Rubio_visits_NYSE_55542048096_.jpg",
+  "file": "buildings/_rejected/nyc_street/Secretary_Rubio_visits_NYSE_55542048096_.jpg",
   "title": "File:Secretary Rubio visits NYSE (55542048096).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:Secretary_Rubio_visits_NYSE_(55542048096).jpg",
   "licence": "Public domain",
@@ -927,11 +938,12 @@
   "source_px": [
    2048,
    1384
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Secretary_Rubio_visits_NYSE_55542207624_.jpg",
+  "file": "buildings/_rejected/nyc_street/Secretary_Rubio_visits_NYSE_55542207624_.jpg",
   "title": "File:Secretary Rubio visits NYSE (55542207624).jpg",
   "page": "https://commons.wikimedia.org/wiki/File:Secretary_Rubio_visits_NYSE_(55542207624).jpg",
   "licence": "Public domain",
@@ -942,7 +954,8 @@
   "source_px": [
    2048,
    1365
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_tower",
@@ -2236,7 +2249,7 @@
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
+  "file": "buildings/_rejected/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
   "title": "File:Paramount Studios back lot with New York City street scene that has been used as a backdrop to several movies and television shows. Los Angeles, California LCCN2013633307.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_television_shows._Los_Angeles,_California_LCCN2013633307.tif",
   "licence": "Public domain",
@@ -2247,11 +2260,12 @@
   "source_px": [
    6080,
    4912
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
+  "file": "buildings/_rejected/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
   "title": "File:\"Bishop's Palace,\" also known as Gresham's Castle, an ornate Victorian-style house, located on Broadway and 14th Street in the East End Historic District of Galveston, Texas LCCN2013650798.tif",
   "page": "https://commons.wikimedia.org/wiki/File:%22Bishop%27s_Palace,%22_also_known_as_Gresham%27s_Castle,_an_ornate_Victorian-style_house,_located_on_Broadway_and_14th_Street_in_the_East_End_Historic_District_of_Galveston,_Texas_LCCN2013650798.tif",
   "licence": "Public domain",
@@ -2262,11 +2276,12 @@
   "source_px": [
    4083,
    3317
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
+  "file": "buildings/_rejected/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
   "title": "File:\"Bishop's Palace,\" also known as Gresham's Castle, an ornate Victorian-style house, located on Broadway and 14th Street in the East End Historic District of Galveston, Texas LCCN2013650800.tif",
   "page": "https://commons.wikimedia.org/wiki/File:%22Bishop%27s_Palace,%22_also_known_as_Gresham%27s_Castle,_an_ornate_Victorian-style_house,_located_on_Broadway_and_14th_Street_in_the_East_End_Historic_District_of_Galveston,_Texas_LCCN2013650800.tif",
   "licence": "Public domain",
@@ -2277,11 +2292,12 @@
   "source_px": [
    4096,
    3247
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
+  "file": "buildings/_rejected/nyc_street/_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_Street_in_t",
   "title": "File:\"Bishop's Palace,\" also known as Gresham's Castle, an ornate Victorian-style house, located on Broadway and 14th Street in the East End Historic District of Galveston, Texas LCCN2013650801.tif",
   "page": "https://commons.wikimedia.org/wiki/File:%22Bishop%27s_Palace,%22_also_known_as_Gresham%27s_Castle,_an_ornate_Victorian-style_house,_located_on_Broadway_and_14th_Street_in_the_East_End_Historic_District_of_Galveston,_Texas_LCCN2013650801.tif",
   "licence": "Public domain",
@@ -2292,11 +2308,12 @@
   "source_px": [
    4096,
    6144
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Turret_of_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_St",
+  "file": "buildings/_rejected/nyc_street/Turret_of_Bishop_s_Palace_also_known_as_Gresham_s_Castle_an_ornate_Victorian-style_house_located_on_Broadway_and_14th_St",
   "title": "File:Turret of \"Bishop's Palace,\" also known as Gresham's Castle, an ornate Victorian-style house, located on Broadway and 14th Street in the East End Historic District of Galveston, Texas LCCN2013650802.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Turret_of_%22Bishop%27s_Palace,%22_also_known_as_Gresham%27s_Castle,_an_ornate_Victorian-style_house,_located_on_Broadway_and_14th_Street_in_the_East_End_Historic_District_of_Galveston,_Texas_LCCN2013650802.tif",
   "licence": "Public domain",
@@ -2307,11 +2324,12 @@
   "source_px": [
    4096,
    6144
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Exterior_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betwe",
+  "file": "buildings/_rejected/nyc_street/Exterior_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betwe",
   "title": "File:Exterior of the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, Oklahoma LCCN2014630122.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Exterior_of_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_Oklahoma_LCCN2014630122.tif",
   "licence": "Public domain",
@@ -2322,11 +2340,12 @@
   "source_px": [
    6288,
    3420
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Exterior_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betwe",
+  "file": "buildings/_rejected/nyc_street/Exterior_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betwe",
   "title": "File:Exterior of the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, Oklahoma LCCN2014630123.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Exterior_of_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_Oklahoma_LCCN2014630123.tif",
   "licence": "Public domain",
@@ -2337,11 +2356,12 @@
   "source_px": [
    4912,
    4209
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Lobby_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_between_",
+  "file": "buildings/_rejected/nyc_street/Lobby_of_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_between_",
   "title": "File:Lobby of the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, Oklahoma LCCN2014630124.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Lobby_of_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_Oklahoma_LCCN2014630124.tif",
   "licence": "Public domain",
@@ -2352,11 +2372,12 @@
   "source_px": [
    7360,
    4912
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Light_fixture_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_",
+  "file": "buildings/_rejected/nyc_street/Light_fixture_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_",
   "title": "File:Light fixture at the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, LCCN2014630126.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Light_fixture_at_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_LCCN2014630126.tif",
   "licence": "Public domain",
@@ -2367,11 +2388,12 @@
   "source_px": [
    4269,
    4912
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Light_fixtures_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block",
+  "file": "buildings/_rejected/nyc_street/Light_fixtures_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block",
   "title": "File:Light fixtures at the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, LCCN2014630129.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Light_fixtures_at_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_LCCN2014630129.tif",
   "licence": "Public domain",
@@ -2382,11 +2404,12 @@
   "source_px": [
    7360,
    4912
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Exterior_light_fixture_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_enti",
+  "file": "buildings/_rejected/nyc_street/Exterior_light_fixture_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_enti",
   "title": "File:Exterior light fixture at the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, LCCN2014630134.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Exterior_light_fixture_at_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_LCCN2014630134.tif",
   "licence": "Public domain",
@@ -2397,11 +2420,12 @@
   "source_px": [
    4176,
    4912
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
+  "file": "buildings/_rejected/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
   "title": "File:Paramount Studios back lot with New York City street scene that has been used as a backdrop to several movies and television shows. Los Angeles, California LCCN2013633305.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_television_shows._Los_Angeles,_California_LCCN2013633305.tif",
   "licence": "Public domain",
@@ -2412,11 +2436,12 @@
   "source_px": [
    6851,
    4880
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
+  "file": "buildings/_rejected/nyc_street/Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_televi",
   "title": "File:Paramount Studios back lot with New York City street scene that has been used as a backdrop to several movies and television shows. Los Angeles, California LCCN2013633306.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Paramount_Studios_back_lot_with_New_York_City_street_scene_that_has_been_used_as_a_backdrop_to_several_movies_and_television_shows._Los_Angeles,_California_LCCN2013633306.tif",
   "licence": "Public domain",
@@ -2427,11 +2452,12 @@
   "source_px": [
    4912,
    7360
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Courtroom_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betw",
+  "file": "buildings/_rejected/nyc_street/Courtroom_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betw",
   "title": "File:Courtroom at the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, Oklahoma LCCN2014630128.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Courtroom_at_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_Oklahoma_LCCN2014630128.tif",
   "licence": "Public domain",
@@ -2442,11 +2468,12 @@
   "source_px": [
    7082,
    4727
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_street",
-  "file": "buildings/nyc_street/Courtroom_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betw",
+  "file": "buildings/_rejected/nyc_street/Courtroom_at_the_Ed_Edmondson_Courthouse_also_known_as_the_U.S._Post_Office_and_Courthouse_occupies_an_entire_block_betw",
   "title": "File:Courtroom at the Ed Edmondson Courthouse, also known as the U.S. Post Office and Courthouse, occupies an entire block between West Broadway, West Okmulgee Avenues and Fifth Street, Muskogee, Oklahoma LCCN2014630131.tif",
   "page": "https://commons.wikimedia.org/wiki/File:Courtroom_at_the_Ed_Edmondson_Courthouse,_also_known_as_the_U.S._Post_Office_and_Courthouse,_occupies_an_entire_block_between_West_Broadway,_West_Okmulgee_Avenues_and_Fifth_Street,_Muskogee,_Oklahoma_LCCN2014630131.tif",
   "licence": "Public domain",
@@ -2457,7 +2484,8 @@
   "source_px": [
    7275,
    4855
-  ]
+  ],
+  "rejected": "not a New York street facade (wrong city, an event photo or a portrait)"
  },
  {
   "type": "nyc_tower",
@@ -3072,6 +3100,36 @@
   "source_px": [
    2816,
    1584
+  ]
+ },
+ {
+  "type": "nyc_street",
+  "file": "buildings/nyc_street/90_West_Street_2025.jpg",
+  "title": "File:90 West Street, 2025.jpg",
+  "page": "https://commons.wikimedia.org/wiki/File:90_West_Street,_2025.jpg",
+  "licence": "CC0",
+  "author": "Julian Lupyan",
+  "date": "2025-11-04 06:04:55",
+  "category": "Financial District, Manhattan in 2025",
+  "bytes": 1263565,
+  "source_px": [
+   2233,
+   3868
+  ]
+ },
+ {
+  "type": "nyc_street",
+  "file": "buildings/nyc_street/90_West_Street_in_Context.jpg",
+  "title": "File:90 West Street in Context.jpg",
+  "page": "https://commons.wikimedia.org/wiki/File:90_West_Street_in_Context.jpg",
+  "licence": "CC0",
+  "author": "Julian Lupyan",
+  "date": "2025-11-04 06:05:09",
+  "category": "Financial District, Manhattan in 2025",
+  "bytes": 582335,
+  "source_px": [
+   3968,
+   2587
   ]
  }
 ]
