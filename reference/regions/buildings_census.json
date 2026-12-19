@@ -273,6 +273,44 @@
     "stone": 0.6
    },
    "note": "W 73rd: brick and brownstone, gables"
+  },
+  {
+   "file": "buildings/md_commercial/Cranberry_Mall_parking_lots_and_buildings.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "street",
+   "type": "shop",
+   "walls": {
+    "stucco": 0.6,
+    "brick_buff": 0.2,
+    "brick_red": 0.2
+   },
+   "note": "strip mall: beige EIFS fronts, sign band, brick piers"
+  },
+  {
+   "file": "buildings/md_commercial/Strip_mall.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "oblique",
+   "type": "shop",
+   "walls": {
+    "stucco": 0.7,
+    "brick_red": 0.2,
+    "cmu": 0.1
+   },
+   "note": "strip mall from ~40 m: beige stucco, green awnings, pale membrane roof"
+  },
+  {
+   "file": "buildings/md_commercial/Empty_strip_mall_nashua_nh05.jpg",
+   "use": true,
+   "region": "pax",
+   "kind": "street",
+   "type": "shop",
+   "walls": {
+    "stucco": 0.5,
+    "cmu": 0.5
+   },
+   "note": "empty strip mall: painted block and stucco"
   }
  ]
 }

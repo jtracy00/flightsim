@@ -256,7 +256,15 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
       spand = smoothstep(0.74 - w.y, 0.74 + w.y, f.y) * (1.0 - smoothstep(0.96 - w.y, 0.96 + w.y, f.y));
     }
     else if (rnd < 0.3) {   // retail strip: storefront glazing on ground-floor bays
-      if (UV.y < 1.0 && rw < 0.75) { x0 = 0.03; x1 = 0.97; y0 = 0.06; y1 = 0.82; nm = 3.0; }
+      if (UV.y < 1.0 && rw < 0.75) {
+        x0 = 0.03; x1 = 0.97; y0 = 0.06; y1 = 0.72; nm = 3.0;
+        // awning over the glazing on most fronts (one colour per building), a sign band otherwise
+        let aw = smoothstep(0.76 - w.y, 0.76 + w.y, f.y) * (1.0 - smoothstep(0.95 - w.y, 0.95 + w.y, f.y));
+        let ac = fract(rnd * 3.13);
+        let awC = select(select(vec3f(0.05, 0.16, 0.09), vec3f(0.30, 0.05, 0.04), ac < 0.35), vec3f(0.04, 0.04, 0.045), ac > 0.75);
+        let stripe = select(1.0, 0.75 + 0.25 * step(0.5, fract(f.x * 8.0)), fract(rnd * 9.7) < 0.2);
+        col = mix(col, awC * stripe * (0.75 + 0.35 * (f.y - 0.76) / 0.19), aw);
+      }
       else { x0 = 1.0; x1 = 1.0; y0 = 0.0; y1 = 0.0; }
     } else {                // warehouse / industrial: mostly blank, sparse doors and roll-up loading doors
       x0 = 1.0; x1 = 1.0; y0 = 0.0; y1 = 0.0;
@@ -319,7 +327,32 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let gX = smoothstep(x0 - w.x, x0 + w.x, gf.x) * (1.0 - smoothstep(x1 - w.x, x1 + w.x, gf.x));
   let gY = smoothstep(y0 - w.y, y0 + w.y, gf.y) * (1.0 - smoothstep(y1 - w.y, y1 + w.y, gf.y));
   let reveal = win * (1.0 - gX * gY);
-  let inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
+  var inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
+  if (!isHouse && fade > 0.01) {
+    // interior mapping (WORKPLAN 5B.4): a room one bay wide, one floor high and 4-7 m deep behind the glass; the
+    // view ray picks the ceiling (lit, with light panels), the floor, a side wall or the back wall
+    let W = max(mpu.x, 0.5); let H = max(mpu.y, 0.5);
+    let px = f.x * W; let py = f.y * H;
+    let D = 4.0 + 3.0 * fract(rw * 3.3);
+    let r = vec3f(-vt.x, -vt.y, max(vt.z, 0.05));
+    var t = D / r.z;
+    var hit = 0;                                             // 0 back, 1 ceiling, 2 floor, 3 side
+    if (r.y > 1e-4) { let tc = (H * 0.92 - py) / r.y; if (tc < t) { t = tc; hit = 1; } }
+    if (r.y < -1e-4) { let tf = -py / r.y; if (tf < t) { t = tf; hit = 2; } }
+    if (r.x > 1e-4) { let ts = (W - px) / r.x; if (ts < t) { t = ts; hit = 3; } }
+    if (r.x < -1e-4) { let ts = -px / r.x; if (ts < t) { t = ts; hit = 3; } }
+    let q = vec3f(px, py, 0.0) + r * t;
+    let dep = saturate(q.z / D);
+    let lightsOn = step(0.35, fract(rw * 7.7));
+    var ic = vec3f(0.07, 0.07, 0.065);                       // back wall
+    if (hit == 1) {
+      let panel = step(0.6, fract(q.x / 1.2 + 0.3)) * step(0.55, fract(q.z / 1.2));
+      ic = vec3f(0.16, 0.16, 0.15) + vec3f(0.5, 0.5, 0.46) * panel * lightsOn;
+    } else if (hit == 2) { ic = vec3f(0.035, 0.034, 0.033); }
+    else if (hit == 3) { ic = vec3f(0.09, 0.088, 0.083); }
+    ic *= mix(1.0, 0.45, dep) * (0.6 + 0.6 * lightsOn) * (0.8 + 0.4 * rw);
+    inside = mix(inside, ic, fade);
+  }
   // house glass reads dark from the street (dim rooms behind, a soft sky reflection), not pale blue
   var skyR = vec3f(0.2, 0.23, 0.27);
   if (!isHouse) {
@@ -343,11 +376,35 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   col = mix(col, frameC, mull);
   col = mix(col, mix(frameC, col, 0.4) * 0.62, reveal * fade);
   if (!isHouse && f.y < y0 && inX > 0.5) { col *= 1.0 - 0.08 * rw * (1.0 - f.y / max(y0, 1e-3)) * fade; }
-  let gl = win * (1.0 - mull);
+  // fire escapes (WORKPLAN 5B.4, NYC row references): black iron on two-bay runs of some brick punched-window
+  // walls, from the second floor up: a slatted platform at each floor, a railing, a ladder between platforms
+  // and the platform's shadow on the wall below
+  var fe = 0.0;
+  if (!isHouse && style > 0.5 && style < 1.5 && hasM && mm.a > 0.5 && cell.y > 0.5 && fade > 0.01) {
+    let pair = floor(UV.x / 2.0);
+    if (hs(vec2f(pair, rnd * 17.0), vec2f(41.3, 289.1)) < 0.22) {
+      let fx = fract(UV.x / 2.0);
+      let inX = smoothstep(0.06 - w.x * 0.5, 0.06 + w.x * 0.5, fx) * (1.0 - smoothstep(0.94 - w.x * 0.5, 0.94 + w.x * 0.5, fx));
+      let plat = (1.0 - smoothstep(0.035, 0.035 + w.y * 1.5, f.y)) * inX;
+      let rail = (smoothstep(0.30 - w.y, 0.30 + w.y, f.y) * (1.0 - smoothstep(0.33 - w.y, 0.33 + w.y, f.y))) * inX;
+      // thin balusters every ~15 cm (fx spans two bays, ~6.4 m), drawn see-through
+      let bx = abs(fract(fx * 40.0) - 0.5) * 2.0;
+      let bars = smoothstep(0.82 - w.x * 80.0, 0.9, bx) * step(f.y, 0.31) * inX;
+      // the drop ladder: two rails running diagonally from this platform to the one above, with rungs
+      let dl = fx - (0.32 + 0.3 * f.y);
+      let rails = max(1.0 - smoothstep(0.0, 0.006 + w.x, abs(dl)), 1.0 - smoothstep(0.0, 0.006 + w.x, abs(dl - 0.06)));
+      let rung = step(0.0, dl) * step(dl, 0.06) * (1.0 - smoothstep(0.0, 0.04 + w.y * 3.0, abs(fract(f.y * 9.0) - 0.5) * 2.0 - 0.9 + 0.9));
+      fe = saturate(max(max(plat, rail), max(bars * 0.55, max(rails, rung * 0.7))));
+      let shd = smoothstep(0.75, 0.97, f.y) * inX * 0.35;   // the platform above shades the wall
+      col *= 1.0 - shd * fade;
+      col = mix(col, vec3f(0.025, 0.025, 0.027), fe * fade);
+    }
+  }
+  let gl = win * (1.0 - mull) * (1.0 - fe);
   s.col = col;
   s.rough = mix(0.85, 0.06, gl);
   s.spec = mix(0.35, 0.9, gl);
-  s.gl = saturate(win + frm + sill);
+  s.gl = saturate(win + frm + sill + fe);
   return s;
 }
 

@@ -293,7 +293,8 @@ function wallMaterial(R: () => number, t: number, floors: number, area: number, 
   if (!dense) {
     if (t === HOUSE) return pick(R, [[M.VINYL, 70], [M.BRICK_RED, 16], [M.BRICK_BUFF, 3], [M.STUCCO, 3], [M.WOOD_SHINGLE, 4], [M.CMU, 1]]);
     if (t === ROWHOUSE) return pick(R, [[M.VINYL, 60], [M.BRICK_RED, 32], [M.BRICK_BUFF, 8]]);
-    if (t === SHOP) return pick(R, [[M.CMU, 30], [M.STUCCO, 30], [M.BRICK_RED, 22], [M.METAL_PANEL, 10], [M.BRICK_BUFF, 8]]);
+    // strip retail: beige stucco/EIFS fronts first, then brick and painted block (3 strip-mall references)
+    if (t === SHOP) return pick(R, [[M.STUCCO, 42], [M.BRICK_RED, 22], [M.CMU, 20], [M.BRICK_BUFF, 10], [M.METAL_PANEL, 6]]);
     if (t === OFFICE) return pick(R, [[M.PRECAST, 30], [M.BRICK_RED, 28], [M.STUCCO, 24], [M.BRICK_BUFF, 10], [M.CMU, 8]]);
     if (t === CHURCH) return pick(R, [[M.BRICK_RED, 55], [M.ASHLAR, 25], [M.VINYL, 20]]);
     return pick(R, [[M.BRICK_RED, 35], [M.PRECAST, 25], [M.STUCCO, 20], [M.BRICK_BUFF, 20]]);

@@ -45,6 +45,12 @@ TYPES = {
                       ("cat", "Strip malls in the United States", 1),
                       ("highsmith", r"(virginia|delaware|pennsylvania|new jersey).*\b(shopping center|strip mall|store|main street|diner|gas station)\b"),
                       ("highsmith", r"maryland.*\b(shopping|strip|store|mall|commercial|main street|downtown|diner|gas station)\b")],
+    # post-war suburbs like the ones around Pax (vinyl, asphalt shingle, split-levels, ranches, colonials); the
+    # md_house pull is mostly historic homes
+    "md_suburb": [("cat", "Vinyl siding", 2), ("cat", "Split-level houses in the United States", 1),
+                  ("cat", "Ranch-style houses in the United States", 1), ("cat", "Houses in Montgomery County, Maryland", 1),
+                  ("cat", "Houses in Prince George's County, Maryland", 1), ("cat", "Houses in Charles County, Maryland", 1),
+                  ("cat", "Bowie, Maryland", 1), ("cat", "Levittown, Pennsylvania", 1), ("cat", "Asphalt shingle roofs", 1)],
     "nyc_aerial": [("cat", "Aerial photographs of Manhattan, New York City", 1),
                    ("highsmith", r"(aerial|from above|skyline).*(manhattan|new york city)|(manhattan|new york city).*(aerial|skyline)")],
     # the place must be named as New York: "Broadway and 14th Street" alone matched Galveston and Oklahoma City
@@ -55,8 +61,9 @@ TYPES = {
 }
 MIN_YEAR = YEARS[0]
 # facades change slowly: street and house types take photos from 1990 on (towers and aerials stay at 2008+)
-MIN_YEAR_BY = {"nyc_street": 1990, "nyc_rowhouse": 1990, "md_house": 1990, "md_commercial": 1990}
-SKIP = re.compile(r"nyse|nasdaq|stock exchange|\bbell\b|visits|administrator|secretary|crew|rings|"
+MIN_YEAR_BY = {"nyc_street": 1990, "nyc_rowhouse": 1990, "md_house": 1990, "md_commercial": 1990, "md_suburb": 1990}
+SKIP = re.compile(r"nyse|nasdaq|stock exchange|\bbell\b|visits|administrator|secretary|crew|rings|obama|shooting|evidence|"
+                  r"state_of_the_union|brochure|signing|ceremony|oldsmobile|"
                   r"interior|\broom\b|hallway|stair|attic|detail|drawing|painting|portrait|plan\b|elevation|campaign|patch|"
                   r"emblem|logo|ceremony|speaks|change of command|award|map\b|diagram|night|parade|museum|exhibit|statue|"
                   r"memorial|plaque|sign\b|aircraft|helicopter|f-35|f-18|f/a-18|p-8", re.I)
@@ -136,7 +143,7 @@ def main():
     ledger = json.loads(LEDGER.read_text()) if LEDGER.exists() else []
     have = {e["page"] for e in ledger}
     for t in ([a.type] if a.type else TYPES):
-        got = sum(1 for e in ledger if e["type"] == t)
+        got = sum(1 for e in ledger if e["type"] == t and not e.get("rejected"))   # rejected pulls stay in the ledger (never refetched) but do not count
         cand: list[tuple[str, str]] = []
         for kind, what, *rest in TYPES[t]:
             try:
