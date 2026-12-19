@@ -135,7 +135,53 @@ def fetch_ring(slug: str, epsg: int, centre: tuple[float, float], kind: str, rin
     return meta
 
 
-def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, workers: int = 8) -> dict:
+def fill_gaps(slug: str, ring: str, coarse: str) -> dict:
+    """Pixels of the PC-built ring that no NAIP quarter-quad covers (open water, mostly) take the coarser USGS ring,
+    bilinear. Replaces 10 m USGS requests for those gaps (WORKPLAN 11.0: on pax_dev they took ~500 s, with 502s,
+    and the service had imagery for 0.4 % of the 15.9 % asked for). Once per ring (recorded in its meta)."""
+    d = cache_dir(slug)
+    mp, cp = d / f"colour_{ring}.json", d / f"colour_{coarse}.json"
+    meta = json.loads(mp.read_text())
+    if meta.get("gap_fill") or not cp.exists():
+        return meta
+    cm = json.loads(cp.read_text())
+    n, res, half = meta["n"], meta["spacing"], meta["half"]
+    A = np.memmap(d / f"colour_{ring}.raw", dtype=np.uint8, mode="r+", shape=(n, n, 4))
+    C = np.memmap(d / f"colour_{coarse}.raw", dtype=np.uint8, mode="r", shape=(cm["n"], cm["n"], 4))
+    filled = 0
+    for r0 in range(0, n, 1024):
+        blk = np.asarray(A[r0:r0 + 1024])
+        gap = blk[..., :3].max(-1) == 0
+        if not gap.any():
+            continue
+        ys = half - (r0 + np.arange(blk.shape[0]) + 0.5) * res
+        xs = -half + (np.arange(n) + 0.5) * res
+        u = (xs + cm["half"]) / cm["spacing"] - 0.5
+        v = (cm["half"] - ys) / cm["spacing"] - 0.5
+        i0 = np.clip(np.floor(u).astype(int), 0, cm["n"] - 2)
+        j0 = np.clip(np.floor(v).astype(int), 0, cm["n"] - 2)
+        fu, fv = (u - i0)[None, :, None], (v - j0)[:, None, None]
+        sub = np.asarray(C[j0.min():j0.max() + 2]).astype(np.float32)
+        jj, ii = (j0 - j0.min())[:, None], i0[None, :]
+        q = (sub[jj, ii] * (1 - fu) * (1 - fv) + sub[jj, ii + 1] * fu * (1 - fv)
+             + sub[jj + 1, ii] * (1 - fu) * fv + sub[jj + 1, ii + 1] * fu * fv)
+        # a bilinear sample next to no-data is darkened by it: keep only samples whose four corners all have data
+        ok = ((sub[jj, ii, :3].max(-1) > 0) & (sub[jj, ii + 1, :3].max(-1) > 0)
+              & (sub[jj + 1, ii, :3].max(-1) > 0) & (sub[jj + 1, ii + 1, :3].max(-1) > 0))
+        g = gap & ok
+        blk[g] = np.clip(np.round(q[g]), 0, 255).astype(np.uint8)
+        A[r0:r0 + blk.shape[0]] = blk
+        filled += int(g.sum())
+    A.flush()
+    meta["gap_fill"] = coarse
+    meta["gap_fill_fraction"] = round(filled / n / n, 4)
+    mp.write_text(json.dumps(meta))
+    print(f"colour {ring}: {meta['gap_fill_fraction']:.2%} of pixels filled from {coarse}", flush=True)
+    return meta
+
+
+def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, workers: int = 8,
+                  usgs_fill: bool = False) -> dict:
     """The 10 m colour ring from Planetary Computer NAIP, one crop per quarter-quad, so the surroundings are the
     same flights (year, season, processing) as the region and the region edge doesn't show (WORKPLAN 2.11:
     boulder's USGS ring was 2019, the region 2023, edge dE 6.3). Each cell takes the primary year's quad, else the
@@ -211,7 +257,7 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
                 print(f"  colour {ring}: {m + 1}/{len(jobs)} quads  {time.time() - t0:.0f}s", flush=True)
     gap = prio == 65535
     filled_usgs = 0
-    if gap.any():                                          # no NAIP quad here (coast, border): the USGS service
+    if usgs_fill and gap.any():                            # no NAIP quad here (coast, border): the USGS service
         ch = 2000
         for r0 in range(0, n, ch):
             for c0 in range(0, n, ch):
@@ -226,7 +272,8 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
                 filled_usgs += int(g.sum())
     mm.flush()
     meta = {"kind": "colour", "ring": ring, "half": half, "spacing": res, "n": n, "source": "planetary-computer naip",
-            "primary_year": primary, "quads": len(quads), "usgs_fill_fraction": round(filled_usgs / n / n, 4)}
+            "primary_year": primary, "quads": len(quads), "usgs_fill_fraction": round(filled_usgs / n / n, 4),
+            "gap_fraction": round(float(gap.mean()), 4)}
     meta_path.write_text(json.dumps(meta))
     print(f"colour {ring}: done in {time.time() - t0:.0f}s, USGS fill {meta['usgs_fill_fraction']:.1%}", flush=True)
     return meta

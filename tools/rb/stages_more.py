@@ -29,6 +29,13 @@ def run(cmd: list[str]) -> None:
         raise RuntimeError(f"{cmd[2]} exited {res.returncode}")
 
 
+HERO_M = 3000.0             # full-quality radius around the centre (WORKPLAN 11.1); regions.json "hero_m" overrides
+
+
+def hero_m(r: Region) -> float:
+    return float(r.extra.get("hero_m", HERO_M))
+
+
 def st_lidar(r: Region) -> dict:
     p = plan_of(r)
     lid = p.get("lidar", {})
@@ -36,7 +43,10 @@ def st_lidar(r: Region) -> dict:
         return {"skipped": "no 3DEP lidar covers the region (trees fall back to imagery, WORKPLAN 4.6)"}
     chm = float(lid.get("chm_res_m") or 1.0)
     dens = float(lid.get("density") or 0)
-    cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", os.environ.get("LIDAR_JOBS", "4"), "--chm-res", str(chm)]
+    # 6 PDAL processes: CPU-bound (decoding the EPT is ~45 % of a tile), ~0.6-1 GB each (WORKPLAN 11.2: 8 tiles
+    # took 120 s with 4 jobs, 90 s with 8, on the 8 GB M1)
+    cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", os.environ.get("LIDAR_JOBS", "6"), "--chm-res", str(chm),
+                "--cheap-beyond", str(hero_m(r))]
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
         # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
         cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]
@@ -60,7 +70,7 @@ def st_trees(r: Region) -> dict:
     if not any((_fsp.CACHE / r.slug / "lidar").glob("*_chm.tif")):
         return {"skipped": "no lidar tiles (the runtime scatters trees from the forest mask, 4.6)"}
     t = time.time()
-    run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "4")])
+    run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "6")])
     import region as reg
     lay = reg.load(r.slug)["layers"]["trees"]
     return {"tiles": len(lay["tiles"]), "trees": lay["count"], "seconds": round(time.time() - t)}

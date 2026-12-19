@@ -365,7 +365,10 @@ def shrubs(big: np.ndarray, B: int, n: int, bad: np.ndarray, veg: np.ndarray | N
         return np.zeros(0, REC)
     hc = np.where(mc, core[:nc * k, :nc * k].reshape(nc, k, nc, k), np.nan)
     h90 = np.nanpercentile(hc[rows, :, cols, :].reshape(len(rows), -1), 90, axis=1)
-    rng = np.random.default_rng(abs(hash(key)) % (2 ** 32))
+    # a stable seed: hash() of a str changes with every process (PYTHONHASHSEED), so the understory moved on each
+    # rebuild (found in WORKPLAN 11.4, comparing builds)
+    import zlib
+    rng = np.random.default_rng(zlib.crc32(key.encode()))
     jit = rng.uniform(-0.3, 0.3, (len(rows), 2)) * k * RES
     x = (cols + 0.5) * k * RES + jit[:, 0]
     y = n * RES - (rows + 0.5) * k * RES + jit[:, 1]
@@ -393,12 +396,11 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
             p = lid / f"{i + di}_{j + dj}_chm.tif"
             if not p.exists():
                 continue
-            a = chmlib.read(p)
             r0, c0 = B - dj * n, B + di * n                  # row 0 north: the tile to the north is dj = +1
             rs, cs = max(r0, 0), max(c0, 0)
             re, ce = min(r0 + n, n + 2 * B), min(c0 + n, n + 2 * B)
-            if rs < re and cs < ce:
-                big[rs:re, cs:ce] = a[rs - r0:re - r0, cs - c0:ce - c0]
+            if rs < re and cs < ce:                          # only the part of a neighbour inside the border
+                big[rs:re, cs:ce] = chmlib.read(p, (rs - r0, re - r0), (cs - c0, ce - c0))
     big0 = big.copy()
     big[footprints(slug, i, j, B, n)] = 0.0         # roofs are not crowns (older lidar leaves them unclassified)
     d = detect(big)

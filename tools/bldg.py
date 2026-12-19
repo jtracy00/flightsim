@@ -80,8 +80,11 @@ class Frame:
 
 
 def ortho_simplify(pts: list, min_len: float) -> list:
-    """Remove steps shorter than min_len from a closed axis-aligned ring (list of (x, y), no repeat)."""
-    p = [np.array(q, float) for q in pts]
+    """Remove steps shorter than min_len from a closed axis-aligned ring (list of (x, y), no repeat).
+    Plain floats (WORKPLAN 11.4: NumPy on 2-vectors was most of the buildings stage's time)."""
+    import math
+    p = [(float(q[0]), float(q[1])) for q in pts]
+    ln = lambda v: math.sqrt(v[0] * v[0] + v[1] * v[1])
 
     def drop_collinear(p):
         out = []
@@ -96,33 +99,34 @@ def ortho_simplify(pts: list, min_len: float) -> list:
         if len(p) <= 4:
             break
         n = len(p)
-        lens = [np.linalg.norm(p[(k + 1) % n] - p[k]) for k in range(n)]
-        k = int(np.argmin(lens))
+        lens = [ln((p[(k + 1) % n][0] - p[k][0], p[(k + 1) % n][1] - p[k][1])) for k in range(n)]
+        k = min(range(n), key=lens.__getitem__)          # first minimum, as np.argmin
         if lens[k] >= min_len:
             break
         A, B, C, D = p[(k - 1) % n], p[k], p[(k + 1) % n], p[(k + 2) % n]
-        d1, d3 = B - A, D - C
-        if np.dot(d1, d3) > 0:                    # a step: slide the shorter neighbour onto the other's line
-            if np.linalg.norm(d1) < np.linalg.norm(d3):
-                p[(k - 1) % n] = A + (C - B)
+        d1, d3 = (B[0] - A[0], B[1] - A[1]), (D[0] - C[0], D[1] - C[1])
+        cb = (C[0] - B[0], C[1] - B[1])
+        if d1[0] * d3[0] + d1[1] * d3[1] > 0:     # a step: slide the shorter neighbour onto the other's line
+            if ln(d1) < ln(d3):
+                p[(k - 1) % n] = (A[0] + cb[0], A[1] + cb[1])
                 p[k] = C
             else:
-                p[(k + 2) % n] = D - (C - B)
+                p[(k + 2) % n] = (D[0] - cb[0], D[1] - cb[1])
                 p[(k + 1) % n] = B
         else:                                     # a notch or spike: cut it off at the base
-            if np.linalg.norm(d1) < np.linalg.norm(d3):
-                p[k] = A.copy()
-                p[(k + 1) % n] = C + (A - B)
+            if ln(d1) < ln(d3):
+                p[k] = A
+                p[(k + 1) % n] = (C[0] + (A[0] - B[0]), C[1] + (A[1] - B[1]))
             else:
-                p[(k + 1) % n] = D.copy()
-                p[k] = B + (D - C)
-        p = drop_collinear([q for q in p])
+                p[(k + 1) % n] = D
+                p[k] = (B[0] + (D[0] - C[0]), B[1] + (D[1] - C[1]))
+        p = drop_collinear(list(p))
         # remove duplicates
         q2 = []
         for q in p:
-            if not q2 or np.linalg.norm(q - q2[-1]) > 1e-6:
+            if not q2 or ln((q[0] - q2[-1][0], q[1] - q2[-1][1])) > 1e-6:
                 q2.append(q)
-        if len(q2) > 1 and np.linalg.norm(q2[0] - q2[-1]) < 1e-6:
+        if len(q2) > 1 and ln((q2[0][0] - q2[-1][0], q2[0][1] - q2[-1][1])) < 1e-6:
             q2.pop()
         p = q2
     return [tuple(q) for q in p]

@@ -29,8 +29,22 @@ def fill(a: np.ndarray, nodata: float) -> np.ndarray:
     return v
 
 
-def read(path: Path) -> np.ndarray:
-    """A lidar CHM tile, pit-free (row 0 north)."""
+FILL_REACH = 5            # cells: fill() reads 3 max-filter passes (1 cell each) and 2 median passes (1 cell each)
+
+
+def read(path: Path, rows: tuple[int, int] | None = None, cols: tuple[int, int] | None = None) -> np.ndarray:
+    """A lidar CHM tile, pit-free (row 0 north). rows/cols: only that part of it, filled exactly as in the whole
+    tile (read with FILL_REACH + 3 cells of context, cropped back); tree_detect reads a 30 m border of each of 8
+    neighbours, and filling them whole was 70 % of its time (WORKPLAN 11.4)."""
     import rasterio
+    from rasterio.windows import Window
     with rasterio.open(path) as d:
-        return fill(d.read(1), d.nodata)
+        if rows is None and cols is None:
+            return fill(d.read(1), d.nodata)
+        H, W = d.height, d.width
+        r0, r1 = rows or (0, H)
+        c0, c1 = cols or (0, W)
+        m = FILL_REACH + 3
+        R0, R1, C0, C1 = max(0, r0 - m), min(H, r1 + m), max(0, c0 - m), min(W, c1 + m)
+        a = fill(d.read(1, window=Window(C0, R0, C1 - C0, R1 - R0)), d.nodata)
+        return a[r0 - R0:r1 - R0, c0 - C0:c1 - C0]

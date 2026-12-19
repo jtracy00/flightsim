@@ -266,8 +266,39 @@ def depth_spacing(dataset: str, target: float) -> float:
     return round(cube / m["span"] / 2 ** d * 1.01, 4)
 
 
+def dem_tile(w: dict, b: tuple, path: Path) -> Path | None:
+    """The region's 3DEP bare-earth DEM (cache/<slug>/height_region.raw, 1.25 m) around one lidar tile as a GeoTIFF,
+    for filters.hag_dem. None if the region has no DEM ring (legacy worlds)."""
+    import rasterio
+    from rasterio.transform import from_origin
+    mp = cache_dir(w) / "height_region.json"
+    if not mp.exists():
+        return None
+    meta = json.loads(mp.read_text())
+    n, sp, half = meta["n"], meta["spacing"], meta["half"]
+    A = np.memmap(cache_dir(w) / "height_region.raw", dtype=np.float32, mode="r", shape=(n, n))
+    cx, cy = w["centre"]
+    m = BUF + 5
+    c0 = max(0, int(np.floor((b[0] - m - (cx - half)) / sp)))
+    c1 = min(n, int(np.ceil((b[2] + m - (cx - half)) / sp)) + 1)
+    r0 = max(0, int(np.floor(((cy + half) - (b[3] + m)) / sp)))
+    r1 = min(n, int(np.ceil(((cy + half) - (b[1] - m)) / sp)) + 1)
+    if c0 >= c1 or r0 >= r1:
+        return None
+    sub = np.array(A[r0:r1, c0:c1])
+    tr = from_origin(cx - half + c0 * sp - sp / 2, cy + half - r0 * sp + sp / 2, sp, sp)   # corner samples as pixel centres
+    with rasterio.open(path, "w", driver="GTiff", width=sub.shape[1], height=sub.shape[0], count=1, dtype="float32",
+                       crs=f"EPSG:{w['epsg']}", transform=tr) as d:
+        d.write(sub, 1)
+    return path
+
+
 def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = RES, ept_res: float | None = None,
-             files: list[Path] | None = None) -> float:
+             files: list[Path] | None = None, hag: str = "nn", veg: bool = False) -> float:
+    """hag "nn": height above the nearest ground return of the same survey (filters.hag_nn); "dem": above the
+    region's 3DEP DEM (filters.hag_dem), ~40 % less CPU after the read, median 4-7 cm from "nn" on pax_dev (p95
+    0.3 m), but wrong where the ground changed between the DEM's survey and the points' (WORKPLAN 11.2): used
+    outside the hero radius only. veg: also write the vegetation statistics raster (no reader uses it yet)."""
     from pyproj import Transformer
     b = tile_bounds(w, i, j)
     to3857 = Transformer.from_crs(w["epsg"], 3857, always_xy=True)
@@ -302,31 +333,35 @@ def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = 
         readers.append(reader)
     if not files and len(readers) > 1:
         readers.append({"type": "filters.merge", "inputs": [r["tag"] for r in readers]})
+    dem = dem_tile(w, b, out / f"{i}_{j}_dem.part.tif") if hag == "dem" else None
     pipe = [
         *readers,
         {"type": "filters.range", "limits": "Classification![7:7],Classification![18:18]"},
         {"type": "filters.reprojection", "out_srs": f"EPSG:{w['epsg']}"},
-        {"type": "filters.hag_nn"},
+        {"type": "filters.hag_dem", "raster": str(dem)} if dem else {"type": "filters.hag_nn"},
         {"type": "filters.range", "limits": f"HeightAboveGround[-1:{MAX_HAG}]"},
         {"type": "writers.gdal", "filename": str(nd) + ".part", **grid},
         {"type": "filters.expression", "expression": CANOPY},
         {"type": "writers.gdal", "filename": str(ch) + ".part", **grid_chm},
-        {"type": "writers.gdal", "filename": str(vg) + ".part", **grid_veg},
-    ]
+    ] + ([{"type": "writers.gdal", "filename": str(vg) + ".part", **grid_veg}] if veg else [])
     t = time.time()
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(pipe, f)
     r = subprocess.run(["pdal", "pipeline", f.name], capture_output=True, text=True)
     Path(f.name).unlink()
+    if dem:
+        dem.unlink(missing_ok=True)
     if r.returncode:
         raise RuntimeError(r.stderr[-800:])
     Path(str(ch) + ".part").rename(ch)
-    Path(str(vg) + ".part").rename(vg)
+    if veg:
+        Path(str(vg) + ".part").rename(vg)
     Path(str(nd) + ".part").rename(nd)   # ndsm last: its presence marks the tile done
     return time.time() - t
 
 
 PRODUCTS = ("chm", "veg", "ndsm")          # ndsm last: its presence marks a tile done
+OPTIONAL = ("veg",)                        # written with --veg only (WORKPLAN 11.2: nothing reads it)
 
 
 def shared_dir(w: dict) -> Path:
@@ -353,7 +388,7 @@ def _link(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None) -> None:
+def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None, hag: str = "nn") -> None:
     """Publish a finished region tile to the shared cache (hard links: no extra disk)."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
     if not (out / f"{k}_ndsm.tif").exists():
@@ -369,12 +404,15 @@ def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None,
             if p.exists():
                 p.rename(aside / p.name)
     for p in PRODUCTS:
+        if p in OPTIONAL and not (out / f"{k}_{p}.tif").exists():
+            continue
         _link(out / f"{k}_{p}.tif", sd / f"{sk}_{p}.tif.part" if p == "ndsm" else sd / f"{sk}_{p}.tif")
-    (sd / f"{sk}.json").write_text(json.dumps({"dataset": dataset, "ept_res": ept_res, "from": w["name"]}))
+    (sd / f"{sk}.json").write_text(json.dumps({"dataset": dataset, "ept_res": ept_res, "from": w["name"], "hag": hag}))
     (sd / f"{sk}_ndsm.tif.part").rename(sd / f"{sk}_ndsm.tif")
 
 
-def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None = None) -> dict | None:
+def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None = None,
+             hag: str = "nn") -> dict | None:
     """Take a tile from the shared cache if one at least as dense, from every wanted project, exists."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
     if not (sd / f"{sk}_ndsm.tif").exists():
@@ -387,7 +425,11 @@ def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, 
     have = meta.get("ept_res")
     if have and (ept_res is None or have > ept_res):       # cached tile is sparser than wanted
         return None
+    if meta.get("hag", "nn") == "dem" and hag == "nn":       # cheap height above ground where full is wanted
+        return None
     for p in PRODUCTS:
+        if p in OPTIONAL and not (sd / f"{sk}_{p}.tif").exists():
+            continue
         _link(sd / f"{sk}_{p}.tif", out / f"{k}_{p}.tif")
     return meta
 
@@ -401,6 +443,9 @@ def main():
     ap.add_argument("--chm-res", type=float, default=RES)
     ap.add_argument("--ept-res", type=float, default=0.0, help="cap the point spacing read (0: all points)")
     ap.add_argument("--full-radius", type=float, default=0.0, help="no cap for tiles centred within this many metres of the centre")
+    ap.add_argument("--cheap-beyond", type=float, default=0.0, help="tiles centred farther than this many metres from "
+                    "the centre take their height above ground from the 3DEP DEM (filters.hag_dem; WORKPLAN 11.2)")
+    ap.add_argument("--veg", action="store_true", help="also write <tile>_veg.tif (vegetation return statistics; unused)")
     ap.add_argument("--share-only", action="store_true", help="publish this region's finished tiles to the shared cache")
     ap.add_argument("--laz", action="store_true", help="also use newer LAZ-only projects (slow: rockyweb serves ~100 KB/s per "
                     "connection, hours for a full region; off by default, WORKPLAN 5B.2)")
@@ -412,7 +457,7 @@ def main():
     meta_old = json.loads((out / "tiles.json").read_text()) if (out / "tiles.json").exists() else {}
     for f in out.glob("*_ndsm.tif"):              # publish tiles made before the shared cache existed
         k = f.name[: -len("_ndsm.tif")]
-        share_out(w, out, k, a.chm_res, None, (meta_old.get(k) or {}).get("dataset"))
+        share_out(w, out, k, a.chm_res, None, (meta_old.get(k) or {}).get("dataset"), (meta_old.get(k) or {}).get("hag", "nn"))
     if a.share_only:
         return
     index, shapely = ept_index(w)
@@ -457,6 +502,8 @@ def main():
         gb = sum(it["size"] for k in todo for it in pick[k][1] if it["url"] in lc.refs) / max(1, sum(lc.refs.values())) * n_laz / 1e9
         print(f"lidar: {sum(1 for k in todo if pick[k][1])} tiles from LAZ ({n_laz} files, ~{gb:.0f} GB streamed)", flush=True)
 
+    hags: dict[str, str] = {}
+
     def one(k):
         i, j = map(int, k.split("_"))
         ds, lz = pick[k]
@@ -468,7 +515,7 @@ def main():
                 files = [lc.get(u) for u in urls]
                 for attempt in range(3):
                     try:
-                        dt = run_tile(w, i, j, ds, out, a.chm_res, None, files)
+                        dt = run_tile(w, i, j, ds, out, a.chm_res, None, files, veg=a.veg)
                         break
                     except RuntimeError:
                         if attempt == 2:
@@ -481,19 +528,22 @@ def main():
             finally:
                 lc.release(urls)
         try:
-            near = np.hypot(i * S + S / 2 - ROOT / 2, j * S + S / 2 - ROOT / 2) < a.full_radius
+            dist = np.hypot(i * S + S / 2 - ROOT / 2, j * S + S / 2 - ROOT / 2)
+            near = dist < a.full_radius
             cap = None if near else (a.ept_res or None)
-            if share_in(w, out, k, a.chm_res, cap, ds) is not None:
+            hag = "dem" if a.cheap_beyond and dist >= a.cheap_beyond else "nn"
+            hags[k] = hag
+            if share_in(w, out, k, a.chm_res, cap, ds, hag) is not None:
                 return k, ds, 0.0, None
             for attempt in range(4):
                 try:
-                    dt = run_tile(w, i, j, ds, out, a.chm_res, cap)
+                    dt = run_tile(w, i, j, ds, out, a.chm_res, cap, hag=hag, veg=a.veg)
                     break
                 except RuntimeError:
                     if attempt == 3:
                         raise
                     time.sleep(10 * 2 ** attempt)        # S3 reads fail now and then; a burst at start-up
-            share_out(w, out, k, a.chm_res, cap, ds)
+            share_out(w, out, k, a.chm_res, cap, ds, hag)
             return k, ds, dt, None
         except Exception as e:  # noqa: BLE001
             return k, ds, 0.0, str(e)
@@ -501,7 +551,7 @@ def main():
     with ThreadPoolExecutor(a.jobs) as ex:
         for k, ds, dt, err in ex.map(one, todo):
             done += 1
-            meta[k] = {"dataset": ds, "seconds": round(dt), **({"error": err} if err else {})}
+            meta[k] = {"dataset": ds, "seconds": round(dt), "hag": hags.get(k, "nn"), **({"error": err} if err else {})}
             log.write_text(json.dumps(meta, indent=0))
             el = time.time() - t0
             print(f"  {done}/{len(todo)} {k} {ds or ''} {dt:.0f}s {('ERROR ' + err[:200]) if err else ''} "

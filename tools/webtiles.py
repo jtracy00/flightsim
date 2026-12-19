@@ -393,6 +393,32 @@ def classify(rgbn: np.ndarray, spacing: float) -> np.ndarray:
     return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
 
 
+def classify_halo(spacing: float) -> int:
+    """Rows of context classify() reads around a pixel: its box filters and the gaussian (truncate 4) chained."""
+    k = max(1, int(round(2.0 / spacing)))
+    k4 = max(3, int(round(4.0 / spacing))) if spacing <= 0.7 else 0
+    g = int(4.0 * 1.5 / spacing + 0.5) if spacing <= 0.7 else 0
+    return k + k4 + g + 4
+
+
+def by_strips(fn, arrays: list, halo: int = 0, rows: int = 384, out_dtype=None):
+    """fn(*row_slices) over horizontal strips of the arrays (same height), each read with `halo` rows of context
+    above and below and cropped back: the same result as fn on the whole arrays for any fn whose output row
+    depends only on input rows within `halo` (pointwise maths, or filters narrower than the halo; the strips at
+    the top and bottom see the real array edge, so edge modes match), with a fraction of the temporaries
+    (WORKPLAN 11.0: classify at 0.3 m held ~620 MB per bake worker)."""
+    n = arrays[0].shape[0]
+    out = None
+    for r0 in range(0, n, rows):
+        r1 = min(n, r0 + rows)
+        a0, a1 = max(0, r0 - halo), min(n, r1 + halo)
+        res = fn(*[x[a0:a1] for x in arrays])[r0 - a0:r0 - a0 + (r1 - r0)]
+        if out is None:
+            out = np.empty((n,) + res.shape[1:], out_dtype or res.dtype)
+        out[r0:r1] = res
+    return out
+
+
 def save_mask(out: Path, L: int, i: int, j: int, rgbn: np.ndarray, spacing: float, index: dict):
     p = out / "m" / str(L) / f"{i}_{j}.webp"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -435,6 +461,9 @@ def colour_insets(w: dict, out: Path, index: dict, hz: dict):
         print(f"colour inset {name}: level {L} ({r} m) {count} tiles", flush=True)
 
 
+TILE_THREADS = 8
+
+
 def tiles(w: dict, only: str | None = None, slug: str | None = None):
     """Bake the cached rings into regions/<slug>/ (default: the world name); see the module docstring."""
     slug = slug or w["name"]
@@ -465,39 +494,49 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
                 # ring extent in tile indices (only tiles fully inside the ring, apron included)
                 lo = int(np.ceil((-half + ROOT / 2) / S - 1e-9))
                 hi = int(np.floor((half + ROOT / 2) / S + 1e-9))    # exclusive upper tile index
-                count = 0
                 lv = index[kind].setdefault(str(L), {})
-                for j in range(lo, hi):
-                    for i in range(lo, hi):
-                        x0 = -ROOT / 2 + i * S               # tile west edge, world metres
-                        y1 = -ROOT / 2 + (j + 1) * S         # tile north edge
-                        c = int(round((x0 - (-half)) / r))   # ring column of the tile's west corner / pixel
-                        rr = int(round((half - y1) / r))     # ring row of the tile's north corner / pixel
-                        if kind == "height":
-                            win = window(a, rr - 1, c - 1, CELLS + 3)
-                            # height = (q - offset) * scale (manifest height_scale / height_offset; the runtime
-                            # decodes with the manifest's values): 1/32 m and 32768 unless the region chose others
-                            q = np.clip(np.round(win / hs + ho), 0, 65535).astype("<u2")
-                            path = out / "h" / str(L) / f"{i}_{j}.h16z"
-                            path.parent.mkdir(parents=True, exist_ok=True)
-                            # row deltas (mod 2^16) compress ~25% better than raw heights
-                            dq = np.diff(q.astype(np.int32), axis=1, prepend=0).astype(np.int64) % 65536
-                            path.write_bytes(gzip.compress(dq.astype("<u2").tobytes(), 9))
-                            lv[f"{i}_{j}"] = [float(win.min()), float(win.max())]
-                        else:
-                            win = window(a, rr - 1, c - 1, CELLS + 2)
-                            rgba = win.copy()
-                            # pixel centres of the window (apron of one pixel), world metres
-                            xs = x0 + (np.arange(CELLS + 2) - 0.5) * r
-                            ys = y1 - (np.arange(CELLS + 2) - 0.5) * r
-                            D = haze_at(hz, xs[None, :], ys[:, None])
-                            rgba[..., :3] = dehaze(win[..., :3], D)
-                            rgba[..., 3] = (water_mask(win) * 255).astype(np.uint8)
-                            save_colour(out / "c" / str(L) / f"{i}_{j}", rgba)   # alpha is the water mask
-                            if r <= MASK_MAX_SPACING:
-                                save_mask(out, L, i, j, win, r, index)
-                            lv[f"{i}_{j}"] = 1
-                        count += 1
+
+                def one(ij, a=a, r=r, S=S, L=L, kind=kind, half=half):
+                    i, j = ij
+                    x0 = -ROOT / 2 + i * S               # tile west edge, world metres
+                    y1 = -ROOT / 2 + (j + 1) * S         # tile north edge
+                    c = int(round((x0 - (-half)) / r))   # ring column of the tile's west corner / pixel
+                    rr = int(round((half - y1) / r))     # ring row of the tile's north corner / pixel
+                    if kind == "height":
+                        win = window(a, rr - 1, c - 1, CELLS + 3)
+                        # height = (q - offset) * scale (manifest height_scale / height_offset; the runtime
+                        # decodes with the manifest's values): 1/32 m and 32768 unless the region chose others
+                        q = np.clip(np.round(win / hs + ho), 0, 65535).astype("<u2")
+                        path = out / "h" / str(L) / f"{i}_{j}.h16z"
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        # row deltas (mod 2^16) compress ~25% better than raw heights
+                        dq = np.diff(q.astype(np.int32), axis=1, prepend=0).astype(np.int64) % 65536
+                        path.write_bytes(gzip.compress(dq.astype("<u2").tobytes(), 9, mtime=0))
+                        return f"{i}_{j}", [float(win.min()), float(win.max())], None
+                    win = window(a, rr - 1, c - 1, CELLS + 2)
+                    rgba = win.copy()
+                    # pixel centres of the window (apron of one pixel), world metres
+                    xs = x0 + (np.arange(CELLS + 2) - 0.5) * r
+                    ys = y1 - (np.arange(CELLS + 2) - 0.5) * r
+                    D = haze_at(hz, xs[None, :], ys[:, None])
+                    rgba[..., :3] = dehaze(win[..., :3], D)
+                    rgba[..., 3] = (water_mask(win) * 255).astype(np.uint8)
+                    save_colour(out / "c" / str(L) / f"{i}_{j}", rgba)   # alpha is the water mask
+                    m = None
+                    if r <= MASK_MAX_SPACING:
+                        m = {}
+                        save_mask(out, L, i, j, win, r, m)
+                    return f"{i}_{j}", 1, m
+
+                # tiles side by side (WORKPLAN 11.0): gzip, AVIF and WebP encoders and most NumPy work release the GIL
+                jobs = [(i, j) for j in range(lo, hi) for i in range(lo, hi)]
+                with ThreadPoolExecutor(TILE_THREADS) as ex:
+                    for key, val, m in ex.map(one, jobs):
+                        lv[key] = val
+                        if m:
+                            for L2, tt in m.get("mask", {}).items():
+                                index.setdefault("mask", {}).setdefault(L2, {}).update(tt)
+                count = len(jobs)
                 print(f"{kind} {ring}: level {L} ({r} m) {count} tiles", flush=True)
     if only in (None, "colour"):
         colour_insets(w, out, index, hz)

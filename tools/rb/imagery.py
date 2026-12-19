@@ -552,7 +552,7 @@ def _bake_block(job):
     import sys
     sys.path.insert(0, str(ROOT_DIR / "tools"))
     from PIL import Image
-    from webtiles import classify, dehaze, haze_at, save_colour, water_mask
+    from webtiles import by_strips, classify, classify_halo, dehaze, haze_at, save_colour, water_mask
     import shapely
     i9, j9 = job
     S9 = ROOT / 2 ** BLOCK_L
@@ -582,27 +582,33 @@ def _bake_block(job):
     ok = wsum > 1e-3
     rgbn[ok] = np.clip(np.round(acc[ok] / wsum[ok][:, None]), 0, 255).astype(np.uint8)
     coverage = float(ok[M:-M, M:-M].mean())
+    del acc, wsum
     # outer band of the square: blend into the 10 m surroundings colour (bilinear)
     xs = x0w - M * RGB_RES + (np.arange(n) + 0.5) * RGB_RES
     ys = y1w + M * RGB_RES - (np.arange(n) + 0.5) * RGB_RES
     half = _W["half"]
-    de = np.minimum.outer(half - np.abs(ys), half - np.abs(xs))
-    if de.min() < _W["blend_m"] or not ok.all():
+    if min((half - np.abs(ys)).min(), (half - np.abs(xs)).min()) < _W["blend_m"] or not ok.all():
         s = _W["s10"]
-        u = (xs + s["half"]) / s["spacing"] - 0.5
-        v = (s["half"] - ys) / s["spacing"] - 0.5
-        i0 = np.clip(np.floor(u).astype(int), 0, s["n"] - 2)
-        j0 = np.clip(np.floor(v).astype(int), 0, s["n"] - 2)
-        fu = (u - i0)[None, :, None]
-        fv = (v - j0)[:, None, None]
         R = np.memmap(s["path"], dtype=np.uint8, mode="r", shape=(s["n"], s["n"], 4))
-        sub = np.asarray(R[j0.min():j0.max() + 2, i0.min():i0.max() + 2]).astype(np.float32)
-        jj, ii = (j0 - j0.min())[:, None], (i0 - i0.min())[None, :]
-        sur = (sub[jj, ii] * (1 - fu) * (1 - fv) + sub[jj, ii + 1] * fu * (1 - fv)
-               + sub[jj + 1, ii] * (1 - fu) * fv + sub[jj + 1, ii + 1] * fu * fv)
-        t = np.clip(de / _W["blend_m"], 0, 1)
-        wr = (t * t * (3 - 2 * t))[..., None] * ok[..., None]
-        rgbn = np.clip(np.round(rgbn * wr + sur * (1 - wr)), 0, 255).astype(np.uint8)
+        u = (xs + s["half"]) / s["spacing"] - 0.5
+        i0 = np.clip(np.floor(u).astype(int), 0, s["n"] - 2)
+        fu = (u - i0)[None, :, None]
+
+        def blend(px, okr, ysr):
+            # bilinear 10 m surroundings colour under these rows, faded in over the square's outer band (pointwise
+            # per row, so run in strips: WORKPLAN 11.0, full-block float temporaries were ~500 MB)
+            v = (s["half"] - ysr) / s["spacing"] - 0.5
+            j0 = np.clip(np.floor(v).astype(int), 0, s["n"] - 2)
+            fv = (v - j0)[:, None, None]
+            sub = np.asarray(R[j0.min():j0.max() + 2, i0.min():i0.max() + 2]).astype(np.float32)
+            jj, ii = (j0 - j0.min())[:, None], (i0 - i0.min())[None, :]
+            sur = (sub[jj, ii] * (1 - fu) * (1 - fv) + sub[jj, ii + 1] * fu * (1 - fv)
+                   + sub[jj + 1, ii] * (1 - fu) * fv + sub[jj + 1, ii + 1] * fu * fv)
+            de = np.minimum.outer(half - np.abs(ysr), half - np.abs(xs))
+            t = np.clip(de / _W["blend_m"], 0, 1)
+            wr = (t * t * (3 - 2 * t))[..., None] * okr[..., None]
+            return np.clip(np.round(px * wr + sur * (1 - wr)), 0, 255).astype(np.uint8)
+        rgbn = by_strips(blend, [rgbn, ok, ys], rows=256)
     out = Path(_W["out"])
     index = {"colour": {}, "mask": {}}
     allowed = water_allowed(xs, ys)
@@ -628,10 +634,11 @@ def _bake_block(job):
         D = haze_at(_W["haze"], xs_[None, :], ys_[:, None]).astype(np.float32)
         D = np.repeat(np.repeat(D, st, 0), st, 1)[:a.shape[0], :a.shape[1]]
         col = np.empty_like(a)
-        col[..., :3] = dehaze(a[..., :3], D)
-        col[..., 3] = (water_mask(a) * allowed * 255).astype(np.uint8)
+        col[..., :3] = by_strips(dehaze, [a[..., :3], D])
+        col[..., 3] = by_strips(lambda x, al: (water_mask(x) * al * 255).astype(np.uint8), [a, allowed])
+        del D
         if mf is None:
-            mf = classify(a, r).astype(np.float32)
+            mf = by_strips(lambda x: classify(x, r), [a], classify_halo(r), out_dtype=np.float32)
         mask = np.clip(np.round(mf), 0, 255).astype(np.uint8) if L <= MASK_L else None
         if mask is not None:
             (out / "m" / str(L)).mkdir(parents=True, exist_ok=True)

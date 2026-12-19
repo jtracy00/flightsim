@@ -73,10 +73,16 @@ def st_plan(r: Region) -> dict:
 
 
 def st_fetch_elevation(r: Region) -> dict:
+    """The surroundings rings and the region's chunks side by side: the 3DEP service answers each request slowly
+    (~20-70 s for 16 Mpx) but serves several at once (WORKPLAN 11.0)."""
+    from concurrent.futures import ThreadPoolExecutor
     out = {}
-    for ring, half, res in sorted(r.world()["height"], key=lambda x: -x[2]):
-        out[ring] = surround.fetch_ring(r.slug, r.epsg, r.centre, "height", ring, half, res)
-    out["region"] = elevation.fetch(r)
+    with ThreadPoolExecutor(4) as ex:
+        futs = {ring: ex.submit(surround.fetch_ring, r.slug, r.epsg, r.centre, "height", ring, half, res, 3)
+                for ring, half, res in sorted(r.world()["height"], key=lambda x: -x[2])}
+        futs["region"] = ex.submit(elevation.fetch, r)
+        for k, f in futs.items():
+            out[k] = f.result()
     return out
 
 
@@ -101,19 +107,33 @@ def st_fetch_imagery(r: Region) -> dict:
 
 
 def st_fetch_surroundings(r: Region) -> dict:
+    """Colour rings side by side: the 10 m ring from Planetary Computer (the region's own flights, 2.11), the 40 m
+    ring from the USGS service; pixels of the 10 m ring no NAIP quad covers then take the 40 m ring (11.0)."""
+    from concurrent.futures import ThreadPoolExecutor
     out = {}
     sel_p = discover.builds_dir(r.slug) / "imagery_selection.json"
     primary = json.loads(sel_p.read_text()).get("primary") if sel_p.exists() else None
-    for ring, half, res in sorted(r.world()["colour"], key=lambda x: x[2]):
+    rings = sorted(r.world()["colour"], key=lambda x: x[2])
+
+    def one(ring, half, res):
         if res <= 10:                          # the ring next to the region: the region's own flights (2.11)
             try:
-                out[ring] = surround.fetch_ring_pc(r, ring, half, res, primary)
-                continue
+                return surround.fetch_ring_pc(r, ring, half, res, primary)
             except Exception as e:  # noqa: BLE001
                 print(f"colour {ring}: Planetary Computer failed ({e}); USGS service instead", flush=True)
                 for f in (surround.cache_dir(r.slug) / f"colour_{ring}.raw",):
                     f.unlink(missing_ok=True)
-        out[ring] = surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
+        return surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
+
+    with ThreadPoolExecutor(len(rings)) as ex:
+        futs = {ring: ex.submit(one, ring, half, res) for ring, half, res in rings}
+        for k, f in futs.items():
+            out[k] = f.result()
+    fine = [ring for ring, _, res in rings if res <= 10]
+    coarse = [ring for ring, _, res in rings if res > 10]
+    for ring in fine:
+        if out[ring].get("source", "").startswith("planetary") and coarse:
+            out[ring] = surround.fill_gaps(r.slug, ring, coarse[0])
     return out
 
 
@@ -388,6 +408,19 @@ def extra_stages():
     return stages_more.STAGES
 
 
+# Build order. Roads and airfields need only the plan: they go before the imagery bake (its water veto reads the
+# roads, 5B.5) and the buildings (street fronts and road masks). They used to run after both, so a cold build
+# made different buildings and water than a rebuild (found comparing builds, WORKPLAN 11.0).
+ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "bake_terrain", "roads", "airfields",
+         "bake_imagery", "lidar", "veg", "buildings", "forest_type", "trees", "finalize"]
+
+
+def all_stages() -> list:
+    d = dict(STAGES + extra_stages())
+    assert set(d) == set(ORDER), sorted(set(d) ^ set(ORDER))
+    return [(n, d[n]) for n in ORDER]
+
+
 # downloads from different servers (Planetary Computer, USGS elevation, USGS imagery): run side by side
 PARALLEL = ("fetch_elevation", "fetch_imagery", "fetch_surroundings")
 
@@ -396,7 +429,7 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
     import threading
     from concurrent.futures import ThreadPoolExecutor
     lock = threading.Lock()
-    stages = STAGES + extra_stages()
+    stages = all_stages()
     names = [n for n, _ in stages]
     for x in only + force:
         if x not in names:
@@ -469,8 +502,7 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
 
 
 def stage_order() -> list[str]:
-    names = [n for n, _ in STAGES + extra_stages()]
-    return names[:1] + ["fetch"] + names[1:]
+    return ORDER[:1] + ["fetch"] + ORDER[1:]
 
 
 def report(r: Region) -> str:
