@@ -491,7 +491,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let bounce = (s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
              // the extra fill is light from the surroundings (other walls, trees, pavement), neutral rather than
              // a second helping of blue sky: shaded walls read grey-warm in the street photos, not blue
-             + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.5 * vert) * ao;
+             + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.9 * vert) * ao;
   var lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
   // commercial glass reflects the real sky (WORKPLAN 5B.4): each pane tilted a little differently (the uneven
   // reflections of real curtain walls), the reflection fading to the facades opposite when it points low, and

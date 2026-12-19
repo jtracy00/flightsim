@@ -1392,6 +1392,18 @@ what's missing is what surfaces are made of and how deep they look. Four goals, 
       cost 22 fps at 300 m (32 fps; the per-pass GPU timer barely showed it, the frame interval did); it now
       fades out between 40 and 120 m, where a room is a few pixels anyway. A/B against the shader before
       the second half: 53.5 fps, so the rest of the night's facade work is free at this view.
+    - **Facade metric, last round** (`facade_compare.py`, street kind, pavement left out, sim / refs):
+      rowhouse street (row_street_15m vs 22 NYC street refs) detail fine 0.92, coarse 1.13, warm share
+      1.02, contrast IQR 0.84, luminance median 0.56, chroma 0.64; tower canyon (street_2m + canyon_30m)
+      0.82 / 1.13 / 0.08 (no brick there, as expected) / 1.20 / 0.74 / 1.05. Detail and spread meet the
+      30 % target; mid-tone luminance and row-street chroma don't yet (the 15 % target). Shaded walls got a
+      stronger neutral fill (0.5 -> 0.9 of sky luminance), which moved luminance 0.50 -> 0.56 and 0.59 -> 0.74.
+    - **Material shares vs census** (priors, per type): rows brick 54 / stone 34 / painted 7 against
+      56 / 40 / 4; towers glass 44 / stone 36 / precast 12 against 35 / 48 / 17 (3 photos): within 15
+      points. Houses: brick 25 against 31; vinyl 64 against 23, but those references are mostly Californian
+      ranches (stucco 28 %), so the vinyl gap is left on purpose until Maryland suburb photos turn up.
+    - **Review sheets**: `renders/review_pax.jpg` (b13, before 5B.4, vs b31) and `renders/review_nyc.jpg`
+      (b16, the first materials pass, vs b31), each with census references underneath.
     - **Textures**: WebP doesn't pay: lossless saves 4 %, lossy (4:2:0 chroma) wrecks the normal maps
       (mean error 12/255). Keep PNG; a GPU-compressed format (KTX2/BC7) would be the real saving.
   - **Not done**:
