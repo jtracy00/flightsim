@@ -1,0 +1,229 @@
+{
+ "n": 1024,
+ "layers": [
+  {
+   "name": "vinyl_siding",
+   "source": "generated (tools/building_materials.py, CC0)",
+   "tile_m": [
+    3.81,
+    2.032
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.46948,
+    0.46948,
+    0.46948
+   ]
+  },
+  {
+   "name": "brick_red",
+   "source": "ambientCG Bricks101 (CC0)",
+   "tile_m": [
+    1.6122,
+    1.6122
+   ],
+   "mode": "albedo",
+   "mean_lin": [
+    0.22207,
+    0.10856,
+    0.07112
+   ]
+  },
+  {
+   "name": "brick_buff",
+   "source": "ambientCG Bricks094 (CC0)",
+   "tile_m": [
+    1.2162,
+    1.2162
+   ],
+   "mode": "albedo",
+   "mean_lin": [
+    0.28935,
+    0.18229,
+    0.11226
+   ]
+  },
+  {
+   "name": "stucco",
+   "source": "Poly Haven beige_wall_002 (CC0)",
+   "tile_m": [
+    2.0,
+    2.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.22785,
+    0.15824,
+    0.092
+   ]
+  },
+  {
+   "name": "cmu",
+   "source": "Poly Haven concrete_block_wall_03 (CC0)",
+   "tile_m": [
+    2.4,
+    2.4
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.0693,
+    0.05099,
+    0.03349
+   ]
+  },
+  {
+   "name": "precast",
+   "source": "Poly Haven concrete_slab_wall_02 (CC0)",
+   "tile_m": [
+    6.0,
+    6.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.20473,
+    0.18619,
+    0.16076
+   ]
+  },
+  {
+   "name": "metal_panel",
+   "source": "ambientCG CorrugatedSteel007A (CC0)",
+   "tile_m": [
+    1.8,
+    1.8
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.20924,
+    0.4021,
+    0.4738
+   ]
+  },
+  {
+   "name": "ashlar",
+   "source": "ambientCG Bricks066 (CC0)",
+   "tile_m": [
+    3.0,
+    3.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.24114,
+    0.24103,
+    0.23907
+   ]
+  },
+  {
+   "name": "wood_shingle",
+   "source": "ambientCG WoodSiding011 (CC0)",
+   "tile_m": [
+    2.0,
+    2.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.13114,
+    0.10446,
+    0.07854
+   ]
+  },
+  {
+   "name": "asphalt_shingle",
+   "source": "generated (tools/building_materials.py, CC0)",
+   "tile_m": [
+    3.0,
+    2.002
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.47576,
+    0.47574,
+    0.47569
+   ]
+  },
+  {
+   "name": "standing_seam",
+   "source": "generated (tools/building_materials.py, CC0)",
+   "tile_m": [
+    1.6,
+    1.6
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  },
+  {
+   "name": "membrane",
+   "source": "Poly Haven bitumen (CC0)",
+   "tile_m": [
+    3.0,
+    3.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.04343,
+    0.03766,
+    0.03491
+   ]
+  },
+  {
+   "name": "gravel",
+   "source": "ambientCG Gravel022 (CC0)",
+   "tile_m": [
+    1.5,
+    1.5
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.22625,
+    0.21359,
+    0.17327
+   ]
+  },
+  {
+   "name": "slate",
+   "source": "ambientCG RoofingTiles003 (CC0)",
+   "tile_m": [
+    2.0,
+    2.0
+   ],
+   "mode": "albedo",
+   "mean_lin": [
+    0.06611,
+    0.07143,
+    0.06612
+   ]
+  },
+  {
+   "name": "clay_tile",
+   "source": "Poly Haven clay_roof_tiles_02 (CC0)",
+   "tile_m": [
+    2.0,
+    2.0
+   ],
+   "mode": "albedo",
+   "mean_lin": [
+    0.52564,
+    0.14668,
+    0.04588
+   ]
+  },
+  {
+   "name": "corrugated",
+   "source": "Poly Haven corrugated_iron_02 (CC0)",
+   "tile_m": [
+    2.0,
+    2.0
+   ],
+   "mode": "tint",
+   "mean_lin": [
+    0.09966,
+    0.09795,
+    0.08304
+   ]
+  }
+ ]
+}

@@ -1279,25 +1279,39 @@ Why they look cartoonish:
   - Sixteen labels can't separate a few points of accuracy: a second labelling round (30-50 pitched houses,
     form only, in the label page) is the next real check.
 
-### 5B.4 Walls, windows and materials (the side view)
-- **Do**:
-  - CC0 PBR materials (ambientCG, Poly Haven) at real scale, with normal and roughness maps.
-    - Walls: vinyl siding, brick in several bonds and colours, stucco, block, metal panel, precast,
-      limestone, glass curtain wall.
-    - Roofs: asphalt shingle, standing seam, membrane, gravel ballast, slate, clay tile, corrugated metal.
-  - Building type from size, height, shape, roof form and land use: house, rowhouse, small commercial, office,
-    tower, warehouse, hangar, church, school. NAIP can't see walls, so wall colour and material come from
-    per-type distributions for the region, kept plausible against the references.
-  - Windows at real floor heights (3.0-4.2 m by type):
-    - LOD0: real frames, recess depth and sills;
-    - glass: sky and surroundings reflection with Fresnel, interiors by parallax interior mapping;
-    - curtain walls: mullions and slightly uneven panels, so reflections wobble like the real thing.
-  - Street level: storefronts, doors, garage doors, awnings; houses get porches, chimneys, gutters and
-    downspouts.
-  - A Blender kit of parts (windows, doors, HVAC, water towers), built like the trees (Phase 5 pipeline).
-  - Weathering: grime at the base and under sills, roof staining.
-- **Done when**: facade luminance and colour within 15 % of the references per type; review sheets at 8 and
-  30 m signed off by you.
+### 5B.4 Walls, roofs, windows and materials: the look, driven by photos (rewritten 2026-12-19)
+Your priority (2026-12-19): buildings should look like real cultural features. Roof geometry is good enough;
+what's missing is what surfaces are made of and how deep they look. Four goals, each with a photo check:
+1. **Roof texture**: shingles, standing seam, membrane, gravel ballast, slate and tile that read as such at
+   8-150 m, also on photo-draped roofs (the 0.3 m ortho gives the colour, a detail layer gives the courses).
+2. **Siding texture**: vinyl lap siding, brick, stucco, CMU, precast, metal panel, limestone and curtain wall
+   as CC0 PBR sets (colour, normal, roughness) at real scale, not flat procedural stripes.
+3. **Depth**: eaves with fascia and soffit, rake trim, gutters, recessed windows with frames and sills, doors,
+   garage doors, porches and stoops, chimneys, foundation band, corner trim; normal maps on every material;
+   contact shading.
+4. **Material guess**: wall material picked per building from type, size, height, roof and region priors,
+   calibrated against a census of the reference photos. NYC was far too brick-heavy: shader rule "warm colour
+   = brick" painted half of Manhattan red.
+
+**Photo validation drives every step.**
+- References: PD only (Library of Congress / Highsmith / HABS, DVIDS, NARA, PD or CC0 Wikimedia), with
+  the ledger; at least 20 per type (Maryland house, Maryland commercial, base, NYC street, NYC tower,
+  NYC rowhouse). Each is tagged by hand for wall material, roof material and view distance (the census).
+- Matched shots: sim shots at the same kinds of view (street 2 m, house 8 m, 30 m oblique, 150 m oblique)
+  placed in the sim's regions, and a side-by-side sheet: sim beside the references of the same type.
+- Metrics (`tools/metrics.py facade`): per type, wall-material shares vs the census; facade luminance
+  and colour (median, spread) vs the references; detail energy (band-pass contrast at 5-50 cm and 0.5-5 m
+  scales) vs the references, which is what "flat" and "cartoonish" look like in numbers.
+- **Done when**:
+  - material shares within 15 points of the census per region;
+  - facade luminance and colour medians within 15 % of the references per type;
+  - detail energy within 30 % of the references at both scales, at 8 and 30 m;
+  - review sheets at 8, 30 and 150 m signed off by you;
+  - Manhattan at 300 m still at least 45 fps.
+- **Do (order)**: references and census, comparison harness, CC0 PBR texture arrays, material IDs in the
+  renderer, roof detail, material guess, depth (geometry and parallax), weathering and contact shading,
+  then the measured round and sheets. LOD-0 window interiors (parallax interior mapping), curtain-wall
+  wobble and a Blender kit of parts come after, if the checks still say they matter.
 - **Result (2026-12-18)**: partly done.
   - Building types from form, size, height and neighbours: house, rowhouse, shop, office, tower, warehouse,
     hangar, mid-rise, church; floor heights 2.8-8 m by type; wall palettes per type (mid-rise brick and

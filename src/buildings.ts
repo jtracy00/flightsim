@@ -48,7 +48,31 @@ export class BuildingTiles implements Drawable {
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
+      { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
+      { binding: 6, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+      { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
     ] });
+    // surface materials (WORKPLAN 5B.4, tools/building_materials.py): colour and normal/roughness/height arrays,
+    // per layer [tile u m, tile v m, mode (0 tint, 1 albedo), 0] and [mean linear rgb, 0]
+    const mj = await fetch("/assets/buildings/materials.json").then((r) => r.json());
+    const ML = mj.layers.length, MN = mj.n as number, MM = Math.floor(Math.log2(MN)) + 1;
+    const mkArr = (fmt: GPUTextureFormat, label: string) => d.createTexture({ size: [MN, MN, ML], format: fmt, mipLevelCount: MM, label,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    const matC = mkArr("rgba8unorm-srgb", "building material colour"), matN = mkArr("rgba8unorm", "building material normal");
+    const mt = new Float32Array(ML * 8);
+    await Promise.all(mj.layers.map(async (Lr: { tile_m: number[]; mode: string; mean_lin: number[] }, k: number) => {
+      mt.set([Lr.tile_m[0], Lr.tile_m[1], Lr.mode === "albedo" ? 1 : 0, 0, ...Lr.mean_lin, 0], k * 8);
+      for (const [tex, suf] of [[matC, "c.jpg"], [matN, "n.png"]] as const) {
+        const bmp = await createImageBitmap(await (await fetch(`/assets/buildings/${k}_${suf}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+        d.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex, origin: [0, 0, k] }, [MN, MN]);
+        bmp.close();
+      }
+      generateMips(d, matC, false, k);
+      generateMips(d, matN, false, k);
+    }));
+    const mtBuf = buffer(d, mt, GPUBufferUsage.STORAGE);
+    const wrap = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
     this.drapeTex = d.createTexture({ size: [DRAPE_T, DRAPE_T, DRAPE_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: DRAPE_MIPS,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "roof drapes" });
     // per slot: tile west edge, north edge, size (m), layer (-1: none); the last entry is the no-drape slot
@@ -58,7 +82,9 @@ export class BuildingTiles implements Drawable {
     this.freeSlots = Array.from({ length: DRAPE_LAYERS }, (_, k) => k);
     const smp = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
     this.group = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: this.tinfo } },
-      { binding: 2, resource: this.drapeTex.createView({ dimension: "2d-array" }) }, { binding: 3, resource: smp }] });
+      { binding: 2, resource: this.drapeTex.createView({ dimension: "2d-array" }) }, { binding: 3, resource: smp },
+      { binding: 4, resource: matC.createView({ dimension: "2d-array" }) }, { binding: 5, resource: matN.createView({ dimension: "2d-array" }) },
+      { binding: 6, resource: wrap }, { binding: 7, resource: { buffer: mtBuf } }] });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, l1] });
     const vbufs: GPUVertexBufferLayout[] = [{
       arrayStride: 48, attributes: [
@@ -82,7 +108,7 @@ export class BuildingTiles implements Drawable {
     });
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
     const init: BInit = { type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset, holes,
-      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp" };
+      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp", dense: !!(idx as { dense_urban?: boolean }).dense_urban };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./buildings_worker.ts", import.meta.url), { type: "module" });
       wk.postMessage(init);

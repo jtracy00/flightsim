@@ -4,7 +4,7 @@
 // overhangs, flat roofs with parapets and clustered rooftop units. Vertex colour alpha packs the surface type
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
-export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string }
+export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; dense?: boolean }
 export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean }
 /** tex: the roof drape (WORKPLAN 5B.5), the tile's ortho at 1.25 m (DRAPE_N square) in pieces */
 export interface DrapePiece { ti: number; tj: number; bmp: ImageBitmap }
@@ -274,6 +274,46 @@ export interface V2 { t: number; f: number; e: number; r: number; p: number; a: 
 const FLAT = 0, SHED = 1, GABLE = 2, HIP = 3, HALF_HIP = 4, GAMBREL = 5, MANSARD = 6, PYRAMID = 7, ARCHED = 8, DOME = 9;
 const HOUSE = 0, ROWHOUSE = 1, SHOP = 2, OFFICE = 3, TOWER = 4, WAREHOUSE = 5, HANGAR = 6, MIDRISE = 7, CHURCH = 8;
 const FLOOR_BY_TYPE = [2.8, 3.1, 4.2, 3.8, 3.9, 6.0, 8.0, 3.2, 5.0];
+// Surface materials (WORKPLAN 5B.4): layers of public/assets/buildings (tools/building_materials.py), carried in
+// the vertex colour's red channel as r + 2 * (layer + 1) so the vertex format stays as it is (meshes.wgsl decodes).
+const M = { VINYL: 0, BRICK_RED: 1, BRICK_BUFF: 2, STUCCO: 3, CMU: 4, PRECAST: 5, METAL_PANEL: 6, ASHLAR: 7, WOOD_SHINGLE: 8,
+  ASPHALT: 9, SEAM: 10, MEMBRANE: 11, GRAVEL: 12, SLATE: 13, CLAY: 14, CORRUGATED: 15 } as const;
+const withMat = (c: number[], m: number) => [c[0] + 2 * (m + 1), c[1], c[2], ...c.slice(3)];
+type Pick = [number, number][];
+const pick = (R: () => number, p: Pick) => {
+  let s = 0; for (const [, w] of p) s += w;
+  let x = R() * s; for (const [m, w] of p) { x -= w; if (x <= 0) return m; }
+  return p[p.length - 1][0];
+};
+/** wall material from type, size, height and region. The shares are priors to be calibrated against the
+ * reference census (reference/regions/buildings_census.json); see WORKPLAN 5B.4. */
+function wallMaterial(R: () => number, t: number, floors: number, area: number, dense: boolean): number {
+  if (t === HANGAR) return pick(R, [[M.METAL_PANEL, 6], [M.CORRUGATED, 3], [M.PRECAST, 1]]);
+  if (t === WAREHOUSE) return pick(R, [[M.METAL_PANEL, 5], [M.CMU, 4], [M.PRECAST, 2]]);
+  if (!dense) {
+    if (t === HOUSE) return pick(R, [[M.VINYL, 70], [M.BRICK_RED, 16], [M.BRICK_BUFF, 3], [M.STUCCO, 3], [M.WOOD_SHINGLE, 4], [M.CMU, 1]]);
+    if (t === ROWHOUSE) return pick(R, [[M.VINYL, 60], [M.BRICK_RED, 32], [M.BRICK_BUFF, 8]]);
+    if (t === SHOP) return pick(R, [[M.CMU, 30], [M.STUCCO, 30], [M.BRICK_RED, 22], [M.METAL_PANEL, 10], [M.BRICK_BUFF, 8]]);
+    if (t === OFFICE) return pick(R, [[M.PRECAST, 30], [M.BRICK_RED, 28], [M.STUCCO, 24], [M.BRICK_BUFF, 10], [M.CMU, 8]]);
+    if (t === CHURCH) return pick(R, [[M.BRICK_RED, 55], [M.ASHLAR, 25], [M.VINYL, 20]]);
+    return pick(R, [[M.BRICK_RED, 35], [M.PRECAST, 25], [M.STUCCO, 20], [M.BRICK_BUFF, 20]]);
+  }
+  // dense urban (Manhattan, Brooklyn and Jersey City waterfronts)
+  if (t === TOWER || floors >= 20) return pick(R, [[M.PRECAST, 40], [M.ASHLAR, 35], [M.BRICK_BUFF, 15], [M.METAL_PANEL, 10]]);
+  if (t === MIDRISE || floors >= 6) return pick(R, [[M.BRICK_BUFF, 24], [M.BRICK_RED, 22], [M.ASHLAR, 24], [M.PRECAST, 22], [M.STUCCO, 8]]);
+  if (t === ROWHOUSE || t === HOUSE) return pick(R, [[M.BRICK_RED, 40], [M.ASHLAR, 30], [M.STUCCO, 12], [M.VINYL, 18]]);
+  if (t === CHURCH) return pick(R, [[M.ASHLAR, 60], [M.BRICK_RED, 40]]);
+  return pick(R, [[M.BRICK_RED, 25], [M.STUCCO, 25], [M.PRECAST, 20], [M.CMU, 15], [M.BRICK_BUFF, 15]]);
+}
+/** roof material: pitched houses are asphalt shingle (Mid-Atlantic), flat roofs membrane or gravel ballast */
+function roofMaterial(R: () => number, t: number, f: number, area: number): number {
+  if (f === ARCHED || f === DOME) return pick(R, [[M.SEAM, 5], [M.CORRUGATED, 5]]);
+  if (f === FLAT) return area > 3000 ? pick(R, [[M.MEMBRANE, 7], [M.GRAVEL, 3]]) : pick(R, [[M.MEMBRANE, 6], [M.GRAVEL, 4]]);
+  if (t === HANGAR || t === WAREHOUSE) return pick(R, [[M.SEAM, 6], [M.CORRUGATED, 4]]);
+  if (t === CHURCH) return pick(R, [[M.SLATE, 5], [M.ASPHALT, 5]]);
+  if (t === HOUSE || t === ROWHOUSE) return pick(R, [[M.ASPHALT, 94], [M.SEAM, 4], [M.SLATE, 1], [M.WOOD_SHINGLE, 1]]);
+  return pick(R, [[M.ASPHALT, 55], [M.SEAM, 35], [M.SLATE, 10]]);
+}
 const MIDRISE_WALLS = [[0.55, 0.30, 0.22], [0.48, 0.27, 0.20], [0.62, 0.42, 0.30], [0.74, 0.68, 0.58], [0.80, 0.76, 0.66],
   [0.66, 0.56, 0.44], [0.42, 0.24, 0.18], [0.70, 0.66, 0.60]];
 const TOWER_WALLS = [[0.42, 0.47, 0.52], [0.30, 0.34, 0.38], [0.55, 0.58, 0.60], [0.72, 0.70, 0.64], [0.36, 0.40, 0.44], [0.62, 0.60, 0.55]];
@@ -372,9 +412,10 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   else if (t === SHOP || t === WAREHOUSE) { sw = surf(T_COMMERCIAL, 3, rnd); }
   else if (t === HANGAR) { pal = METAL; sw = surf(T_PLAIN, 3, rnd); }
   const wb = pal[Math.floor(R() * pal.length)], jit = 0.93 + 0.12 * R();
-  const wall = wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit)));
-  const plain = surf(T_PLAIN, house ? 0 : 1, rnd);
   const floorM = FLOOR_BY_TYPE[t] ?? 3.1;
+  const wm = wallMaterial(R, t, Math.round(r.e / floorM), area, !!cfg.dense);
+  const wall = withMat(wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit))), wm);
+  const plain = surf(T_PLAIN, house ? 0 : 1, rnd);
   const meas = [r.c[0] / 255, r.c[1] / 255, r.c[2] / 255];
   let roof: number[];
   if (r.f !== FLAT && r.f !== ARCHED && r.f !== DOME && (t === HOUSE || t === ROWHOUSE)) {
@@ -389,8 +430,9 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const width = per > 0 ? 2 * Math.abs(area2(outer)) / per : 0;   // 4A/P: a square's side, ~2x a strip's width
   const draped = r.r <= DRAPE_MAX_M || (r.r <= 60 && width >= 4 * r.r);
   const dr = draped ? 2 : 0;
-  const roofC = [...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)];
-  const metalRoof = [...roof, surf(T_ROOF, 1 + dr, rnd)];
+  const rm = roofMaterial(R, t, r.f, area);
+  const roofC = withMat([...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)], rm);
+  const metalRoof = withMat([...roof, surf(T_ROOF, 1 + dr, rnd)], rm === M.CORRUGATED ? M.CORRUGATED : M.SEAM);
 
   const wallsOf = (z1: number) => {
     const fl = Math.max(1, Math.round((z1 - base) / floorM));
@@ -431,6 +473,29 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     const rise = Math.min(riseCap, Math.max(0.5, r.p * W));
     roofRect(B, [cx, cy], U, V, L, W, eave, rise, form, ov, form === ARCHED ? metalRoof : roofC, [...wall, plain]);
   }
+  // a brick chimney on ~45 % of pitched houses, through the main wing's ridge near one end (WORKPLAN 5B.4 depth)
+  const q0 = r.q[0];
+  if (house && R() < 0.45 && q0 && (q0[4] === GABLE || q0[4] === HIP || q0[4] === HALF_HIP)) {
+    const [cx, cy, hu, hv, , ax] = q0;
+    const U = ax === 0 ? u : v, V = ax === 0 ? v : u;
+    const L = ax === 0 ? hu : hv, W = ax === 0 ? hv : hu;
+    const rise = Math.min(riseCap, Math.max(0.5, r.p * W));
+    const sg = R() < 0.5 ? -1 : 1, s0 = sg * Math.max(0, L - (q0[4] === GABLE ? 1.0 : W + 0.4)), a = 0.45, b = 0.32;
+    const ring: P[] = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([ds, dt]) => [cx + (s0 + ds) * U[0] + dt * V[0], cy + (s0 + ds) * U[1] + dt * V[1]] as P);
+    if (area2(ring) < 0) ring.reverse();
+    const top = eave + rise + 0.9;
+    const brick = withMat([0.5 + 0.08 * R(), 0.27, 0.2], M.BRICK_RED);
+    B.walls(ring, eave, top, brick, surf(T_PLAIN, 0, rnd), 1);
+    B.flat(ring, top, [0.18, 0.17, 0.16, surf(T_PLAIN, 3)]);
+  }
+}
+
+/** fascia board and soffit under one straight eave from s0 to s1 at t (sign of t = outward), roof edge at z */
+function eaveTrim(B: Builder, p: (s: number, t: number, z: number) => V3, s0: number, s1: number, t: number, tWall: number, z: number, inside: V3, c: number[], alongT = false) {
+  const F = 0.2;
+  const q = (s: number, tt: number, zz: number) => alongT ? p(tt, s, zz) : p(s, tt, zz);
+  face(B, [q(s0, t, z + 0.02), q(s1, t, z + 0.02), q(s1, t, z - F), q(s0, t, z - F)], inside, c);
+  face(B, [q(s0, t, z - F), q(s1, t, z - F), q(s1, tWall, z - F), q(s0, tWall, z - F)], [inside[0], inside[1], inside[2] + 50], c);
 }
 
 function roofRect(B: Builder, c: P, U: P, V: P, L: number, W: number, z0: number, rise: number, form: number, ov: number,
@@ -439,6 +504,13 @@ function roofRect(B: Builder, c: P, U: P, V: P, L: number, W: number, z0: number
   const inside: V3 = [c[0], c[1], z0 + rise * 0.3];
   const drop = ov * rise / Math.max(W, 0.5);
   const Lo = L + ov, Wo = W + ov;
+  // eaves with depth: a fascia board and a soffit back to the wall where the roof overhangs (houses)
+  if (ov >= 0.2) {
+    const trim = [0.86, 0.85, 0.82, surf(T_PLAIN, 3)];
+    const long = form === GABLE || form === HIP || form === HALF_HIP || form === GAMBREL || form === PYRAMID;
+    if (long) for (const sg of [-1, 1]) eaveTrim(B, p, -Lo, Lo, sg * Wo, sg * W, -drop, inside, trim);
+    if (form === HIP || form === PYRAMID) for (const sg of [-1, 1]) eaveTrim(B, p, -Wo, Wo, sg * Lo, sg * L, -drop, inside, trim, true);
+  }
   if (form === GABLE) {
     for (const sg of [-1, 1]) face(B, [p(-Lo, sg * Wo, -drop), p(Lo, sg * Wo, -drop), p(Lo, 0, rise), p(-Lo, 0, rise)], inside, roofC);
     for (const sg of [-1, 1]) face(B, [p(sg * L, -W, 0), p(sg * L, W, 0), p(sg * L, 0, rise)], inside, wallC, true, z0 - 0.0);

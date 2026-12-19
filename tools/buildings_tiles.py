@@ -476,7 +476,7 @@ def main():
     keys = a.only.split(",") if a.only else sorted(p.name[:-9] for p in lid.glob("*_ndsm.tif"))
     m = region.load_or_new(w["name"])
     idx = {"level": L, "tiles": dict(m.get("layers", {}).get("buildings", {}).get("tiles", {}))}
-    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2)
+    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2, dense_urban=dense)
     t0 = time.time()
     with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(w["name"], dense)) as ex:
         for n, (k, recs) in enumerate(ex.map(_one, keys)):
