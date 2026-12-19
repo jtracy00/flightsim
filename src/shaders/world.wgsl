@@ -488,6 +488,10 @@ fn fs(i: VOut) -> FOut {
   }
   let sh = shadowAt(i.world, n);
   var land = shade(alb, n, V, i.world, rough, 0.03, sh);
+  // shadowed ground also sees sunlit surroundings (facades across a street, crowns around a clearing), which
+  // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
+  // to the street photos (WORKPLAN 5B.4)
+  land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one

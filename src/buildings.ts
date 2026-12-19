@@ -61,8 +61,8 @@ export class BuildingTiles implements Drawable {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
     const matC = mkArr("rgba8unorm-srgb", "building material colour"), matN = mkArr("rgba8unorm", "building material normal");
     const mt = new Float32Array(ML * 8);
-    await Promise.all(mj.layers.map(async (Lr: { tile_m: number[]; mode: string; mean_lin: number[] }, k: number) => {
-      mt.set([Lr.tile_m[0], Lr.tile_m[1], Lr.mode === "albedo" ? 1 : 0, 0, ...Lr.mean_lin, 0], k * 8);
+    await Promise.all(mj.layers.map(async (Lr: { tile_m: number[]; mode: string; mean_lin: number[]; detail?: number }, k: number) => {
+      mt.set([Lr.tile_m[0], Lr.tile_m[1], Lr.mode === "albedo" ? 1 : 0, Lr.detail ?? 1, ...Lr.mean_lin, 0], k * 8);
       for (const [tex, suf] of [[matC, "c.jpg"], [matN, "n.png"]] as const) {
         const bmp = await createImageBitmap(await (await fetch(`/assets/buildings/${k}_${suf}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
         d.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex, origin: [0, 0, k] }, [MN, MN]);

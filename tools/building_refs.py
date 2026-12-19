@@ -46,12 +46,16 @@ TYPES = {
                       ("highsmith", r"maryland.*\b(shopping|strip|store|mall|commercial|main street|downtown|diner|gas station)\b")],
     "nyc_aerial": [("cat", "Aerial photographs of Manhattan, New York City", 1),
                    ("highsmith", r"(aerial|from above|skyline).*(manhattan|new york city)|(manhattan|new york city).*(aerial|skyline)")],
-    "nyc_street": [("cat", f"Financial District, Manhattan in {y}", 0) for y in reversed(YEARS)],
+    "nyc_street": [("highsmith", r"(manhattan|new york city|wall street|broadway|soho|tribeca|greenwich village|chelsea|harlem|lower east side).*\b(street|avenue|building|buildings|block|facade|façade|storefront|apartment|loft|tenement|row|corner)\b"),
+                   *[("cat", f"Financial District, Manhattan in {y}", 0) for y in reversed(YEARS)]],
     "nyc_tower": [("cat", f"Lower Manhattan in {y}", 0) for y in reversed(YEARS)],
     "nyc_rooftop": [("cat", "Water towers in New York City", 1), ("highsmith", r"(rooftop|roof|water tower).*(manhattan|new york city)")],
 }
 MIN_YEAR = YEARS[0]
-SKIP = re.compile(r"interior|\broom\b|hallway|stair|attic|detail|drawing|painting|portrait|plan\b|elevation|campaign|patch|"
+# facades change slowly: street and house types take photos from 1990 on (towers and aerials stay at 2008+)
+MIN_YEAR_BY = {"nyc_street": 1990, "nyc_rowhouse": 1990, "md_house": 1990, "md_commercial": 1990}
+SKIP = re.compile(r"nyse|nasdaq|stock exchange|\bbell\b|visits|administrator|secretary|crew|rings|"
+                  r"interior|\broom\b|hallway|stair|attic|detail|drawing|painting|portrait|plan\b|elevation|campaign|patch|"
                   r"emblem|logo|ceremony|speaks|change of command|award|map\b|diagram|night|parade|museum|exhibit|statue|"
                   r"memorial|plaque|sign\b|aircraft|helicopter|f-35|f-18|f/a-18|p-8", re.I)
 HIGHSMITH = "Photographs by Carol M. Highsmith"
@@ -161,7 +165,7 @@ def main():
             page = ii["descriptionurl"]
             if not OK.match(lic) or page in have or ii.get("mime") not in ("image/jpeg", "image/png", "image/tiff"):
                 continue
-            if ii.get("width", 0) < 1000 or year_of(m, ii["title"]) < MIN_YEAR:
+            if ii.get("width", 0) < 1000 or year_of(m, ii["title"]) < MIN_YEAR_BY.get(t, MIN_YEAR):
                 continue
             name = re.sub(r"[^A-Za-z0-9._-]+", "_", ii["title"].split(":", 1)[1])[:120]
             name = re.sub(r"\.(tiff?|png)$", ".jpg", name, flags=re.I) if ii.get("thumburl") else name

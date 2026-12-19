@@ -1,0 +1,152 @@
+{
+ "about": "Hand census of the building reference photos (WORKPLAN 5B.4): which photos are usable for facade checks, the view kind (street: ground level looking along or up; oblique: 30-300 m above, looking down at facades; skyline: far), and the share of each wall material in the photo's built area. Tagged by eye from contact sheets; kept with the ledger so the shares can be re-checked.",
+ "materials": [
+  "vinyl",
+  "brick_red",
+  "brick_buff",
+  "stone",
+  "precast",
+  "stucco",
+  "cmu",
+  "metal_panel",
+  "curtain",
+  "wood"
+ ],
+ "photos": [
+  {
+   "file": "buildings/nyc_aerial/Drone_skyscrapers_Unsplash_.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "oblique",
+   "walls": {
+    "brick_red": 0.35,
+    "brick_buff": 0.15,
+    "stone": 0.25,
+    "curtain": 0.15,
+    "precast": 0.1
+   },
+   "note": "Midtown from a tower: dark red-brown brick midrises, limestone and white brick, a glass tower, gravel and membrane roofs, water towers"
+  },
+  {
+   "file": "buildings/nyc_aerial/20170721_Gotham_Shield_NYC_Aerials-221_medium.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "oblique",
+   "walls": {
+    "brick_red": 0.45,
+    "curtain": 0.2,
+    "stone": 0.2,
+    "precast": 0.15
+   },
+   "note": "East River aerial: brownstone and brick rows, glass and white towers",
+   "crop": [
+    0.3,
+    0.35,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "file": "buildings/nyc_aerial/Coast_Guard_flies_above_New_York_Harbor_during_Enterprise_transport_120606-G-NB914-017.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "skyline",
+   "walls": {
+    "curtain": 0.55,
+    "stone": 0.3,
+    "precast": 0.15
+   },
+   "note": "Lower Manhattan from the harbour"
+  },
+  {
+   "file": "buildings/nyc_tower/Colgate_Center_Jersey_City_New_Jersey.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "curtain": 0.85,
+    "precast": 0.15
+   },
+   "note": "Jersey City waterfront towers: dark glass, stone base"
+  },
+  {
+   "file": "buildings/nyc_tower/Corner_of_Bond_Street_and_Bowery_in_New_York_City.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "stone": 0.35,
+    "brick_red": 0.4,
+    "curtain": 0.15,
+    "stucco": 0.1
+   },
+   "note": "Bond St and Bowery: white cast iron front, red brick walk-ups, glass tower"
+  },
+  {
+   "file": "buildings/nyc_street/NASA_Administrator_Rings_NYSE_Opening_Bell_NHQ202604300007_.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "stone": 0.9,
+    "brick_buff": 0.1
+   },
+   "note": "NYSE: marble and limestone"
+  },
+  {
+   "file": "buildings/nyc_street/OneWilliamStAug2026.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "stone": 0.7,
+    "brick_red": 0.3
+   },
+   "note": "One William St: limestone, brownstone corner tower"
+  },
+  {
+   "file": "buildings/nyc_rooftop/Water-Tower-in-NYC-1.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "brick_red": 0.85,
+    "curtain": 0.15
+   },
+   "note": "dark red-brown brick walk-up, water tower"
+  },
+  {
+   "file": "buildings/nyc_rooftop/Water-Tower-in-NYC-2.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "brick_red": 0.75,
+    "precast": 0.25
+   },
+   "note": "brick midrises, tower under construction"
+  },
+  {
+   "file": "buildings/nyc_rooftop/Water-Tower-in-NYC-3.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "brick_buff": 0.55,
+    "brick_red": 0.45
+   },
+   "note": "buff brick art-deco loft, red brick"
+  },
+  {
+   "file": "buildings/nyc_rooftop/Hyde_Leadership_Charter_Sch_HPA_jeh.jpg",
+   "use": true,
+   "region": "nyc",
+   "kind": "street",
+   "walls": {
+    "metal_panel": 0.7,
+    "curtain": 0.3
+   },
+   "note": "Bronx school: grey metal panel and glass"
+  }
+ ]
+}

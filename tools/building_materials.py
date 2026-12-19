@@ -55,6 +55,9 @@ LAYERS = [
     ("corrugated", ("ph", "corrugated_iron_02"), (2.0, 2.0), "tint", None),
 ]
 BRICK_COURSE_M = 0.0677          # US modular brick: 3 courses = 8 in
+# how much of a tint layer's contrast the shader keeps: dressed stone and precast joints are fine and shallow, the
+# scans' dark mortar lines read as brick from across a street
+DETAIL = {"ashlar": 0.45, "precast": 0.6, "stucco": 0.8, "cmu": 0.8}
 
 
 def lin(a):
@@ -271,6 +274,7 @@ def main():
         rgba = np.dstack([n8, (np.clip(rough, 0, 1) * 255).astype(np.uint8), (hh * 255).astype(np.uint8)])
         Image.fromarray(rgba, "RGBA").save(OUT / f"{k}_n.png", optimize=True)
         meta.append({"name": name, "source": source, "tile_m": [round(tile[0], 4), round(tile[1], 4)], "mode": mode,
+                     "detail": DETAIL.get(name, 1.0),
                      "mean_lin": [round(float(v), 5) for v in mean]})
         print(k, name, tile, mode, np.round(mean, 4))
         if a.sheet:

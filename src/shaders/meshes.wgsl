@@ -42,7 +42,7 @@ struct Surf { col: vec3f, rough: f32, spec: f32, gl: f32 };
 
 // md: the material texture's linear colour (a = 1 when the surface has a material), mm: its mean colour and mode
 // vt: view direction in the wall's frame (along, up, out); mpu: metres per UV unit (bay width, floor height)
-fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md: vec4f, mm: vec4f, vt: vec3f, mpu: vec2f) -> Surf {
+fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md: vec4f, mm: vec4f, vt: vec3f, mpu: vec2f, mdet: f32) -> Surf {
   let t4 = VC.a * 255.0 / 64.0 + 0.002;
   let typ = floor(t4);
   let vr = fract(t4) * 4.0;
@@ -72,8 +72,8 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let hasM = md.a > 0.5;
   var mcol = base;
   if (hasM) {
-    let ratio = clamp(md.rgb / max(mm.rgb, vec3f(1e-3)), vec3f(0.0), vec3f(3.0));
-    mcol = select(base * ratio, md.rgb * clamp(mix(vec3f(1.0), base / max(mm.rgb, vec3f(1e-3)), 0.3), vec3f(0.6), vec3f(1.6)), mm.a > 0.5);
+    let ratio = mix(vec3f(1.0), clamp(md.rgb / max(mm.rgb, vec3f(1e-3)), vec3f(0.0), vec3f(3.0)), mdet);
+    mcol = select(base * ratio, md.rgb * clamp(mix(vec3f(1.0), base / max(mm.rgb, vec3f(1e-3)), 0.75), vec3f(0.35), vec3f(1.6)), mm.a > 0.5);
   }
   let isRoof = typ > 2.5;
   let isPlain = typ > 1.5 && !isRoof;
@@ -200,7 +200,23 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   } else {
     frameC = select(vec3f(0.5, 0.51, 0.52), vec3f(0.07, 0.065, 0.06), rnd < 0.5);
     if (style < 0.5) { x0 = 0.0; x1 = 1.0; y0 = 0.4; y1 = 0.8; nm = 3.0; }
-    else if (style < 1.5) { x0 = 0.22; x1 = 0.78; y0 = 0.32; y1 = 0.8; nm = 2.0; }
+    else if (style < 1.5) {
+      x0 = 0.22; x1 = 0.78; y0 = 0.32; y1 = 0.8; nm = 2.0;
+      // punched masonry: most street floors are shops (wide glazing, a sign band above); upper windows get a
+      // stone sill and lintel
+      if (cell.y < 0.5 && rnd > 0.25) {
+        x0 = 0.04; x1 = 0.96; y0 = 0.08; y1 = 0.7; nm = 3.0;
+        let band = smoothstep(0.74 - w.y, 0.74 + w.y, f.y) * (1.0 - smoothstep(0.92 - w.y, 0.92 + w.y, f.y));
+        let sc = fract(rw * 13.7 + rnd);
+        let signC = select(select(vec3f(0.06, 0.06, 0.07), vec3f(0.35, 0.06, 0.05), sc < 0.3), vec3f(0.05, 0.16, 0.10), sc > 0.8);
+        col = mix(col, signC, band);
+      } else {
+        let sx = smoothstep(x0 - 0.04 - w.x, x0 - 0.04 + w.x, f.x) * (1.0 - smoothstep(x1 + 0.04 - w.x, x1 + 0.04 + w.x, f.x));
+        let lin_ = smoothstep(y1 + 0.02 - w.y, y1 + 0.02 + w.y, f.y) * (1.0 - smoothstep(y1 + 0.09 - w.y, y1 + 0.09 + w.y, f.y));
+        let sil = smoothstep(y0 - 0.07 - w.y, y0 - 0.07 + w.y, f.y) * (1.0 - smoothstep(y0 - 0.025 - w.y, y0 - 0.025 + w.y, f.y));
+        col = mix(col, vec3f(0.66, 0.63, 0.57) * (0.9 + 0.2 * rnd), sx * max(lin_, sil) * fade);
+      }
+    }
     else if (style < 2.5) { x0 = 0.06; x1 = 0.94; y0 = 0.12; y1 = 0.92; nm = 2.0; }
     else if (rnd < 0.3) {   // retail strip: storefront glazing on ground-floor bays
       if (UV.y < 1.0 && rw < 0.75) { x0 = 0.03; x1 = 0.97; y0 = 0.06; y1 = 0.82; nm = 3.0; }
@@ -251,6 +267,13 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   if (isHouse) {
     let my = abs((f.y - y0) / max(y1 - y0, 1e-3) - 0.5);
     mull = max(mull, (1.0 - smoothstep(0.0, 0.02 + w.y * 2.0, my)) * win);
+    // colonial grilles (six over six) on ~40% of houses: thirds across, halves of each sash
+    if (fract(rnd * 3.7) < 0.4) {
+      let gx = fract((f.x - x0) / max(x1 - x0, 1e-3) * 3.0);
+      let gy = fract(((f.y - y0) / max(y1 - y0, 1e-3)) * 4.0);
+      let g = max(1.0 - smoothstep(0.0, 0.035 + w.x * 6.0, min(gx, 1.0 - gx)), 1.0 - smoothstep(0.0, 0.03 + w.y * 8.0, min(gy, 1.0 - gy)));
+      mull = max(mull, g * win * fade * 0.85);
+    }
   }
   // recess: the glass sits `dep` behind the wall face, so at an angle one jamb and the head show (parallax)
   let dep = select(0.18, 0.09, isHouse);
@@ -260,13 +283,19 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let gY = smoothstep(y0 - w.y, y0 + w.y, gf.y) * (1.0 - smoothstep(y1 - w.y, y1 + w.y, gf.y));
   let reveal = win * (1.0 - gX * gY);
   let inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
-  var skyR = vec3f(0.36, 0.42, 0.5);
-  if (!isHouse) { skyR = select(vec3f(0.3, 0.34, 0.36), vec3f(0.24, 0.3, 0.36), rnd < 0.5); }
+  // house glass reads dark from the street (dim rooms behind, a soft sky reflection), not pale blue
+  var skyR = vec3f(0.2, 0.23, 0.27);
+  if (!isHouse) {
+    // commercial glazing is tinted: grey, blue-green, bronze or silver-reflective, per building
+    let g = fract(rnd * 7.31);
+    skyR = select(select(select(vec3f(0.20, 0.23, 0.25), vec3f(0.14, 0.20, 0.21), g < 0.55), vec3f(0.22, 0.18, 0.14), g < 0.25), vec3f(0.42, 0.45, 0.48), g > 0.85);
+    if (style > 1.5 && style < 2.5) { skyR *= 0.8; }
+  }
   let refl = saturate(0.22 + 0.7 * Fres * Fres + 0.15 * fract(rw * 9.1));
   var glass = mix(inside, skyR, refl);
   let relY = (f.y - y0) / max(y1 - y0, 1e-3);
   let blindLvl = fract(rw * 5.3);
-  if (rw > 0.45 && relY > 1.0 - blindLvl) { glass = mix(glass, vec3f(0.62, 0.6, 0.55), 0.55); }
+  if (rw > 0.6 && relY > 1.0 - blindLvl * 0.7) { glass = mix(glass, vec3f(0.55, 0.53, 0.48), 0.45); }
   col = mix(col, frameC, frm);
   col = mix(col, vec3f(0.62, 0.61, 0.58), sill * 0.8);
   // the head shades the top of the glass
@@ -304,7 +333,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let muv = vec2f(dot(i.world, tt) / mA.x, -dot(i.world, bb) / mA.y);
   let mtc = textureSample(matC, matSmp, muv, i32(li));
   let mtn = textureSample(matN, matSmp, muv, i32(li));
-  let nxy = mtn.xy * 2.0 - 1.0;
+  let nxy = (mtn.xy * 2.0 - 1.0) * mA.w;
   let nP = normalize(tt * nxy.x + bb * nxy.y + n * sqrt(saturate(1.0 - dot(nxy, nxy))));
   let hasMat = mid >= 1.0;
   // draped roof (style 2/3): the ortho's own roof where the tile has one resident; sRGB like the vertex colour
@@ -320,11 +349,33 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   }
   let vt = vec3f(dot(V, tt), dot(V, bb), dot(V, n));
   let mpu = vec2f(fwidth(dot(i.world, tt)) / max(wUV.x, 1e-6), fwidth(i.world.z) / max(wUV.y, 1e-6));
-  let s0 = facade(i.uv, vc, dist * 100.0, fres, n.z, wUV, vec4f(mtc.rgb, select(0.0, 1.0, hasMat)), vec4f(mB.rgb, mA.z), vt, mpu);
+  let s0 = facade(i.uv, vc, dist * 100.0, fres, n.z, wUV, vec4f(mtc.rgb, select(0.0, 1.0, hasMat)), vec4f(mB.rgb, mA.z), vt, mpu, mA.w);
   var s = s0;
   if (hasMat) {
     s.rough = mix(mtn.z, s0.rough, s0.gl);
     n = normalize(mix(nP, n, s0.gl));
+    // weathering in world metres (WORKPLAN 5B.4): u along the eave / wall, v up the slope / wall
+    let wu = dot(i.world, tt);
+    let wv = dot(i.world, bb);
+    let rr = fract(vc.a * 255.0 / 16.0);              // per-building random (low bits of alpha)
+    let fadeW = saturate(1.0 - (dist - 150.0) / 900.0);
+    if (floor(t4) > 2.5 && n.z < 0.97 && n.z > 0.25 && li == 9u) {
+      // asphalt shingles: dark algae streaks running down the slope (Gloeocapsa, common on Mid-Atlantic roofs,
+      // worst on north faces), and the whole field patchy from uneven granule loss
+      let north = saturate(0.35 + 0.65 * dot(normalize(n.xy), vec2f(0.0, 1.0)));
+      let st = smoothstep(0.45, 0.75, vn(vec2f(wu * 0.9 + rr * 50.0, wv * 0.06))) * smoothstep(0.2, 0.6, vn(vec2f(wu * 0.15, rr * 9.0)));
+      s.col *= 1.0 - 0.38 * st * north * step(0.35, rr) * fadeW;
+      s.col *= 0.92 + 0.16 * vn(vec2f(wu, wv) * 0.35 + rr * 17.0);
+    } else if (floor(t4) > 2.5 && n.z >= 0.97) {
+      // flat roofs: ponding stains and patched membrane
+      let pond = smoothstep(0.6, 0.8, vn(i.world.xy * 0.12 + rr * 31.0));
+      s.col *= 1.0 - 0.18 * pond;
+      s.col *= 0.9 + 0.2 * vn(i.world.xy * 0.5 + rr * 7.0);
+    } else if (floor(t4) < 2.5 && s0.gl < 0.5 && (li == 1u || li == 2u || li == 7u || li == 5u)) {
+      // masonry: soot and rain grime gathering in vertical runs and toward the base
+      let run = smoothstep(0.5, 0.9, vn(vec2f(wu * 0.6 + rr * 40.0, wv * 0.04)));
+      s.col *= 1.0 - (0.14 * run + 0.1 * (1.0 - smoothstep(0.0, 4.0, i.uv.y * 3.0))) * fadeW;
+    }
   }
   let sh = shadowAt(i.world, n);
   // Walls see half the ground: sunlit ground (albedo ~0.18) bounces E*sin(sun)*0.18 back up, and half the
@@ -339,7 +390,9 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     ao = select(0.45 + 0.55 * smoothstep(0.0, 10.0, i.uv.y), 0.7 + 0.3 * smoothstep(0.0, 0.6, i.uv.y), typW < 0.5);
   }
   let bounce = (s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
-             + s.col * atmo.skyAmbient.rgb * 0.5 * vert) * ao;
+             // the extra fill is light from the surroundings (other walls, trees, pavement), neutral rather than
+             // a second helping of blue sky: shaded walls read grey-warm in the street photos, not blue
+             + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.5 * vert) * ao;
   let lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
   return vec4f(lit + bounce, 1.0);
 }

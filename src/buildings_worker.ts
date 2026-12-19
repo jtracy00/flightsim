@@ -298,12 +298,44 @@ function wallMaterial(R: () => number, t: number, floors: number, area: number, 
     if (t === CHURCH) return pick(R, [[M.BRICK_RED, 55], [M.ASHLAR, 25], [M.VINYL, 20]]);
     return pick(R, [[M.BRICK_RED, 35], [M.PRECAST, 25], [M.STUCCO, 20], [M.BRICK_BUFF, 20]]);
   }
-  // dense urban (Manhattan, Brooklyn and Jersey City waterfronts)
-  if (t === TOWER || floors >= 20) return pick(R, [[M.PRECAST, 40], [M.ASHLAR, 35], [M.BRICK_BUFF, 15], [M.METAL_PANEL, 10]]);
-  if (t === MIDRISE || floors >= 6) return pick(R, [[M.BRICK_BUFF, 24], [M.BRICK_RED, 22], [M.ASHLAR, 24], [M.PRECAST, 22], [M.STUCCO, 8]]);
-  if (t === ROWHOUSE || t === HOUSE) return pick(R, [[M.BRICK_RED, 40], [M.ASHLAR, 30], [M.STUCCO, 12], [M.VINYL, 18]]);
-  if (t === CHURCH) return pick(R, [[M.ASHLAR, 60], [M.BRICK_RED, 40]]);
-  return pick(R, [[M.BRICK_RED, 25], [M.STUCCO, 25], [M.PRECAST, 20], [M.CMU, 15], [M.BRICK_BUFF, 15]]);
+  return M.BRICK_RED;
+}
+/** Dense-urban facades as a whole: material, window style (meshes.wgsl: 0 ribbon, 1 punched, 2 curtain wall)
+ * and colour together, since a glass tower and a limestone one differ in all three. Lower Manhattan towers are
+ * mostly glass curtain walls and pale stone, the pre-war midrises brick and stone, Brooklyn's rows brick and
+ * brownstone (WORKPLAN 5B.4; shares to be calibrated against the reference census). */
+const CURTAIN = [[0.16, 0.18, 0.20], [0.30, 0.32, 0.34], [0.22, 0.20, 0.17], [0.48, 0.50, 0.52], [0.10, 0.10, 0.11]];
+const LIMESTONE = [[0.78, 0.74, 0.66], [0.72, 0.69, 0.62], [0.60, 0.58, 0.55], [0.82, 0.80, 0.74]];
+// NYC brick reads dark red-brown to purple-brown in the references, rarely orange
+const RED_BRICK = [[0.42, 0.24, 0.19], [0.36, 0.21, 0.18], [0.48, 0.28, 0.21], [0.33, 0.22, 0.20], [0.52, 0.33, 0.25]];
+// Mid-Atlantic house brick: muted red to red-brown, some with a darker blend
+const MD_BRICK = [[0.42, 0.20, 0.17], [0.38, 0.19, 0.17], [0.46, 0.24, 0.20], [0.36, 0.20, 0.18], [0.50, 0.28, 0.24]];
+const BUFF_BRICK = [[0.74, 0.66, 0.54], [0.80, 0.77, 0.70], [0.66, 0.56, 0.44]];
+const BROWNSTONE = [[0.42, 0.31, 0.25], [0.48, 0.36, 0.29]];
+const PAINT = [[0.80, 0.78, 0.72], [0.70, 0.62, 0.50], [0.60, 0.64, 0.66], [0.74, 0.52, 0.40]];
+interface Facade { m: number; style: number; col: number[] }
+function denseFacade(R: () => number, t: number, floors: number): Facade {
+  const of = (m: number, style: number, pal: number[][]) => ({ m, style, col: pal[Math.floor(R() * pal.length)] });
+  const k = R() * 100;
+  if (t === TOWER || floors >= 20) {
+    if (k < 52) return of(M.METAL_PANEL, 2, CURTAIN);
+    if (k < 80) return of(M.ASHLAR, 1, LIMESTONE);
+    if (k < 92) return of(M.PRECAST, 0, LIMESTONE);
+    return of(M.BRICK_BUFF, 1, BUFF_BRICK);
+  }
+  if (t === MIDRISE || floors >= 6) {
+    if (k < 28) return of(M.BRICK_RED, 1, RED_BRICK);
+    if (k < 42) return of(M.BRICK_BUFF, 1, BUFF_BRICK);
+    if (k < 64) return of(M.ASHLAR, 1, LIMESTONE);
+    if (k < 78) return of(M.PRECAST, 0, LIMESTONE);
+    if (k < 90) return of(M.METAL_PANEL, 2, CURTAIN);
+    return of(M.STUCCO, 1, PAINT);
+  }
+  if (t === CHURCH) return k < 60 ? of(M.ASHLAR, 1, LIMESTONE) : of(M.BRICK_RED, 1, RED_BRICK);
+  if (k < 45) return of(M.BRICK_RED, 1, RED_BRICK);
+  if (k < 68) return of(M.ASHLAR, 1, BROWNSTONE);
+  if (k < 84) return of(M.STUCCO, 1, PAINT);
+  return of(M.VINYL, 1, PAINT);
 }
 /** roof material: pitched houses are asphalt shingle (Mid-Atlantic), flat roofs membrane or gravel ballast */
 function roofMaterial(R: () => number, t: number, f: number, area: number): number {
@@ -411,9 +443,21 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   else if (t === OFFICE) { sw = surf(T_COMMERCIAL, R() < 0.5 ? 0 : 2, rnd); }
   else if (t === SHOP || t === WAREHOUSE) { sw = surf(T_COMMERCIAL, 3, rnd); }
   else if (t === HANGAR) { pal = METAL; sw = surf(T_PLAIN, 3, rnd); }
-  const wb = pal[Math.floor(R() * pal.length)], jit = 0.93 + 0.12 * R();
+  let wb = pal[Math.floor(R() * pal.length)];
+  const jit = 0.93 + 0.12 * R();
   const floorM = FLOOR_BY_TYPE[t] ?? 3.1;
-  const wm = wallMaterial(R, t, Math.round(r.e / floorM), area, !!cfg.dense);
+  let wm: number;
+  if (cfg.dense && t !== HANGAR && t !== WAREHOUSE && t !== SHOP && t !== OFFICE) {
+    const fa = denseFacade(R, t, Math.round(r.e / floorM));
+    wm = fa.m; wb = fa.col;
+    if (t !== HOUSE) sw = surf(T_COMMERCIAL, fa.style, rnd);
+  } else {
+    wm = wallMaterial(R, t, Math.round(r.e / floorM), area, !!cfg.dense);
+    // masonry carries its own colour (the shader steers the scan's albedo toward it): a painted-siding palette
+    // pick on a brick wall gave orange-cream brick
+    const mp = wm === M.BRICK_RED ? MD_BRICK : wm === M.BRICK_BUFF ? BUFF_BRICK : wm === M.ASHLAR ? LIMESTONE : null;
+    if (mp) wb = mp[Math.floor(R() * mp.length)];
+  }
   const wall = withMat(wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit))), wm);
   const plain = surf(T_PLAIN, house ? 0 : 1, rnd);
   const meas = [r.c[0] / 255, r.c[1] / 255, r.c[2] / 255];
@@ -456,6 +500,26 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
             [[0, 0], [1, 0], [1, 1], [0, 1]], [...wall, surf(T_PLAIN, 3)]);
         }
       }
+    }
+    // cornices on masonry midrises, rows, churches and stone towers: a stepped band projecting 0.45 m at the top
+    // of the parapet, stone-coloured or painted sheet metal (WORKPLAN 5B.4 depth; NYC street references)
+    const masonry = wm !== M.METAL_PANEL && wm !== M.VINYL && wm !== M.CMU && wm !== M.CORRUGATED;
+    if (!house && area > 60 && masonry && (t === MIDRISE || t === ROWHOUSE || t === CHURCH || (t === TOWER && wm === M.ASHLAR)) && R() < 0.8) {
+      const top = eave + (t === TOWER ? 1.2 : 0.9);
+      const k = R();
+      const cc = k < 0.45 ? [0.74, 0.70, 0.62] : k < 0.75 ? [0.16, 0.17, 0.16] : wb.map((x) => x * 1.08);
+      const cs = [...cc, surf(T_PLAIN, 3)];
+      const band = (d: number, z0: number, z1: number) => {
+        const off = inset(outer, -d);
+        B.walls(off, z0, z1, cc, surf(T_PLAIN, 3), 1);
+        for (let q = 0; q < outer.length; q++) {
+          const a = outer[q], b = outer[(q + 1) % outer.length], bo = off[(q + 1) % outer.length], ao = off[q];
+          B.quad([[a[0], a[1], z0], [b[0], b[1], z0], [bo[0], bo[1], z0], [ao[0], ao[1], z0]], [0, 0, -1], [[0, 0], [1, 0], [1, 1], [0, 1]], cs);
+          B.quad([[a[0], a[1], z1], [b[0], b[1], z1], [bo[0], bo[1], z1], [ao[0], ao[1], z1]], [0, 0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], cs);
+        }
+      };
+      band(0.45, top - 0.55, top + 0.05);
+      band(0.2, top - 0.85, top - 0.55);
     }
     rooftop(B, r, eave, R, draped);
     return;
