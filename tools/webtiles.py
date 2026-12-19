@@ -464,8 +464,11 @@ def colour_insets(w: dict, out: Path, index: dict, hz: dict):
 TILE_THREADS = 8
 
 
-def tiles(w: dict, only: str | None = None, slug: str | None = None):
-    """Bake the cached rings into regions/<slug>/ (default: the world name); see the module docstring."""
+def tiles(w: dict, only: str | None = None, slug: str | None = None, keep: dict | None = None):
+    """Bake the cached rings into regions/<slug>/ (default: the world name); see the module docstring.
+    keep: {level: {"i_j", ...}} tiles another stage owns (the region's imagery at levels 5-9): not written, and
+    the existing colour and mask index is kept and added to instead of replaced (WORKPLAN 11.0: the surroundings'
+    colour is baked after the imagery, once the slow 40 m ring has arrived)."""
     slug = slug or w["name"]
     import region
     out = region.region_dir(slug)
@@ -474,13 +477,15 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
     hz = haze_field(w)
     hs, ho = w.get("height_scale", 1 / 32), w.get("height_offset", 32768)
     if only:   # re-bake one kind: keep the other kind's index entries
-        index = region.index(region.load(slug))
-        index[only] = {}
-        if only == "colour":
-            index["mask"] = {}
+        index = region.index(region.load_or_new(slug))
+        if not keep:
+            index[only] = {}
+            if only == "colour":
+                index["mask"] = {}
     for kind, rings in (("height", w["height"]), ("colour", w["colour"])):
         if only and kind != only:
             continue
+        index.setdefault(kind, {})
         # coarse rings first; finer rings overwrite tiles they fully contain
         for ring, half, _ in sorted(rings, key=lambda t: -t[1]):
             if not (cache_dir(w) / f"{kind}_{ring}.json").exists():
@@ -529,7 +534,8 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
                     return f"{i}_{j}", 1, m
 
                 # tiles side by side (WORKPLAN 11.0): gzip, AVIF and WebP encoders and most NumPy work release the GIL
-                jobs = [(i, j) for j in range(lo, hi) for i in range(lo, hi)]
+                skip = (keep or {}).get(str(L), set())
+                jobs = [(i, j) for j in range(lo, hi) for i in range(lo, hi) if f"{i}_{j}" not in skip]
                 with ThreadPoolExecutor(TILE_THREADS) as ex:
                     for key, val, m in ex.map(one, jobs):
                         lv[key] = val
@@ -538,15 +544,17 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None):
                                 index.setdefault("mask", {}).setdefault(L2, {}).update(tt)
                 count = len(jobs)
                 print(f"{kind} {ring}: level {L} ({r} m) {count} tiles", flush=True)
-    if only in (None, "colour"):
+    if only in (None, "colour") and not keep:
         colour_insets(w, out, index, hz)
     # grid and tile indexes go into the region manifest (tools/region.py); seal it after the other build steps
     region.set_fields(slug, name=w["name"], title=w["title"], epsg=w["epsg"], centre_utm=list(w["centre"]),
                       lonlat=list(w["lonlat"]), root=ROOT, cells=CELLS, height_coding="rowdelta-u16-gzip",
                       colour_calibration="dark-object-subtraction", height_scale=hs, height_offset=ho)
     levels = lambda k: sorted(int(x) for x in index.get(k, {}))
-    region.update_layer(slug, "height", levels=levels("height"), tiles=index["height"])
-    region.update_layer(slug, "colour", levels=levels("colour"), tiles=index["colour"])
+    if index.get("height"):
+        region.update_layer(slug, "height", levels=levels("height"), tiles=index["height"])
+    if index.get("colour"):
+        region.update_layer(slug, "colour", levels=levels("colour"), tiles=index["colour"])
     if index.get("mask"):
         region.update_layer(slug, "mask", levels=levels("mask"), channels=["asphalt", "concrete", "grass", "forest_floor"], tiles=index["mask"])
     region.add_source(slug, {"name": "USGS 3DEP elevation", "url": ELEV.rsplit("/", 1)[0], "licence": "public domain (USGS)",

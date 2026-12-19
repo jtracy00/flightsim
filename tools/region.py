@@ -413,6 +413,11 @@ def main() -> None:
     b.add_argument("slug")
     b.add_argument("--stages", default="", help="comma list to run only some stages (see tools/rb/build.py)")
     b.add_argument("--force", default="", help="comma list of stages to redo even if done")
+    b.add_argument("--area", default="", help="x,y,r (metres from the centre) or r: re-run the --stages/--force stages "
+                   "only for tiles touching that circle (look-dev, WORKPLAN 11.5)")
+    b.add_argument("--centre-first", choices=("auto", "on", "off"), default="auto", help="make the hero radius flyable "
+                   "before the rest (auto: regions wider than the hero radius + 1.5 km; WORKPLAN 11.1)")
+    b.add_argument("--stale", action="store_true", help="also re-run stages whose code changed or whose inputs were rebuilt")
     tm = sub.add_parser("timings", help="per-stage time, CPU, bytes and budget of the last build (11.0)")
     tm.add_argument("slug")
     va = sub.add_parser("validate", help="check a built region against independent data (tools/rb/validate.py)")
@@ -439,7 +444,12 @@ def main() -> None:
         return
     if a.cmd == "build":
         from rb import build as rbbuild
-        rbbuild.build(rbspec.load(a.slug), [x for x in a.stages.split(",") if x], [x for x in a.force.split(",") if x])
+        area = None
+        if a.area:
+            v = [float(x) for x in a.area.split(",")]
+            area = (0.0, 0.0, v[0]) if len(v) == 1 else tuple(v)
+        rbbuild.build(rbspec.load(a.slug), [x for x in a.stages.split(",") if x], [x for x in a.force.split(",") if x],
+                      area, a.stale, {"auto": None, "on": True, "off": False}[a.centre_first])
         return
     if a.cmd == "mask-pyramid":
         sys.path.insert(0, str(Path(__file__).resolve().parent))

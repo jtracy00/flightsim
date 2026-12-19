@@ -98,6 +98,28 @@ class Region:
         hi = int(math.ceil((ROOT / 2 + self.half + margin) / S - 1e-9))
         return [(i, j) for j in range(lo, hi) for i in range(lo, hi)]
 
+    def area(self) -> tuple[float, float, float] | None:
+        """The --area of this build (x, y, radius in metres from the centre), or None for the whole region."""
+        a = self.extra.get("area")
+        return tuple(a) if a else None
+
+    def area_tiles(self, L: int) -> list[tuple[int, int]]:
+        """Tiles of level L inside the baked square that touch the --area circle (all of them without --area)."""
+        tl = self.tiles(L)
+        a = self.area()
+        if not a:
+            return tl
+        ax, ay, ar = a
+        S = ROOT / 2 ** L
+        out = []
+        for i, j in tl:
+            x0, y0 = -ROOT / 2 + i * S, -ROOT / 2 + j * S
+            dx = max(x0 - ax, 0.0, ax - (x0 + S))
+            dy = max(y0 - ay, 0.0, ay - (y0 + S))
+            if dx * dx + dy * dy <= ar * ar:
+                out.append((i, j))
+        return out
+
     def world(self) -> dict:
         """The dict tools/webtiles.py and the other world-based tools take (rings = the surroundings)."""
         return {"name": self.slug, "title": self.title, "lonlat": (self.lon, self.lat), "epsg": self.epsg,

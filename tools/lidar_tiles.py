@@ -461,7 +461,10 @@ def main():
     if a.share_only:
         return
     index, shapely = ept_index(w)
-    keys = a.only.split(",") if a.only else sorted(land_tiles(w))
+    keys = [k for k in a.only.split(",") if k != "none"] if a.only else sorted(land_tiles(w))
+    if a.only and keys:                           # an --area run (11.5): its land tiles only
+        land = land_tiles(w)
+        keys = [k for k in keys if k in land]
     cx, cy = w["centre"]
     S = ROOT / 2 ** L
     laz = laz_index(w) if a.laz else []

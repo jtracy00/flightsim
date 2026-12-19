@@ -537,7 +537,7 @@ def main() -> None:
         print(json.dumps(score(a.slug), indent=1))
         return
     lid = _fsp.CACHE / a.slug / "lidar"
-    keys = a.only.split(",") if a.only else sorted(f.name[:-8] for f in lid.glob("*_chm.tif"))
+    keys = [k for k in a.only.split(",") if k != "none"] if a.only else sorted(f.name[:-8] for f in lid.glob("*_chm.tif"))
     t0, total = time.time(), 0
     counts = {}
     with ProcessPoolExecutor(a.jobs) as ex:
@@ -545,8 +545,12 @@ def main() -> None:
             total += n
             counts[k] = n
             print(f"  {k}: {n} trees ({dt:.0f} s)", flush=True)
-    if not a.only and a.variant == DEFAULT:             # partial runs and variants leave the manifest alone
+    if a.variant == DEFAULT:                            # variants leave the manifest alone
         import region
+        if a.only:                                      # a partial run (--area, 11.5): merge into the index
+            old = region.load_or_new(a.slug).get("layers", {}).get("trees", {}).get("tiles", {})
+            counts = {**old, **counts}
+            total = sum(counts.values())
         tiles = {k: v for k, v in sorted(counts.items()) if v}
         for k, v in counts.items():
             if not v:

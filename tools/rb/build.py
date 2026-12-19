@@ -106,35 +106,47 @@ def st_fetch_imagery(r: Region) -> dict:
     return {"primary_year": sel["primary"], "gsd_m": sel["gsd_m"], "quads": len(sel["quads"]), "cover": sel["cover"], **res}
 
 
+def _colour_ring(r: Region, ring: str, half: float, res: float) -> dict:
+    if res <= 10:                              # the ring next to the region: the region's own flights (2.11)
+        sel_p = discover.builds_dir(r.slug) / "imagery_selection.json"
+        primary = json.loads(sel_p.read_text()).get("primary") if sel_p.exists() else None
+        try:
+            return surround.fetch_ring_pc(r, ring, half, res, primary)
+        except Exception as e:  # noqa: BLE001
+            print(f"colour {ring}: Planetary Computer failed ({e}); USGS service instead", flush=True)
+            for f in (surround.cache_dir(r.slug) / f"colour_{ring}.raw",):
+                f.unlink(missing_ok=True)
+    return surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
+
+
 def st_fetch_surroundings(r: Region) -> dict:
-    """Colour rings side by side: the 10 m ring from Planetary Computer (the region's own flights, 2.11), the 40 m
-    ring from the USGS service; pixels of the 10 m ring no NAIP quad covers then take the 40 m ring (11.0)."""
-    from concurrent.futures import ThreadPoolExecutor
-    out = {}
-    sel_p = discover.builds_dir(r.slug) / "imagery_selection.json"
-    primary = json.loads(sel_p.read_text()).get("primary") if sel_p.exists() else None
-    rings = sorted(r.world()["colour"], key=lambda x: x[2])
+    """The 10 m colour ring, from Planetary Computer (the region's own flights, 2.11): needed by the haze
+    calibration and the imagery bake's edge blend."""
+    return {ring: _colour_ring(r, ring, half, res) for ring, half, res in r.world()["colour"] if res <= 10}
 
-    def one(ring, half, res):
-        if res <= 10:                          # the ring next to the region: the region's own flights (2.11)
-            try:
-                return surround.fetch_ring_pc(r, ring, half, res, primary)
-            except Exception as e:  # noqa: BLE001
-                print(f"colour {ring}: Planetary Computer failed ({e}); USGS service instead", flush=True)
-                for f in (surround.cache_dir(r.slug) / f"colour_{ring}.raw",):
-                    f.unlink(missing_ok=True)
-        return surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
 
-    with ThreadPoolExecutor(len(rings)) as ex:
-        futs = {ring: ex.submit(one, ring, half, res) for ring, half, res in rings}
-        for k, f in futs.items():
-            out[k] = f.result()
+def st_fetch_far(r: Region) -> dict:
+    """The 40 m colour ring (USGS service, ~200 s whatever the region's size: the server answers a few requests
+    at a time). Runs in the background from the start of the build; only bake_surroundings waits for it (11.0)."""
+    return {ring: _colour_ring(r, ring, half, res) for ring, half, res in r.world()["colour"] if res > 10}
+
+
+def st_bake_surroundings(r: Region) -> dict:
+    """The surroundings' colour tiles (10 m and 40 m rings), around the region's own imagery: pixels of the 10 m
+    ring no NAIP quad covers take the 40 m ring first. Levels 5-9 over the region square are the imagery stage's
+    composite and are left alone."""
+    import webtiles
+    t = time.time()
+    rings = r.world()["colour"]
     fine = [ring for ring, _, res in rings if res <= 10]
     coarse = [ring for ring, _, res in rings if res > 10]
     for ring in fine:
-        if out[ring].get("source", "").startswith("planetary") and coarse:
-            out[ring] = surround.fill_gaps(r.slug, ring, coarse[0])
-    return out
+        meta = json.loads((surround.cache_dir(r.slug) / f"colour_{ring}.json").read_text())
+        if meta.get("source", "").startswith("planetary") and coarse:
+            surround.fill_gaps(r.slug, ring, coarse[0])
+    keep = {str(L): {f"{i}_{j}" for i, j in r.tiles(L)} for L in range(5, imagery.BLOCK_L)}
+    webtiles.tiles(world(r), only="colour", slug=r.slug, keep=keep)
+    return {"seconds": round(time.time() - t)}
 
 
 def imagery_analysis(r: Region, sel: dict) -> dict:
@@ -210,11 +222,9 @@ def st_bake_terrain(r: Region) -> dict:
     t = time.time()
     haze = calibrate_haze(r)                # before any colour tile is written (surroundings included)
     ring = elevation.bake_ring(r)
-    # after the imagery bake, re-bake heights only: the colour index and the region's levels 5-9 are the imagery
-    # stage's (a full re-run here would replace them with the surroundings' tiles)
-    only = "height" if load_state(r.slug).get("bake_imagery", {}).get("done") else None
-    webtiles.tiles(world(r), only=only, slug=r.slug)
-    return {"region_ring": ring, "haze": haze, "heights_only": bool(only), "seconds": round(time.time() - t)}
+    # heights only: the surroundings' colour is bake_surroundings' (after the imagery, once the 40 m ring is in)
+    webtiles.tiles(world(r), only="height", slug=r.slug)
+    return {"region_ring": ring, "haze": haze, "seconds": round(time.time() - t)}
 
 
 def reindex_imagery(r: Region) -> dict:
@@ -310,16 +320,18 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
              "dem": {**json.loads((surround.cache_dir(r.slug) / "height_region.json").read_text()),
                      "path": str(surround.cache_dir(r.slug) / "height_region.raw")}}
     BL = imagery.BLOCK_L
-    blocks = r.tiles(BL)
+    every = r.tiles(BL)
+    blocks = r.area_tiles(BL)                                  # --area: only blocks touching it (11.5)
     nb = int(round(2 * r.half / (ROOT / 2 ** BL / 256)))      # the region at the block level's spacing (2.5 m)
-    coarse = np.zeros((nb, nb, 4), np.uint8)
-    lo = min(i for i, _ in blocks)
-    hi_j = max(j for _, j in blocks)
+    d = surround.cache_dir(r.slug)
+    partial = len(blocks) < len(every) and (d / "colour_region_2m5.npy").exists() and (d / "colour_region.json").exists()
+    coarse = np.load(d / "colour_region_2m5.npy") if partial else np.zeros((nb, nb, 4), np.uint8)
+    lo = min(i for i, _ in every)
+    hi_j = max(j for _, j in every)
     index = {"colour": {}, "mask": {}}
     cov = []
     n11 = int(round(2 * r.half / 1.25))
-    d = surround.cache_dir(r.slug)
-    ring11 = np.memmap(d / "colour_region.raw", dtype=np.uint8, mode="w+", shape=(n11, n11, 4))
+    ring11 = np.memmap(d / "colour_region.raw", dtype=np.uint8, mode="r+" if partial else "w+", shape=(n11, n11, 4))
     ctx = mp.get_context("spawn")
     with ctx.Pool(jobs, initializer=imagery._init_worker, initargs=(state,)) as pool:
         for k, ((i9, j9), idx, px, c, px11) in enumerate(pool.imap_unordered(imagery._bake_block, blocks, chunksize=1)):
@@ -349,7 +361,7 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
         extra = {"channels": ["asphalt", "concrete", "grass", "forest_floor"]} if name == "mask" else {}
         reg.update_layer(r.slug, name, levels=sorted(int(x) for x in tiles), tiles=tiles, **extra)
     mask_pyramid(r.slug)
-    return {"blocks": len(blocks), "naip_cover_in_blocks": round(float(np.mean(cov)), 4), "gains": {k: an[k] for k in ("pairs", "overlap_log_diff_before", "overlap_log_diff_after")},
+    return {"blocks": len(blocks), **({"area": list(r.area())} if r.area() else {}), "naip_cover_in_blocks": round(float(np.mean(cov)), 4), "gains": {k: an[k] for k in ("pairs", "overlap_log_diff_before", "overlap_log_diff_after")},
             "seconds": round(time.time() - t)}
 
 
@@ -400,7 +412,8 @@ def composite_coarse(r: Region, coarse: np.ndarray, spacing: float, hz: dict) ->
 
 
 STAGES = [("plan", st_plan), ("fetch_elevation", st_fetch_elevation), ("fetch_imagery", st_fetch_imagery),
-          ("fetch_surroundings", st_fetch_surroundings), ("bake_terrain", st_bake_terrain), ("bake_imagery", st_bake_imagery)]
+          ("fetch_surroundings", st_fetch_surroundings), ("fetch_far", st_fetch_far), ("bake_terrain", st_bake_terrain),
+          ("bake_imagery", st_bake_imagery), ("bake_surroundings", st_bake_surroundings)]
 
 
 def extra_stages():
@@ -411,8 +424,59 @@ def extra_stages():
 # Build order. Roads and airfields need only the plan: they go before the imagery bake (its water veto reads the
 # roads, 5B.5) and the buildings (street fronts and road masks). They used to run after both, so a cold build
 # made different buildings and water than a rebuild (found comparing builds, WORKPLAN 11.0).
-ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "bake_terrain", "roads", "airfields",
-         "bake_imagery", "lidar", "veg", "buildings", "forest_type", "trees", "finalize"]
+ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "fetch_far", "bake_terrain", "roads",
+         "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "finalize"]
+BACKGROUND = {"fetch_far": "bake_surroundings"}   # started with the fetches, joined before this stage
+
+
+# Code each stage runs (tools/...), for its stamp: a stage whose code changed since it last ran is stale (11.5).
+CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/elevation.py"],
+        "fetch_imagery": ["rb/imagery.py"], "fetch_surroundings": ["rb/surround.py"], "fetch_far": ["rb/surround.py"],
+        "bake_surroundings": ["webtiles.py", "rb/surround.py"],
+        "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
+        "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
+        "buildings": ["buildings_tiles.py", "bldg.py"], "forest_type": ["rb/forest_type.py"],
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "finalize": ["region.py"]}
+# Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
+DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
+        "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
+        "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
+        "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"]}
+
+
+def stamp(name: str) -> str:
+    """sha256 (12 hex) of the stage's code files; the shared stage runner (build.py) is left out on purpose."""
+    import hashlib
+    h = hashlib.sha256()
+    for f in CODE.get(name, []):
+        h.update((ROOT_DIR / "tools" / f).read_bytes())
+    return h.hexdigest()[:12]
+
+
+def stale(slug: str) -> dict[str, str]:
+    """Finished stages that need re-running, with the reason: their code changed, or a stage they read from ran
+    after them. Stages recorded before stamps existed are only judged by the second rule."""
+    st = load_state(slug)
+    out = {}
+    for name in ORDER:
+        s = st.get(name, {})
+        if not s.get("done"):
+            continue
+        if s.get("code") and s["code"] != stamp(name):
+            out[name] = "code changed"
+            continue
+        for dep in DEPS.get(name, []):
+            d = st.get(dep, {})
+            if dep in out:
+                out[name] = f"{dep} is stale"
+                break
+            if d.get("done") and d.get("at", "") > s.get("at", ""):
+                out[name] = f"{dep} ran after it"
+                break
+    if out and "finalize" in st and "finalize" not in out:
+        out["finalize"] = "other stages re-run"
+    return out
 
 
 def all_stages() -> list:
@@ -425,7 +489,17 @@ def all_stages() -> list:
 PARALLEL = ("fetch_elevation", "fetch_imagery", "fetch_surroundings")
 
 
-def build(r: Region, only: list[str], force: list[str]) -> None:
+CENTRE_FIRST = ["bake_imagery", "lidar", "buildings", "trees"]   # run over the hero radius first (11.1)
+
+
+def centre_first_wanted(r: Region) -> bool:
+    """Regions much larger than the hero radius are made flyable around the centre first."""
+    from .stages_more import hero_m
+    return r.radius_m > hero_m(r) + 1500
+
+
+def build(r: Region, only: list[str], force: list[str], area: tuple | None = None, run_stale: bool = False,
+          centre_first: bool | None = None) -> None:
     import threading
     from concurrent.futures import ThreadPoolExecutor
     lock = threading.Lock()
@@ -434,9 +508,22 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
     for x in only + force:
         if x not in names:
             raise SystemExit(f"unknown stage '{x}' (stages: {', '.join(names)})")
+    if area:                                   # look-dev: re-run the named stages over part of the region (11.5)
+        if not (only or force):
+            raise SystemExit("--area needs --stages or --force: the stages to re-run inside it")
+        r.extra["area"] = list(area)
+        force = list(dict.fromkeys(force + only))
+        only = force
+    old = stale(r.slug)
+    if old:
+        print("stale: " + ", ".join(f"{k} ({v})" for k, v in old.items())
+              + ("" if run_stale else "  [re-run them with --stale]"), flush=True)
+        if run_stale and not area:
+            force = list(dict.fromkeys(force + list(old)))
     t0 = time.time()
-    print(f"build {r.slug}: {r.title}, square {2 * r.half / 1000:.2f} km, EPSG:{r.epsg}", flush=True)
-    if force:                                  # forced stages are stale from the start: stages before them that
+    print(f"build {r.slug}: {r.title}, square {2 * r.half / 1000:.2f} km, EPSG:{r.epsg}"
+          + (f", area {area[2]:.0f} m around ({area[0]:.0f}, {area[1]:.0f})" if area else ""), flush=True)
+    if force and not area:                     # forced stages are stale from the start: stages before them that
         st = load_state(r.slug)                # check another stage's record (bake_terrain checks bake_imagery) see it
         for x in force:
             if x in st:
@@ -456,10 +543,12 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
         print(f"[{name}] ...", flush=True)
         t = time.time()
         snap = timing.snapshot()
-        with lock:                             # a stage killed midway must not keep an earlier run's "done"
-            st = load_state(r.slug)
-            st[name] = {"done": False, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            save_state(r.slug, st)
+        prev = load_state(r.slug).get(name, {})
+        if not area:
+            with lock:                         # a stage killed midway must not keep an earlier run's "done"
+                st = load_state(r.slug)
+                st[name] = {"done": False, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                save_state(r.slug, st)
         try:
             res = fn(r)
         except Exception:
@@ -471,14 +560,49 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
         with lock:
             st = load_state(r.slug)            # another stage or build process may have recorded a stage meanwhile
             tm = timing.delta(snap, timing.snapshot(), name, r.area_sqmi)
-            st[name] = {"done": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "seconds": round(time.time() - t), "result": res,
-                        "timing": tm}
+            if area:                           # a partial run leaves the stage's own record (done or not) as it was
+                st[name] = {**prev, "area_run": {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "area": list(area),
+                                                 "seconds": round(time.time() - t), "result": res, "timing": tm}}
+            else:
+                st[name] = {"done": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "seconds": round(time.time() - t),
+                            "result": res, "timing": tm, "code": stamp(name)}
             save_state(r.slug, st)
         over = f", OVER its {tm['budget_s']:.0f} s budget" if tm.get("over") else ""
         print(f"[{name}] done in {time.time() - t:.0f} s ({tm['cores']:.1f} cores, {max(tm.get('net_mb', 0), tm['http_mb']):.0f} MB in, {tm['bound']}{over})", flush=True)
 
     ran_parallel = False
+    bg_pool = ThreadPoolExecutor(2)
+    bg: dict = {}                              # background stage -> future (BACKGROUND)
+    for n, f in stages:
+        if n in BACKGROUND and pending(n):
+            bg[n] = bg_pool.submit(run, n, f)
     for name, fn in stages:
+        if name in BACKGROUND:
+            continue
+        if name == CENTRE_FIRST[0] and not area and (centre_first if centre_first is not None else centre_first_wanted(r)) \
+                and all(pending(n) for n in CENTRE_FIRST):
+            # 11.1: the centre first. The per-tile stages run over the hero radius, the region is sealed and can be
+            # flown there; then the stages run again over the whole region (hero tiles are redone: ~7 % of pax)
+            from .stages_more import hero_m
+            tc = time.time()
+            r.extra["area"] = [0.0, 0.0, hero_m(r)]
+            print(f"[centre first] {hero_m(r):.0f} m around the centre: {', '.join(CENTRE_FIRST)}", flush=True)
+            for n in CENTRE_FIRST:
+                dict(stages)[n](r)
+            del r.extra["area"]
+            import region as reg
+            reg.seal(r.slug)
+            fly = time.time() - t0
+            with lock:
+                st = load_state(r.slug)
+                st["centre_first"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "hero_m": hero_m(r),
+                                      "seconds": round(time.time() - tc), "flyable_after_s": round(fly)}
+                save_state(r.slug, st)
+            print(f"[centre first] flyable around the centre {fly / 60:.1f} min after the start "
+                  f"(hero pass {time.time() - tc:.0f} s); now the whole region", flush=True)
+        for b, joiner in BACKGROUND.items():   # a stage that needs a background stage's output waits for it here
+            if joiner == name and b in bg:
+                bg.pop(b).result()
         if name in PARALLEL:
             if ran_parallel:
                 continue
@@ -497,6 +621,12 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
             continue
         if pending(name):
             run(name, fn)
+    for f in bg.values():
+        f.result()
+    bg_pool.shutdown()
+    if area:                                   # look-dev: flyable straight away
+        import region as reg
+        reg.seal(r.slug)
     print(f"build {r.slug}: finished in {(time.time() - t0) / 60:.1f} min", flush=True)
     print(report(r), flush=True)
 

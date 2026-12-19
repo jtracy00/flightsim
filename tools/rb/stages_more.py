@@ -36,6 +36,18 @@ def hero_m(r: Region) -> float:
     return float(r.extra.get("hero_m", HERO_M))
 
 
+def area_only(r: Region, have: str | None = None) -> list[str]:
+    """--only arguments for the level-9 tile tools under --area (11.5): the tiles touching the circle, limited to
+    those with a lidar product `have` (e.g. "ndsm") when given. [] without --area."""
+    if not r.area():
+        return []
+    keys = [f"{i}_{j}" for i, j in r.area_tiles(9)]
+    if have:
+        lid = _fsp.CACHE / r.slug / "lidar"
+        keys = [k for k in keys if (lid / f"{k}_{have}.tif").exists()]
+    return ["--only", ",".join(keys)] if keys else ["--only", "none"]
+
+
 def st_lidar(r: Region) -> dict:
     p = plan_of(r)
     lid = p.get("lidar", {})
@@ -46,7 +58,7 @@ def st_lidar(r: Region) -> dict:
     # 6 PDAL processes: CPU-bound (decoding the EPT is ~45 % of a tile), ~0.6-1 GB each (WORKPLAN 11.2: 8 tiles
     # took 120 s with 4 jobs, 90 s with 8, on the 8 GB M1)
     cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", os.environ.get("LIDAR_JOBS", "6"), "--chm-res", str(chm),
-                "--cheap-beyond", str(hero_m(r))]
+                "--cheap-beyond", str(hero_m(r))] + area_only(r)
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
         # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
         cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]
@@ -70,7 +82,7 @@ def st_trees(r: Region) -> dict:
     if not any((_fsp.CACHE / r.slug / "lidar").glob("*_chm.tif")):
         return {"skipped": "no lidar tiles (the runtime scatters trees from the forest mask, 4.6)"}
     t = time.time()
-    run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "6")])
+    run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "6")] + area_only(r, "chm"))
     import region as reg
     lay = reg.load(r.slug)["layers"]["trees"]
     return {"tiles": len(lay["tiles"]), "trees": lay["count"], "seconds": round(time.time() - t)}
@@ -79,7 +91,7 @@ def st_trees(r: Region) -> dict:
 def st_buildings(r: Region) -> dict:
     if not any((_fsp.CACHE / r.slug / "lidar").glob("*_ndsm.tif")):
         return {"skipped": "no lidar tiles"}
-    run(PY + ["tools/buildings_tiles.py", r.slug])
+    run(PY + ["tools/buildings_tiles.py", r.slug] + area_only(r, "ndsm"))
     import region as reg
     t = reg.load(r.slug)["layers"]["buildings"]["tiles"]
     return {"tiles": len(t), "buildings": sum(t.values())}

@@ -28,6 +28,9 @@ except ImportError:                       # optional: without it there are no ma
     psutil = None
 
 NCPU = os.cpu_count() or 8
+# Half the line speed measured on the reference machine's connection (2026-12-19: 11.8 MB/s from S3 with 24
+# connections, WORKPLAN 11.0). A stage receiving faster than this is network-bound. FS_LINE_MB_S overrides.
+NET_SAT_MB_S = float(os.environ.get("FS_LINE_MB_S", 11.8)) / 2
 
 # Stage budgets in seconds for a 10 sq mi and a 100 sq mi region (the circle's area, as Phase 11's targets).
 # Sum for 10 sq mi ~ 3 min; for 100 sq mi ~ 15 min with lidar running beside the imagery bake.
@@ -36,7 +39,9 @@ BUDGETS = {
     "plan": (10, 15),
     "fetch": (40, 210),                   # fetch_elevation + fetch_imagery + fetch_surroundings, side by side
     "fetch_elevation": (40, 210), "fetch_imagery": (40, 210), "fetch_surroundings": (40, 210),
+    "fetch_far": (200, 200),              # the 40 m ring, in the background: a fixed size, server-bound
     "bake_terrain": (25, 120),
+    "bake_surroundings": (25, 25),        # the surroundings' colour tiles: a fixed area
     "bake_imagery": (30, 150),
     "lidar": (40, 180),
     "veg": (3, 15),
@@ -99,11 +104,15 @@ def delta(a: dict, b: dict, stage: str, area_sqmi: float) -> dict:
     out = {"wall_s": round(wall, 1), "cpu_s": round(cpu, 1), "cores": round(cpu / wall, 2),
            "http_mb": round(http_mb, 1), "hosts": hosts}
     if "net" in a and "net" in b:
-        out["net_mb"] = round((b["net"] - a["net"]) / 1e6, 1)
+        # macOS keeps the interface byte counters in 32 bits: they wrap every 4.3 GB (cold1's lidar read 1.7 GB
+        # and showed 112 MB). One wrap per stage is assumed.
+        out["net_mb"] = round(((b["net"] - a["net"]) % 2 ** 32 if b["net"] < a["net"] else b["net"] - a["net"]) / 1e6, 1)
         out["disk_w_mb"] = round((b["disk_w"] - a["disk_w"]) / 1e6, 1)
     net_mb = max(out.get("net_mb", 0.0), http_mb)
     rate = net_mb / wall
-    if out["cores"] > 0.6 * NCPU:
+    if rate >= NET_SAT_MB_S:              # the line is (nearly) full, whatever the CPU does meanwhile
+        bound = "network"
+    elif out["cores"] > 0.6 * NCPU:
         bound = "cpu"
     elif out["cores"] > 1.6:
         bound = f"cpu-{round(out['cores'])}"

@@ -493,7 +493,7 @@ def main():
     out = region.region_dir(w["name"]) / "b"
     out.mkdir(parents=True, exist_ok=True)
     # every tile gets its buildings, hero area included: the runtime hides them under an AOI that brings its own
-    keys = a.only.split(",") if a.only else sorted(p.name[:-9] for p in lid.glob("*_ndsm.tif"))
+    keys = [k for k in a.only.split(",") if k != "none"] if a.only else sorted(p.name[:-9] for p in lid.glob("*_ndsm.tif"))
     m = region.load_or_new(w["name"])
     idx = {"level": L, "tiles": dict(m.get("layers", {}).get("buildings", {}).get("tiles", {}))}
     save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2, dense_urban=dense)
