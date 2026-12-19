@@ -171,11 +171,18 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   // windows
   var x0 = 0.0; var x1 = 0.0; var y0 = 0.0; var y1 = 0.0; var nm = 1.0;
   var frameC = vec3f(0.7, 0.7, 0.67);
+  var spand = 0.0;
   if (isHouse) {
     x0 = 0.34; x1 = 0.66; y0 = 0.3; y1 = 0.76;
     if (rw < 0.2) { x0 = 1.0; x1 = 1.0; }
     // front doors: one bay in ~6 on the ground floor, a panel door with a frame and a step (WORKPLAN 5B.4)
-    if (cell.y < 0.5 && rw > 0.84) {
+    // house wall style: 0 front unknown (doors at random bays), 1 the front (door in bay 1, under the porch when
+    // there is one; garage door in bay 3 on some), 2 another wall of a house whose front is known (no doors)
+    let known = style > 0.5;
+    let front = style > 0.5 && style < 1.5;
+    let isDoor = select(rw > 0.84, front && abs(cell.x - 1.0) < 0.5, known);
+    let isGarage = select(rw > 0.78 && rw <= 0.84, front && abs(cell.x - 3.0) < 0.5 && fract(rnd * 2.37) < 0.45, known);
+    if (cell.y < 0.5 && isDoor) {
       let dX0 = 0.36; let dX1 = 0.64; let dY1 = 0.74;
       let dX = smoothstep(dX0 - w.x, dX0 + w.x, f.x) * (1.0 - smoothstep(dX1 - w.x, dX1 + w.x, f.x));
       let dY = smoothstep(0.08 - w.y, 0.08 + w.y, f.y) * (1.0 - smoothstep(dY1 - w.y, dY1 + w.y, f.y));
@@ -196,7 +203,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     }
     // garage doors: one ground-floor bay in ~16, a 2.4 x 2.1 m sectional door (four raised panel rows, a row of
     // lites on some) in a trim frame, set slightly back
-    if (cell.y < 0.5 && rw > 0.78 && rw <= 0.84) {
+    if (cell.y < 0.5 && isGarage) {
       let gX = smoothstep(0.1 - w.x, 0.1 + w.x, f.x) * (1.0 - smoothstep(0.9 - w.x, 0.9 + w.x, f.x));
       let gY = smoothstep(0.02 - w.y, 0.02 + w.y, f.y) * (1.0 - smoothstep(0.7 - w.y, 0.7 + w.y, f.y));
       let tX = smoothstep(0.07 - w.x, 0.07 + w.x, f.x) * (1.0 - smoothstep(0.93 - w.x, 0.93 + w.x, f.x));
@@ -243,7 +250,11 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
         col = mix(col, vec3f(0.66, 0.63, 0.57) * (0.9 + 0.2 * rnd), sx * max(lin_, sil) * fade);
       }
     }
-    else if (style < 2.5) { x0 = 0.06; x1 = 0.94; y0 = 0.12; y1 = 0.92; nm = 2.0; }
+    else if (style < 2.5) {
+      // curtain wall: thin mullions, the spandrel a band of opaque (shadow-box) glass a shade off the vision glass
+      x0 = 0.025; x1 = 0.975; y0 = 0.03; y1 = 0.97; nm = 2.0;
+      spand = smoothstep(0.74 - w.y, 0.74 + w.y, f.y) * (1.0 - smoothstep(0.96 - w.y, 0.96 + w.y, f.y));
+    }
     else if (rnd < 0.3) {   // retail strip: storefront glazing on ground-floor bays
       if (UV.y < 1.0 && rw < 0.75) { x0 = 0.03; x1 = 0.97; y0 = 0.06; y1 = 0.82; nm = 3.0; }
       else { x0 = 1.0; x1 = 1.0; y0 = 0.0; y1 = 0.0; }
@@ -317,8 +328,10 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     skyR = select(select(select(vec3f(0.20, 0.23, 0.25), vec3f(0.14, 0.20, 0.21), g < 0.55), vec3f(0.22, 0.18, 0.14), g < 0.25), vec3f(0.42, 0.45, 0.48), g > 0.85);
     if (style > 1.5 && style < 2.5) { skyR *= 0.8; }
   }
-  let refl = saturate(0.22 + 0.7 * Fres * Fres + 0.15 * fract(rw * 9.1));
+  var refl = saturate(0.22 + 0.7 * Fres * Fres + 0.15 * fract(rw * 9.1));
+  if (!isHouse) { refl *= 0.45; }       // fsBuilding adds the sky reflection for commercial glass
   var glass = mix(inside, skyR, refl);
+  glass = mix(glass, skyR * 0.55 + vec3f(0.015), spand);
   let relY = (f.y - y0) / max(y1 - y0, 1e-3);
   let blindLvl = fract(rw * 5.3);
   if (rw > 0.6 && relY > 1.0 - blindLvl * 0.7) { glass = mix(glass, vec3f(0.55, 0.53, 0.48), 0.45); }
@@ -419,7 +432,26 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
              // the extra fill is light from the surroundings (other walls, trees, pavement), neutral rather than
              // a second helping of blue sky: shaded walls read grey-warm in the street photos, not blue
              + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.5 * vert) * ao;
-  let lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
+  var lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
+  // commercial glass reflects the real sky (WORKPLAN 5B.4): each pane tilted a little differently (the uneven
+  // reflections of real curtain walls), the reflection fading to the facades opposite when it points low, and
+  // dimmed low in street canyons
+  if (typW > 0.5 && typW < 1.5 && vert > 0.5) {
+    let gw = saturate((0.85 - s0.rough) / 0.79);
+    if (gw > 0.01) {
+      let pc = floor(i.uv * vec2f(2.0, 1.0));
+      let hx = hs(pc, vec2f(12.9898, 78.233)) - 0.5;
+      let hy = hs(pc + 7.0, vec2f(39.346, 11.135)) - 0.5;
+      let np = normalize(n + tt * hx * 0.035 + bb * hy * 0.025);
+      let Rr = reflect(-V, np);
+      let cosV = saturate(dot(np, V));
+      let Fg = 0.1 + 0.9 * pow(1.0 - cosV, 5.0);
+      let skyC = skyRadiance(normalize(vec3f(Rr.xy, max(Rr.z, 0.02))));
+      let opp = ambientFor(-np) * 0.25 + vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.33))) * 0.3;   // facades across
+      let env = mix(opp, skyC, smoothstep(-0.05, 0.35, Rr.z)) * mix(0.4, 1.0, ao);
+      lit += env * Fg * gw;
+    }
+  }
   return vec4f(lit + bounce, 1.0);
 }
 

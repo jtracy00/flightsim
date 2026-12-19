@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -46,7 +47,8 @@ TYPES = {
                       ("highsmith", r"maryland.*\b(shopping|strip|store|mall|commercial|main street|downtown|diner|gas station)\b")],
     "nyc_aerial": [("cat", "Aerial photographs of Manhattan, New York City", 1),
                    ("highsmith", r"(aerial|from above|skyline).*(manhattan|new york city)|(manhattan|new york city).*(aerial|skyline)")],
-    "nyc_street": [("highsmith", r"(manhattan|new york city|wall street|broadway|soho|tribeca|greenwich village|chelsea|harlem|lower east side).*\b(street|avenue|building|buildings|block|facade|façade|storefront|apartment|loft|tenement|row|corner)\b"),
+    # the place must be named as New York: "Broadway and 14th Street" alone matched Galveston and Oklahoma City
+    "nyc_street": [("highsmith", r"(manhattan|new york city|new york, new york|brooklyn).*\b(street|avenue|building|buildings|block|facade|façade|storefront|apartment|loft|tenement|row|corner)\b"),
                    *[("cat", f"Financial District, Manhattan in {y}", 0) for y in reversed(YEARS)]],
     "nyc_tower": [("cat", f"Lower Manhattan in {y}", 0) for y in reversed(YEARS)],
     "nyc_rooftop": [("cat", "Water towers in New York City", 1), ("highsmith", r"(rooftop|roof|water tower).*(manhattan|new york city)")],
@@ -167,7 +169,8 @@ def main():
                 continue
             if ii.get("width", 0) < 1000 or year_of(m, ii["title"]) < MIN_YEAR_BY.get(t, MIN_YEAR):
                 continue
-            name = re.sub(r"[^A-Za-z0-9._-]+", "_", ii["title"].split(":", 1)[1])[:120]
+            stem, ext = os.path.splitext(re.sub(r"[^A-Za-z0-9._-]+", "_", ii["title"].split(":", 1)[1]))
+            name = stem[:110] + ext           # keep the extension: a cut at 120 characters dropped it
             name = re.sub(r"\.(tiff?|png)$", ".jpg", name, flags=re.I) if ii.get("thumburl") else name
             dst = OUT / t / name
             dst.parent.mkdir(parents=True, exist_ok=True)

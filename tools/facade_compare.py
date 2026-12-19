@@ -70,8 +70,10 @@ def built_mask(a: np.ndarray) -> np.ndarray:
     return ndimage.binary_opening(m, iterations=2)
 
 
-def stats(a: np.ndarray) -> dict:
+def stats(a: np.ndarray, skip_bottom: float = 0.0) -> dict:
     m = built_mask(a)
+    if skip_bottom > 0:            # street views: the pavement fills the bottom of the frame in sim and photo alike
+        m[int((1 - skip_bottom) * m.shape[0]):] = False
     L = lin(a)
     lum = L @ [0.2126, 0.7152, 0.0722]
     k = 0.8 / max(np.percentile(lum[m], 90) if m.sum() > 500 else np.percentile(lum, 90), 1e-3)   # built area's own exposure
@@ -99,7 +101,9 @@ def main():
     ap.add_argument("--kind", required=True)
     ap.add_argument("--region", default=None)
     ap.add_argument("--shots", default=None)
+    ap.add_argument("--skip-bottom", type=float, default=None, help="fraction of the frame bottom left out (default 0.3 for street)")
     a = ap.parse_args()
+    sb = a.skip_bottom if a.skip_bottom is not None else (0.3 if a.kind == "street" else 0.0)
     census = json.loads(CENSUS.read_text())["photos"]
     refs = [c for c in census if c.get("use") and c.get("kind") == a.kind and (not a.region or c.get("region") == a.region)]
     rdir = ROOT / "renders" / a.tag
@@ -111,11 +115,11 @@ def main():
         if not p.exists():
             continue
         im = load(p, c.get("crop"))
-        out["refs"][c["file"]] = stats(im)
+        out["refs"][c["file"]] = stats(im, sb)
         imgs.append(("ref", Path(c["file"]).stem[:40], im))
     for s in shots:
         im = load(rdir / f"{s}.png")
-        out["sim"][s] = stats(im)
+        out["sim"][s] = stats(im, sb)
         imgs.append(("sim", s, im))
     summ = {}
     for side in ("refs", "sim"):

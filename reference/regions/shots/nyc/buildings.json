@@ -205,6 +205,36 @@
    ],
    "fov": 60,
    "note": "5B.7 budget: >= 45 fps over Lower Manhattan at 300 m"
+  },
+  "row_street_2m": {
+   "kind": "street",
+   "at": [
+    906.8,
+    3604.7,
+    2.0
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    6
+   ],
+   "fov": 70,
+   "note": "5B.4: a street through the densest rowhouse cluster, to compare with the rowhouse references"
+  },
+  "row_street_15m": {
+   "kind": "street",
+   "at": [
+    891.0,
+    3613.3,
+    15.0
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "5B.4: the same street from second-floor-plus height"
   }
  }
 }

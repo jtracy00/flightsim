@@ -195,6 +195,18 @@ fn applyDet(base: vec3f, r: vec3f, chroma: f32, k: f32) -> vec3f {
   return base * mix(vec3f(1.0), mix(vec3f(rl), r, chroma), k);
 }
 
+// Photo shadows (WORKPLAN 5B.4): the ortho bakes in the shade of buildings and trees, dark and blue (lit by sky
+// alone). The renderer casts its own shadows, so a baked one doubles up and a shaded NYC street read navy. Dark
+// pixels whose blue outweighs their red are lifted toward a neutral, sunlit tone; forest canopy is left alone
+// (its dark gaps are the crown relief).
+fn deshadow(o: vec3f, keep: f32) -> vec3f {
+  let lo = lum3(o);
+  let blue = saturate((o.b - o.r) / max(lo, 1e-4) * 1.5);
+  let s = smoothstep(0.075, 0.025, lo) * blue * (1.0 - keep);
+  let lit = vec3f(min(lo * 2.6, 0.11)) * vec3f(1.02, 1.0, 0.96);
+  return mix(o, lit, s);
+}
+
 struct Ground { alb: vec3f, rough: f32, s: vec2f };
 
 // o: photo albedo; m: material weights; slab: 1 where concrete fills its ~10 m neighbourhood (aprons, pads)
@@ -440,9 +452,9 @@ fn fs(i: VOut) -> FOut {
   let fw = max(length(fwidth(i.world.xy)), 1e-4);
   var n = normalize(i.nrm);
   // tiles are haze-corrected at bake time (dark-object subtraction), so the imagery is used as reflectance
-  var alb = max(c.rgb, vec3f(0.0)) * P.dbg.z;
-  let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
   let mw = textureSample(mPages, csmp, i.cuv, i.clayer);
+  var alb = deshadow(max(c.rgb, vec3f(0.0)) * P.dbg.z, mw.a * i.hasMat);
+  let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
   // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
   // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
   let tx = 1.0 / CN;
@@ -466,7 +478,7 @@ fn fs(i: VOut) -> FOut {
     let rmat = select(vec4f(1.0, 0.0, 0.0, 0.0), vec4f(0.0, 1.0, 0.0, 0.0), rw.concrete > 0.5);
     mwr = mix(mwr, rmat, rw.inside);
     let mag = max(saturate((0.3 / pfw - 2.0) / 4.0) * saturate(mwr.r + mwr.g + mwr.b), rw.inside);
-    let oLow = max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(1.6 / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z;
+    let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(1.6 / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, mw.a * i.hasMat);
     alb = mix(alb, oLow, mag);
     let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));

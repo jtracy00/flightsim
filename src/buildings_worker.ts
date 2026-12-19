@@ -49,7 +49,7 @@ class Builder {
     this.idx.push(k[0], k[1], k[2]);
   }
   /** walls along a counter-clockwise ring (outward normals); inward flips them (parapet inner faces) */
-  walls(ring: P[], z0: number, z1: number, rgb: number[], s: number, floors = 0, inward = false) {
+  walls(ring: P[], z0: number, z1: number, rgb: number[], s: number, floors = 0, inward = false, frontK = -1, frontS = 0) {
     const fl = floors || Math.max(1, Math.round((z1 - z0) / FLOOR_M));
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length];
@@ -60,7 +60,7 @@ class Builder {
       let pa = a, pb = b;
       if (inward) { n = [-n[0], -n[1], 0]; pa = b; pb = a; }
       this.quad([[pa[0], pa[1], z0], [pb[0], pb[1], z0], [pb[0], pb[1], z1], [pa[0], pa[1], z1]], n,
-        [[0, 0], [bays, 0], [bays, fl], [0, fl]], [...rgb, s]);
+        [[0, 0], [bays, 0], [bays, fl], [0, fl]], [...rgb, k === frontK ? frontS : s]);
     }
   }
   /** flat polygon at height z (counter-clockwise ring), ear-clipped */
@@ -270,7 +270,7 @@ async function gen(job: BJob): Promise<BResult> {
 //   q rectangles [cx, cy, half along u, half along v, form, ridge axis 0 = along u], x rooftop objects
 //   [kind 0 box / 1 water tower, cx, cy, half u, half v, height].
 export interface V2 { t: number; f: number; e: number; r: number; p: number; a: number; c: number[]; s: number; n: number;
-  o: number[]; h?: number[][]; q?: number[][]; x?: number[][] }
+  o: number[]; h?: number[][]; q?: number[][]; x?: number[][]; d?: number }
 const FLAT = 0, SHED = 1, GABLE = 2, HIP = 3, HALF_HIP = 4, GAMBREL = 5, MANSARD = 6, PYRAMID = 7, ARCHED = 8, DOME = 9;
 const HOUSE = 0, ROWHOUSE = 1, SHOP = 2, OFFICE = 3, TOWER = 4, WAREHOUSE = 5, HANGAR = 6, MIDRISE = 7, CHURCH = 8;
 const FLOOR_BY_TYPE = [2.8, 3.1, 4.2, 3.8, 3.9, 6.0, 8.0, 3.2, 5.0];
@@ -298,21 +298,27 @@ function wallMaterial(R: () => number, t: number, floors: number, area: number, 
     if (t === CHURCH) return pick(R, [[M.BRICK_RED, 55], [M.ASHLAR, 25], [M.VINYL, 20]]);
     return pick(R, [[M.BRICK_RED, 35], [M.PRECAST, 25], [M.STUCCO, 20], [M.BRICK_BUFF, 20]]);
   }
-  return M.BRICK_RED;
+  // dense urban, the types denseFacade leaves here (shops, offices, warehouses): low-rise commercial in NYC is
+  // mostly brick, then stucco or painted block, precast on offices
+  if (t === SHOP) return pick(R, [[M.BRICK_RED, 40], [M.BRICK_BUFF, 18], [M.STUCCO, 24], [M.CMU, 10], [M.ASHLAR, 8]]);
+  if (t === OFFICE) return pick(R, [[M.PRECAST, 30], [M.BRICK_RED, 26], [M.ASHLAR, 18], [M.BRICK_BUFF, 14], [M.STUCCO, 12]]);
+  return pick(R, [[M.BRICK_RED, 40], [M.PRECAST, 25], [M.STUCCO, 20], [M.BRICK_BUFF, 15]]);
 }
 /** Dense-urban facades as a whole: material, window style (meshes.wgsl: 0 ribbon, 1 punched, 2 curtain wall)
  * and colour together, since a glass tower and a limestone one differ in all three. Lower Manhattan towers are
  * mostly glass curtain walls and pale stone, the pre-war midrises brick and stone, Brooklyn's rows brick and
  * brownstone (WORKPLAN 5B.4; shares to be calibrated against the reference census). */
 const CURTAIN = [[0.16, 0.18, 0.20], [0.30, 0.32, 0.34], [0.22, 0.20, 0.17], [0.48, 0.50, 0.52], [0.10, 0.10, 0.11]];
-const LIMESTONE = [[0.78, 0.74, 0.66], [0.72, 0.69, 0.62], [0.60, 0.58, 0.55], [0.82, 0.80, 0.74]];
+// weathered stone and precast are mid-greys and beiges in the aerial references, not near-white
+const LIMESTONE = [[0.70, 0.66, 0.58], [0.64, 0.61, 0.55], [0.55, 0.53, 0.50], [0.74, 0.71, 0.64]];
+const PRECAST_C = [[0.62, 0.60, 0.56], [0.52, 0.51, 0.49], [0.68, 0.64, 0.57], [0.45, 0.44, 0.43]];
 // NYC brick reads dark red-brown to purple-brown in the references, rarely orange
 const RED_BRICK = [[0.42, 0.24, 0.19], [0.36, 0.21, 0.18], [0.48, 0.28, 0.21], [0.33, 0.22, 0.20], [0.52, 0.33, 0.25]];
 // Mid-Atlantic house brick: muted red to red-brown, some with a darker blend
 const MD_BRICK = [[0.42, 0.20, 0.17], [0.38, 0.19, 0.17], [0.46, 0.24, 0.20], [0.36, 0.20, 0.18], [0.50, 0.28, 0.24]];
 // Greenwich Village / federal-style rows: brighter orange-red brick in the references
 const ROW_BRICK = [[0.56, 0.28, 0.20], [0.60, 0.31, 0.22], [0.52, 0.26, 0.20]];
-const BUFF_BRICK = [[0.74, 0.66, 0.54], [0.80, 0.77, 0.70], [0.66, 0.56, 0.44]];
+const BUFF_BRICK = [[0.68, 0.60, 0.48], [0.72, 0.68, 0.60], [0.58, 0.48, 0.38]];
 const BROWNSTONE = [[0.42, 0.31, 0.25], [0.48, 0.36, 0.29]];
 const PAINT = [[0.80, 0.78, 0.72], [0.70, 0.62, 0.50], [0.60, 0.64, 0.66], [0.74, 0.52, 0.40]];
 interface Facade { m: number; style: number; col: number[] }
@@ -322,15 +328,16 @@ function denseFacade(R: () => number, t: number, floors: number): Facade {
   if (t === TOWER || floors >= 20) {
     if (k < 52) return of(M.METAL_PANEL, 2, CURTAIN);
     if (k < 80) return of(M.ASHLAR, 1, LIMESTONE);
-    if (k < 92) return of(M.PRECAST, 0, LIMESTONE);
+    if (k < 92) return of(M.PRECAST, 0, PRECAST_C);
     return of(M.BRICK_BUFF, 1, BUFF_BRICK);
   }
   if (t === MIDRISE || floors >= 6) {
-    if (k < 28) return of(M.BRICK_RED, 1, RED_BRICK);
-    if (k < 42) return of(M.BRICK_BUFF, 1, BUFF_BRICK);
-    if (k < 64) return of(M.ASHLAR, 1, LIMESTONE);
-    if (k < 78) return of(M.PRECAST, 0, LIMESTONE);
-    if (k < 90) return of(M.METAL_PANEL, 2, CURTAIN);
+    // mid-rises: the Midtown aerial reads mostly dark red-brown brick, then buff brick and stone
+    if (k < 36) return of(M.BRICK_RED, 1, RED_BRICK);
+    if (k < 52) return of(M.BRICK_BUFF, 1, BUFF_BRICK);
+    if (k < 68) return of(M.ASHLAR, 1, LIMESTONE);
+    if (k < 80) return of(M.PRECAST, 0, PRECAST_C);
+    if (k < 92) return of(M.METAL_PANEL, 2, CURTAIN);
     return of(M.STUCCO, 1, PAINT);
   }
   if (t === CHURCH) return k < 60 ? of(M.ASHLAR, 1, LIMESTONE) : of(M.BRICK_RED, 1, RED_BRICK);
@@ -460,7 +467,8 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     wm = wallMaterial(R, t, Math.round(r.e / floorM), area, !!cfg.dense);
     // masonry carries its own colour (the shader steers the scan's albedo toward it): a painted-siding palette
     // pick on a brick wall gave orange-cream brick
-    const mp = wm === M.BRICK_RED ? MD_BRICK : wm === M.BRICK_BUFF ? BUFF_BRICK : wm === M.ASHLAR ? LIMESTONE : null;
+    const mp = wm === M.BRICK_RED ? (cfg.dense ? RED_BRICK : MD_BRICK) : wm === M.BRICK_BUFF ? BUFF_BRICK
+      : wm === M.ASHLAR ? LIMESTONE : wm === M.PRECAST ? PRECAST_C : null;
     if (mp) wb = mp[Math.floor(R() * mp.length)];
   }
   const wall = withMat(wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit))), wm);
@@ -483,9 +491,27 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const roofC = withMat([...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)], rm);
   const metalRoof = withMat([...roof, surf(T_ROOF, 1 + dr, rnd)], rm === M.CORRUGATED ? M.CORRUGATED : M.SEAM);
 
+  // the front (WORKPLAN 5B.4): the wall facing the nearest road (r.d, buildings_tiles.py front_dirs), best
+  // aligned and long enough for a door; the shader puts the front door and garage door on it (house style 1)
+  let frontK = -1;
+  if (r.d !== undefined && house) {
+    const fx = Math.cos(r.d), fy = Math.sin(r.d);
+    let best = 0;
+    for (let k = 0; k < outer.length; k++) {
+      const a = outer[k], b = outer[(k + 1) % outer.length];
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 5) continue;
+      const dot = (dy * fx - dx * fy) / len;
+      const sc = dot * Math.min(len, 12);
+      if (dot > 0.6 && sc > best) { best = sc; frontK = k; }
+    }
+  }
+  const swFront = surf(T_HOUSE, 1, rnd);
   const wallsOf = (z1: number) => {
     const fl = Math.max(1, Math.round((z1 - base) / floorM));
-    B.walls(outer, base, z1, wall, sw, fl);
+    // with a front known, the other walls are style 2 (no doors on them)
+    B.walls(outer, base, z1, wall, frontK >= 0 ? surf(T_HOUSE, 2, rnd) : sw, fl, false, frontK, swFront);
+    if (frontK >= 0 && R() < 0.35) porch(B, outer[frontK], outer[(frontK + 1) % outer.length], base + 0.3, wall, roofC, rnd);
     for (const h of holes) B.walls(h, base, z1, wall, sw, fl);
   };
   const cap = (z: number, c: number[]) => B.flat(holes.length ? bridged(outer, holes) : outer, z, c);
@@ -512,7 +538,9 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     if (!house && area > 60 && masonry && (t === MIDRISE || t === ROWHOUSE || t === CHURCH || (t === TOWER && wm === M.ASHLAR)) && R() < 0.8) {
       const top = eave + (t === TOWER ? 1.2 : 0.9);
       const k = R();
-      const cc = k < 0.45 ? [0.74, 0.70, 0.62] : k < 0.75 ? [0.16, 0.17, 0.16] : wb.map((x) => x * 1.08);
+      // towers and stone fronts: stone cornices; brick rows and mid-rises: also dark painted sheet metal
+      const dark = t !== TOWER && wm !== M.ASHLAR && k >= 0.45 && k < 0.75;
+      const cc = dark ? [0.16, 0.17, 0.16] : k < 0.6 ? [0.70, 0.66, 0.58] : wb.map((x) => Math.min(0.9, x * 1.1));
       const cs = [...cc, surf(T_PLAIN, 3)];
       const band = (d: number, z0: number, z1: number) => {
         const off = inset(outer, -d);
@@ -560,6 +588,40 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
 }
 
 /** fascia board and soffit under one straight eave from s0 to s1 at t (sign of t = outward), roof edge at z */
+/** A front porch along wall a->b (counter-clockwise ring, so the outside is to the right): a deck on a skirt,
+ * four square columns, a shallow shed roof in the house's roofing, and a white ceiling. Covers the first three
+ * bays from a, where the shader puts the front door (WORKPLAN 5B.4; the house references are full of them). */
+function porch(B: Builder, a: P, b: P, g: number, wall: number[], roofC: number[], rnd: number) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len, nx = uy, ny = -ux;
+  const s0 = 0.3, s1 = Math.min(len - 0.3, s0 + 3 * BAY_M), D = 2.2;
+  if (s1 - s0 < 3) return;
+  const P = (s: number, d: number, z: number): V3 => [a[0] + ux * s + nx * d, a[1] + uy * s + ny * d, z];
+  const white = [0.86, 0.85, 0.82, surf(T_PLAIN, 0, rnd)];
+  const deckZ = g + 0.45, ceilZ = g + 2.7, roofLo = g + 2.85, roofHi = g + 3.25, ov = 0.25;
+  // deck skirt and top
+  const ring: P[] = [[P(s0, 0, 0)[0], P(s0, 0, 0)[1]], [P(s1, 0, 0)[0], P(s1, 0, 0)[1]], [P(s1, D, 0)[0], P(s1, D, 0)[1]], [P(s0, D, 0)[0], P(s0, D, 0)[1]]];
+  if (area2(ring) < 0) ring.reverse();
+  B.walls(ring, g - 0.2, deckZ, [0.62, 0.61, 0.58], surf(T_PLAIN, 0, rnd), 1);
+  B.flat(ring, deckZ, [0.42, 0.40, 0.37, surf(T_PLAIN, 0, rnd)]);
+  // columns
+  for (const s of [s0 + 0.15, s0 + (s1 - s0) / 3, s0 + 2 * (s1 - s0) / 3, s1 - 0.15]) {
+    const c: P[] = [];
+    for (const [ds, dd] of [[-0.1, D - 0.3], [0.1, D - 0.3], [0.1, D - 0.1], [-0.1, D - 0.1]]) { const q = P(s + ds, dd, 0); c.push([q[0], q[1]]); }
+    if (area2(c) < 0) c.reverse();
+    B.walls(c, deckZ, ceilZ, white.slice(0, 3), white[3], 1);
+  }
+  // ceiling, roof and fascia
+  const c0 = P(s0 - ov, 0, ceilZ), c1 = P(s1 + ov, 0, ceilZ), c2 = P(s1 + ov, D + ov, ceilZ), c3 = P(s0 - ov, D + ov, ceilZ);
+  B.quad([c0, c3, c2, c1], [0, 0, -1], [[0, 0], [0, 1], [1, 1], [1, 0]], white);
+  const r0 = P(s0 - ov, 0, roofHi), r1 = P(s1 + ov, 0, roofHi), r2 = P(s1 + ov, D + ov, roofLo), r3 = P(s0 - ov, D + ov, roofLo);
+  const sl = (roofHi - roofLo) / (D + ov), nl = Math.hypot(1, sl);
+  const rn = [nx * sl / nl, ny * sl / nl, 1 / nl];
+  B.quad([r0, r3, r2, r1].reverse(), rn, [[0, 0], [1, 0], [1, 1], [0, 1]], roofC);
+  B.quad([r3, c3, c2, r2].reverse(), [nx, ny, 0], [[0, 0], [0, 1], [1, 1], [1, 0]], white);
+  B.quad([c0, r0, r3, c3], [-ux, -uy, 0], [[0, 0], [0, 1], [1, 1], [1, 0]], white);
+  B.quad([c1, c2, r2, r1], [ux, uy, 0], [[0, 0], [0, 1], [1, 1], [1, 0]], white);
+}
 function eaveTrim(B: Builder, p: (s: number, t: number, z: number) => V3, s0: number, s1: number, t: number, tWall: number, z: number, inside: V3, c: number[], alongT = false) {
   const F = 0.2;
   const q = (s: number, tt: number, zz: number) => alongT ? p(tt, s, zz) : p(s, tt, zz);

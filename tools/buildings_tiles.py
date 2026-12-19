@@ -237,7 +237,27 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
             continue
         recs += block_parts(D[r0:r1, c0:c1], M, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k),
                             roads[r0:r1, c0:c1], M & core[r0:r1, c0:c1])
+    front_dirs(recs, roads, x0, y1, r5)
     return recs
+
+
+FRONT_M = 60.0      # a road farther than this from the footprint's centre gives the building no front
+
+
+def front_dirs(recs: list, roads: np.ndarray, x0: float, y1: float, r5: float) -> None:
+    """Which way each building faces (WORKPLAN 5B.4): the direction from its centre to the nearest TIGER road,
+    radians in world x/y, as rec["d"]. The renderer puts porches, front doors and garage doors on that side."""
+    if not recs or not roads.any():
+        return
+    dist, ind = ndimage.distance_transform_edt(~roads, return_indices=True)
+    for rec in recs:
+        o = np.array(rec["o"], float).reshape(-1, 2)
+        cx, cy = o.mean(0)
+        r, c = int((y1 - cy) / r5), int((cx - x0) / r5)
+        if 0 <= r < dist.shape[0] and 0 <= c < dist.shape[1] and dist[r, c] * r5 < FRONT_M:
+            rr, cc = ind[0][r, c], ind[1][r, c]
+            wx, wy = x0 + (cc + 0.5) * r5, y1 - (rr + 0.5) * r5
+            rec["d"] = round(math.atan2(wy - cy, wx - cx), 3)
 
 
 def road_mask(w, i, j, x0, y1, n, res) -> np.ndarray:
