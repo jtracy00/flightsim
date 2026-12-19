@@ -43,9 +43,8 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
 
 **Repo and working state**
 - Pushed through Phase 5B's build (2026-12-18). 5B's sign-off (your labels and blind A/B) is still open.
-- 5B.4 overnight round (2026-12-19) committed locally, not pushed; review sheets in `renders/b16_*`-`b22_*`.
-  Open in 5B.4: porches, street-facing side, suburban references (Highsmith Maryland suburbs), the facade
-  metric's shaded-street mask.
+- 5B.4 overnight round (2026-12-19) pushed. Review sheets `renders/review_pax.jpg`, `renders/review_nyc.jpg`.
+  Open in 5B.4: Maryland suburb references, mid-tone luminance and street chroma vs the photos, stoops.
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`. Also left uncommitted:
   `reference/labels/pax/ab_t47_base.json` (your single pick on the old pairs).
@@ -89,8 +88,9 @@ Loose ends, so none gets lost between sessions. Each points to where the detail 
   - 5B.3: roof form at 43.8 % on 16 labels (round 2, 2026-12-19): needs more labels to tune further; the
     6.0/9.0 m height clamp; T-plan stems; two buildings in a parking lot and on a road kept from 2014 lidar.
   - 5B.3: dormers, sawtooth, spires and crowns, chimneys, solar panels.
-  - 5B.4: CC0 PBR texture sets, interior mapping, Blender kit, porches; reference triage and the 15 % facade check;
-    more Maryland house/shop references.
+  - 5B.4: Maryland suburb references (the census houses are mostly Californian ranches); NYC street mid-tone
+    luminance (0.56-0.74 of the photos) and row-street chroma (0.64); stoops; trees in NYC roadways; Blender
+    kit; texture compression. Textures, depth, glass, interiors, fronts and porches are done.
   - 5B.5: lean correction for tall roofs; removing the photo's leaning facades and street shadows; roof ΔE
     passes on the pax suburb (2.4) but not NYC (5.2, 6.5) or the bright pax core (11.9, tone curve). Pax
     imagery not rebaked with the street-water veto.
