@@ -11,6 +11,10 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import fspaths  # noqa: E402  (FS_CACHE / FS_REGIONS, WORKPLAN 11.0)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SPECS = ROOT_DIR / "tools" / "regions.json"

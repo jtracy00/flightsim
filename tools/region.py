@@ -36,9 +36,11 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 ROOT = Path(__file__).resolve().parents[1]
-REGIONS = ROOT / "regions"
+REGIONS = _fsp.REGIONS
 FORMAT = 1
 MANIFEST = "manifest.json"
 FILES = "files.sha256"
@@ -310,7 +312,7 @@ def migrate(src: Path, slug: str) -> None:
     idx = json.loads((src / "index.json").read_text())
     veg = json.loads((src / "v" / "veg.json").read_text()) if (src / "v" / "veg.json").exists() else None
     bix = json.loads((src / "b" / "index.json").read_text()) if (src / "b" / "index.json").exists() else None
-    keep = ROOT / "cache" / slug / "legacy_world_json"
+    keep = _fsp.CACHE / slug / "legacy_world_json"
     keep.mkdir(parents=True, exist_ok=True)
     for f in ("world.json", "index.json", "v/veg.json", "b/index.json"):
         if (src / f).exists():
@@ -411,6 +413,8 @@ def main() -> None:
     b.add_argument("slug")
     b.add_argument("--stages", default="", help="comma list to run only some stages (see tools/rb/build.py)")
     b.add_argument("--force", default="", help="comma list of stages to redo even if done")
+    tm = sub.add_parser("timings", help="per-stage time, CPU, bytes and budget of the last build (11.0)")
+    tm.add_argument("slug")
     va = sub.add_parser("validate", help="check a built region against independent data (tools/rb/validate.py)")
     va.add_argument("slug")
     va.add_argument("--checks", default="", help="comma list: heights,height_tiles,seams,gsd,size")
@@ -423,6 +427,11 @@ def main() -> None:
     if a.cmd in ("plan", "build"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from rb import spec as rbspec
+    if a.cmd == "timings":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rb import build as rbbuild, spec as rbspec
+        print(rbbuild.report(rbspec.load(a.slug)))
+        return
     if a.cmd == "plan":
         from rb import discover
         for slug in (rbspec.all_slugs() if a.slugs == ["all"] else a.slugs):

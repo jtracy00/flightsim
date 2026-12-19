@@ -26,6 +26,7 @@ import numpy as np
 
 from . import net
 from .spec import ROOT, ROOT_DIR, Region
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
 PC_DATA = "https://planetarycomputer.microsoft.com/api/data/v1/item/crop"
@@ -300,7 +301,7 @@ def match_surroundings(r: Region, quads: list, coarse: dict, gains: np.ndarray) 
     and every look and threshold tuned so far: water rule, dehaze, materials) serves a stretched rendering of the
     same flights; quantile matching on co-located 10 m cells recovers that rendering and leaves no tone step at
     the region edge. Monotone by construction."""
-    d = ROOT_DIR / "cache" / r.slug
+    d = _fsp.CACHE / r.slug
     meta = json.loads((d / "colour_s10.json").read_text())
     R = np.memmap(d / "colour_s10.raw", dtype=np.uint8, mode="r", shape=(meta["n"], meta["n"], 4))
     names = [q["name"] for q in quads]

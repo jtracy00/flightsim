@@ -17,14 +17,28 @@ import requests
 import urllib3.util.connection
 
 from .spec import ROOT_DIR
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 # Some public servers (geodata.epa.gov) publish an IPv6 address that never answers; requests has no
 # happy-eyeballs fallback and waits out the timeout. IPv4 reaches every source the builder uses.
 urllib3.util.connection.HAS_IPV6 = False
 
-SOURCES = ROOT_DIR / "cache" / "sources"
+SOURCES = _fsp.CACHE / "sources"
 UA = "flightsim-regionbuild/0.2 (public-data build tool)"
 _local = threading.local()
+
+
+def _count(r, *args, **kwargs):
+    """Bytes and time per host for the stage timer (WORKPLAN 11.0)."""
+    from urllib.parse import urlparse
+    from . import timing
+    t = time.time()
+    try:
+        n = len(r.content)                    # read here so the time covers the body, not just the headers
+    except Exception:  # noqa: BLE001 - a broken stream is retried by the caller
+        n = 0
+    timing.count_http(urlparse(r.url).netloc, n, r.elapsed.total_seconds() + time.time() - t)
+    return r
 
 
 def session() -> requests.Session:
@@ -34,6 +48,7 @@ def session() -> requests.Session:
         s.headers["User-Agent"] = UA
         a = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=16)
         s.mount("https://", a)
+        s.hooks["response"].append(_count)
     return s
 
 

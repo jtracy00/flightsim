@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import discover, elevation, imagery, surround
+from . import discover, elevation, imagery, surround, timing
 from .spec import ROOT, ROOT_DIR, Region
 
 sys.path.insert(0, str(ROOT_DIR / "tools"))
@@ -422,6 +422,7 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
     def run(name: str, fn) -> None:
         print(f"[{name}] ...", flush=True)
         t = time.time()
+        snap = timing.snapshot()
         with lock:                             # a stage killed midway must not keep an earlier run's "done"
             st = load_state(r.slug)
             st[name] = {"done": False, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
@@ -436,9 +437,12 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
             raise
         with lock:
             st = load_state(r.slug)            # another stage or build process may have recorded a stage meanwhile
-            st[name] = {"done": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "seconds": round(time.time() - t), "result": res}
+            tm = timing.delta(snap, timing.snapshot(), name, r.area_sqmi)
+            st[name] = {"done": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "seconds": round(time.time() - t), "result": res,
+                        "timing": tm}
             save_state(r.slug, st)
-        print(f"[{name}] done in {time.time() - t:.0f} s", flush=True)
+        over = f", OVER its {tm['budget_s']:.0f} s budget" if tm.get("over") else ""
+        print(f"[{name}] done in {time.time() - t:.0f} s ({tm['cores']:.1f} cores, {max(tm.get('net_mb', 0), tm['http_mb']):.0f} MB in, {tm['bound']}{over})", flush=True)
 
     ran_parallel = False
     for name, fn in stages:
@@ -448,10 +452,28 @@ def build(r: Region, only: list[str], force: list[str]) -> None:
             ran_parallel = True
             group = [(n, f) for n, f in stages if n in PARALLEL and pending(n)]
             if group:
+                snap = timing.snapshot()
                 with ThreadPoolExecutor(len(group)) as ex:
                     for fut in [ex.submit(run, n, f) for n, f in group]:
                         fut.result()
+                with lock:                     # the group as one row: its stages overlap, so their CPU and bytes do
+                    st = load_state(r.slug)
+                    st["fetch"] = {"done": True, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "group": [n for n, _ in group],
+                                   "timing": timing.delta(snap, timing.snapshot(), "fetch", r.area_sqmi)}
+                    save_state(r.slug, st)
             continue
         if pending(name):
             run(name, fn)
     print(f"build {r.slug}: finished in {(time.time() - t0) / 60:.1f} min", flush=True)
+    print(report(r), flush=True)
+
+
+def stage_order() -> list[str]:
+    names = [n for n, _ in STAGES + extra_stages()]
+    return names[:1] + ["fetch"] + names[1:]
+
+
+def report(r: Region) -> str:
+    """The per-stage timing table of the last run of each stage (WORKPLAN 11.0)."""
+    return (f"{r.slug}: {r.area_sqmi:.1f} sq mi region, {(2 * r.half / 1000) ** 2:.0f} km2 baked\n"
+            + timing.table(load_state(r.slug), r.area_sqmi, stage_order()))

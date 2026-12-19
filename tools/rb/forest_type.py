@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image
 
 from .spec import ROOT_DIR, Region
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 SERVICE = "https://lfps.usgs.gov/arcgis/rest/services/Landfire_LF2024/LF2024_EVT_CONUS/ImageServer"
 CSV_URL = "https://landfire.gov/sites/default/files/CSV/2024/LF2024_EVT.csv"
@@ -43,7 +44,7 @@ def bake(slug: str) -> dict:
     import rasterio
     import region as reg
     m = reg.load(slug)
-    cache = ROOT_DIR / "cache" / slug / "landfire"
+    cache = _fsp.CACHE / slug / "landfire"
     cache.mkdir(parents=True, exist_ok=True)
     cpath = cache / "LF2024_EVT.csv"
     if not cpath.exists():
@@ -65,7 +66,7 @@ def bake(slug: str) -> dict:
         if p in CLASS:
             lut[v & 0xFFFF] = CLASS[p]
     cls = lut[a.astype(np.int64) & 0xFFFF]
-    out = ROOT_DIR / "regions" / slug / "forest_type.png"
+    out = _fsp.REGIONS / slug / "forest_type.png"
     Image.fromarray(cls).save(out, optimize=True)
     tree = cls > 0
     share = {k: round(float((cls == v).sum() / max(tree.sum(), 1)), 3) for k, v in CLASS.items()}

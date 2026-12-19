@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import discover, forest_type, roads
 from .spec import ROOT_DIR, Region
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 PY = [sys.executable, "-I"]
 
@@ -42,7 +43,7 @@ def st_lidar(r: Region) -> dict:
         cmd += ["--full-radius", "1500"]          # full density within 1.5 km of the centre (decision 5; 3 km took ~20 min a tile on boulder)
     t = time.time()
     run(cmd)
-    log = json.loads((ROOT_DIR / "cache" / r.slug / "lidar" / "tiles.json").read_text())
+    log = json.loads((_fsp.CACHE / r.slug / "lidar" / "tiles.json").read_text())
     errs = {k: v["error"][:120] for k, v in log.items() if v.get("error")}
     return {"tiles": len(log), "datasets": sorted({v["dataset"] for v in log.values() if v.get("dataset")}),
             "chm_res_m": chm, "errors": errs, "seconds": round(time.time() - t)}
@@ -56,7 +57,7 @@ def st_veg(r: Region) -> dict:
 
 def st_trees(r: Region) -> dict:
     """Individual trees from the lidar canopy (WORKPLAN 4.1); after buildings (roofs are masked out)."""
-    if not any((ROOT_DIR / "cache" / r.slug / "lidar").glob("*_chm.tif")):
+    if not any((_fsp.CACHE / r.slug / "lidar").glob("*_chm.tif")):
         return {"skipped": "no lidar tiles (the runtime scatters trees from the forest mask, 4.6)"}
     t = time.time()
     run(PY + ["tools/tree_detect.py", r.slug, "--jobs", os.environ.get("TREE_JOBS", "4")])
@@ -66,7 +67,7 @@ def st_trees(r: Region) -> dict:
 
 
 def st_buildings(r: Region) -> dict:
-    if not any((ROOT_DIR / "cache" / r.slug / "lidar").glob("*_ndsm.tif")):
+    if not any((_fsp.CACHE / r.slug / "lidar").glob("*_ndsm.tif")):
         return {"skipped": "no lidar tiles"}
     run(PY + ["tools/buildings_tiles.py", r.slug])
     import region as reg
@@ -76,9 +77,9 @@ def st_buildings(r: Region) -> dict:
 
 def st_airfields(r: Region) -> dict:
     p = plan_of(r)
-    z = ROOT_DIR / p["faa"]["zip"]
+    z = _fsp.ROOT_DIR / p["faa"]["zip"]
     run(PY + ["tools/airfields.py", r.slug, str(z)])
-    d = json.loads((ROOT_DIR / "regions" / r.slug / "airfield.json").read_text())
+    d = json.loads((_fsp.REGIONS / r.slug / "airfield.json").read_text())
     return {"cycle": p["faa"]["cycle"], "runways": len(d["runways"]), "airports": len({x["airport"] for x in d["runways"]})}
 
 

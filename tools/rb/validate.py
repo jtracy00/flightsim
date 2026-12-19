@@ -20,6 +20,7 @@ import numpy as np
 
 from . import discover, net
 from .spec import ROOT, ROOT_DIR, Region, load
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 sys.path.insert(0, str(ROOT_DIR / "tools"))
 CELLS = 256
@@ -109,7 +110,7 @@ def height_tiles(r: Region, L: int = 11) -> dict:
     """The finest height tiles against the source raster they were cut from (cache/<slug>/height_region.raw):
     every corner sample of every tile, so a crack, step or shifted tile at any tile edge shows up. Also the
     edge-sample agreement between neighbouring tiles (must be exact: shared corners)."""
-    d = ROOT_DIR / "cache" / r.slug
+    d = _fsp.CACHE / r.slug
     meta = json.loads((d / "height_region.json").read_text())
     n, sp, half = meta["n"], meta["spacing"], meta["half"]
     raw = np.memmap(d / "height_region.raw", dtype=np.float32, mode="r", shape=(n, n))
@@ -244,7 +245,7 @@ def seams(r: Region) -> dict:
         c = np.concatenate(cut)
         res.update({"cutline_cells": int(len(c)), "cutline_mean": round(float(c.mean()), 2), "cutline_p95": round(float(np.percentile(c, 95)), 2)})
     # region edge: raw region mosaic at 2.5 m (cache/<slug>/colour_region_2m5.npy, before dehaze) vs the s10 ring
-    d = ROOT_DIR / "cache" / r.slug
+    d = _fsp.CACHE / r.slug
     reg = np.load(d / "colour_region_2m5.npy", mmap_mode="r")
     sp = 2 * r.half / reg.shape[0]
     meta = json.loads((d / "colour_s10.json").read_text())

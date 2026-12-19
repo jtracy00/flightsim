@@ -20,13 +20,14 @@ import numpy as np
 
 from . import net
 from .spec import ROOT_DIR
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 ELEV_IS = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
 NAIP_IS = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer"
 
 
 def cache_dir(slug: str) -> Path:
-    d = ROOT_DIR / "cache" / slug
+    d = _fsp.CACHE / slug
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -27,6 +27,8 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 import numpy as np
 from scipy import ndimage
@@ -67,7 +69,7 @@ def use(variant: str) -> None:
 
 
 def out_dir(slug: str, variant: str) -> Path:
-    return ROOT_DIR / "regions" / slug / ("t" if variant == DEFAULT else f"t_{variant}")
+    return _fsp.REGIONS / slug / ("t" if variant == DEFAULT else f"t_{variant}")
 
 
 def window_cells(h: np.ndarray, op=0.0) -> np.ndarray:
@@ -282,7 +284,7 @@ def footprints(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray:
     px = lambda x, y: ((x - ox) / RES, (oy - y) / RES)
     for dj in (-1, 0, 1):
         for di in (-1, 0, 1):
-            f = ROOT_DIR / "regions" / slug / "b" / f"{i + di}_{j + dj}.json"
+            f = _fsp.REGIONS / slug / "b" / f"{i + di}_{j + dj}.json"
             if not f.exists():
                 continue
             for b in json.loads(f.read_text())["b"]:
@@ -307,7 +309,7 @@ def paved_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     out = np.zeros((n, n), bool)
     for dj in range(4):
         for di in range(4):
-            f = ROOT_DIR / "regions" / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
+            f = _fsp.REGIONS / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
             if not f.exists():
                 continue
             m = np.asarray(Image.open(f).convert("RGBA"))[1:-1, 1:-1].astype(np.float32) / 255.0
@@ -322,7 +324,7 @@ def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     out = np.full((n, n), np.nan, np.float32)
     for dj in range(4):
         for di in range(4):
-            f = ROOT_DIR / "regions" / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
+            f = _fsp.REGIONS / slug / "m" / "11" / f"{4 * i + di}_{4 * j + dj}.webp"
             if not f.exists():
                 continue
             m = np.asarray(Image.open(f).convert("RGBA"))[1:-1, 1:-1].astype(np.float32) / 255.0
@@ -380,7 +382,7 @@ def shrubs(big: np.ndarray, B: int, n: int, bad: np.ndarray, veg: np.ndarray | N
 def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, float]:
     use(variant)
     t = time.time()
-    lid = ROOT_DIR / "cache" / slug / "lidar"
+    lid = _fsp.CACHE / slug / "lidar"
     i, j = map(int, key.split("_"))
     # read the tile with a 30 m border from its neighbours so crowns on the edge are whole
     B = int(30 / RES)
@@ -456,7 +458,7 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
     if variant == DEFAULT:
         sh = shrubs(big0, B, n, ex["water"] | ex["runway"] | ex["building"] | ex["road"], veg, key,
                     paved_grid(slug, i, j))
-        u = ROOT_DIR / "regions" / slug / "u"
+        u = _fsp.REGIONS / slug / "u"
         u.mkdir(exist_ok=True)
         if len(sh):
             with open(u / f"{key}.bin", "wb") as f:
@@ -532,7 +534,7 @@ def main() -> None:
     if a.score:
         print(json.dumps(score(a.slug), indent=1))
         return
-    lid = ROOT_DIR / "cache" / a.slug / "lidar"
+    lid = _fsp.CACHE / a.slug / "lidar"
     keys = a.only.split(",") if a.only else sorted(f.name[:-8] for f in lid.glob("*_chm.tif"))
     t0, total = time.time(), 0
     counts = {}
@@ -546,12 +548,12 @@ def main() -> None:
         tiles = {k: v for k, v in sorted(counts.items()) if v}
         for k, v in counts.items():
             if not v:
-                (ROOT_DIR / "regions" / a.slug / "t" / f"{k}.bin").unlink(missing_ok=True)
+                (_fsp.REGIONS / a.slug / "t" / f"{k}.bin").unlink(missing_ok=True)
         region.update_layer(a.slug, "trees", level=9, tiles=tiles, count=total,
                             record="uint32 count, then per tree uint16 x, y (2 cm from the tile's SW corner), "
                                    "uint8 h (0.25 m), r, rN, rE, rS, rW (0.1 m)")
         ut = {}
-        for f in sorted((ROOT_DIR / "regions" / a.slug / "u").glob("*.bin")):
+        for f in sorted((_fsp.REGIONS / a.slug / "u").glob("*.bin")):
             ut[f.stem] = int(np.frombuffer(f.read_bytes()[:4], np.uint32)[0])
         region.update_layer(a.slug, "understory", level=9, tiles=ut, count=sum(ut.values()),
                             record="as trees: shrubs where the CHM is 0.5-4 m, one per 3 m cell (WORKPLAN 4.4)")

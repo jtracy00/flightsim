@@ -30,6 +30,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 import numpy as np
 import requests
@@ -147,7 +149,7 @@ class LazCache:
     def __init__(self, need: dict[str, list[str]]):
         import threading
         from webtiles import ROOT_DIR as RD
-        self.dir = RD / "cache" / "lidar_laz"
+        self.dir = _fsp.CACHE / "lidar_laz"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.refs: dict[str, int] = {}
         for urls in need.values():
@@ -330,7 +332,7 @@ PRODUCTS = ("chm", "veg", "ndsm")          # ndsm last: its presence marks a til
 def shared_dir(w: dict) -> Path:
     """Tiles by their UTM corner, shared by every region on the same 1,280 m grid (decision 6)."""
     from webtiles import ROOT_DIR as RD
-    d = RD / "cache" / "lidar_shared" / str(w["epsg"])
+    d = _fsp.CACHE / "lidar_shared" / str(w["epsg"])
     d.mkdir(parents=True, exist_ok=True)
     return d
 

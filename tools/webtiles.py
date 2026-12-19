@@ -24,6 +24,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 import numpy as np
 
@@ -91,7 +93,7 @@ def world(name: str) -> dict:
 
 
 def cache_dir(w: dict) -> Path:
-    d = ROOT_DIR / "cache" / w["name"]
+    d = _fsp.CACHE / w["name"]
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -12,3 +12,4 @@ requests==2.34.2
 trimesh==5.2.1
 lerc==4.0.1         # 3DEP ImageServer LERC (1 cm) elevation blobs, ~4x smaller than LZW TIFF
 pyshp==3.2.0        # Census TIGER/Line shapefiles (roads), pure Python, MIT
+psutil==7.2.2       # build stage timer (WORKPLAN 11.0): machine-wide network and disk bytes

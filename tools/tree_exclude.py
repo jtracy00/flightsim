@@ -16,6 +16,9 @@ import json
 import math
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -49,7 +52,7 @@ def roads(slug: str, i: int, j: int, B: int, n: int, res: float) -> np.ndarray:
     d = ImageDraw.Draw(img)
     for dj in (-1, 0, 1):
         for di in (-1, 0, 1):
-            f = ROOT_DIR / "regions" / slug / "r" / f"{i + di}_{j + dj}.json"
+            f = _fsp.REGIONS / slug / "r" / f"{i + di}_{j + dj}.json"
             if not f.exists():
                 continue
             for r in json.loads(f.read_text())["r"]:
@@ -66,7 +69,7 @@ def runways(slug: str, i: int, j: int, B: int, n: int, res: float) -> np.ndarray
     size, px = _canvas(i, j, B, n, res)
     img = Image.new("L", (size, size), 0)
     d = ImageDraw.Draw(img)
-    f = ROOT_DIR / "regions" / slug / "airfield.json"
+    f = _fsp.REGIONS / slug / "airfield.json"
     if f.exists():
         for rw in json.loads(f.read_text()).get("runways", []):
             (ax, ay), (bx, by) = rw["a"], rw["b"]
@@ -88,7 +91,7 @@ def water(slug: str, i: int, j: int, B: int, n: int, res: float) -> np.ndarray:
     m = np.zeros((6 * 256, 6 * 256), np.float32)                       # 4 x 4 tiles plus one ring around
     for dj in range(-1, 5):
         for di in range(-1, 5):
-            f = ROOT_DIR / "regions" / slug / "c" / "11" / f"{4 * i + di}_{4 * j + dj}.avif"
+            f = _fsp.REGIONS / slug / "c" / "11" / f"{4 * i + di}_{4 * j + dj}.avif"
             if not f.exists():
                 continue
             im = Image.open(f)
@@ -111,7 +114,7 @@ def buildings(slug: str, i: int, j: int, B: int, n: int, res: float) -> np.ndarr
     d = ImageDraw.Draw(img)
     for dj in (-1, 0, 1):
         for di in (-1, 0, 1):
-            f = ROOT_DIR / "regions" / slug / "b" / f"{i + di}_{j + dj}.json"
+            f = _fsp.REGIONS / slug / "b" / f"{i + di}_{j + dj}.json"
             if not f.exists():
                 continue
             for b in json.loads(f.read_text())["b"]:
@@ -137,7 +140,7 @@ REC = np.dtype([("x", "<u2"), ("y", "<u2"), ("h", "u1"), ("r", "u1"), ("rn", "u1
 def _scan_tile(args) -> tuple[str, int, dict, list]:
     slug, d, key = args
     i, j = map(int, key.split("_"))
-    b = (ROOT_DIR / "regions" / slug / d / f"{key}.bin").read_bytes()
+    b = (_fsp.REGIONS / slug / d / f"{key}.bin").read_bytes()
     t = np.frombuffer(b, REC, offset=4, count=int(np.frombuffer(b[:4], np.uint32)[0]))
     res = 0.5
     n = int(S9 / res)
@@ -155,7 +158,7 @@ def _scan_tile(args) -> tuple[str, int, dict, list]:
 
 
 def scan(slug: str, d: str = "t", workers: int = 8) -> dict:
-    keys = sorted(p.stem for p in (ROOT_DIR / "regions" / slug / d).glob("*.bin"))
+    keys = sorted(p.stem for p in (_fsp.REGIONS / slug / d).glob("*.bin"))
     tot = {k: 0 for k in KINDS}
     n, ex = 0, []
     with ProcessPoolExecutor(workers) as pool:

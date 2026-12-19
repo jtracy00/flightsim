@@ -14,6 +14,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
 from . import net
 from .spec import CELLS, ROOT, ROOT_DIR, Region, level_spacing
@@ -41,7 +42,7 @@ LIDAR_JOBS = 4
 
 
 def builds_dir(slug: str) -> Path:
-    d = ROOT_DIR / "cache" / "builds" / slug
+    d = _fsp.CACHE / "builds" / slug
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -218,7 +219,7 @@ def faa(r: Region) -> dict:
             if dist < SURROUND_KM * 1000:
                 apts[row["SITE_NO"]] = {"id": row.get("ARPT_ID", ""), "name": row.get("ARPT_NAME", ""), "use": row.get("FACILITY_USE_CODE", ""),
                                         "km": round(dist / 1000, 1), "in_region": dist < r.radius_m}
-    return {"cycle": ed, "zip": str(z.relative_to(ROOT_DIR)), "url": url, "airports_in_region": sorted(a["id"] for a in apts.values() if a["in_region"]),
+    return {"cycle": ed, "zip": _fsp.rel(z), "url": url, "airports_in_region": sorted(a["id"] for a in apts.values() if a["in_region"]),
             "airports_within_km": {"km": SURROUND_KM, "count": len(apts)}}
 
 
