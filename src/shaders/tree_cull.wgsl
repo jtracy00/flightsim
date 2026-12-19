@@ -19,12 +19,16 @@ struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };
 @group(0) @binding(3) var<storage, read_write> visible: array<u32>;
 @group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> meshBase: array<u32>;   // [2 nv] list offsets, then [2 nv] caps
+// one (first, end) instance range per workgroup: only the pool's filled slots whose bounds touch this pass's
+// frustum (Trees.ranges), so empty capacity and off-frustum tiles cost nothing
+@group(0) @binding(6) var<storage, read> chunks: array<vec2u>;
 
 @compute @workgroup_size(128)
-fn cull(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
+fn cull(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let ch = chunks[wg.x];
+  let i = ch.x + li;
   let total = C.info.x;
-  if (i >= total) { return; }
+  if (i >= ch.y || i >= total) { return; }
   let a = inst[i * 3u];
   let b = inst[i * 3u + 1u];
   if (b.x <= 0.0) { return; }   // empty pool entry

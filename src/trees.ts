@@ -35,6 +35,8 @@ export class Trees implements Drawable {
   fade: [number, number] = [0, 0];
   /** shadow cascades this set casts into (the photo already carries the far trees' shadows) */
   shadowCascades = 3;
+  /** crowns smaller than this (m) cast no shadow */
+  minShadowR = 0;
   /** foliage brightness per LOD (mesh LOD0, mesh LOD1, impostor): the simpler LODs lack the full mesh's
    *  self-shadowing and read brighter at the same tint. setLodGain() applies a change to a loaded set. */
   lodGain: [number, number, number] = [1, 1, 1];
@@ -45,6 +47,11 @@ export class Trees implements Drawable {
   private argsBuf!: GPUBuffer;
   private argsTemplate!: GPUBuffer;
   private cullBufs: GPUBuffer[] = [];
+  private chunkBufs: GPUBuffer[] = [];
+  private chunkCPU!: Uint32Array;
+  /** streamed pools: the filled instance ranges and their bounds (x0, y0, z0, x1, y1, z1, crowns included);
+   *  each pass culls only ranges whose box touches its frustum. Without it the whole pool is culled. */
+  ranges?: () => { start: number; count: number; box: ArrayLike<number> }[];
   private cullGroups: GPUBindGroup[] = [];
   private cullPipe!: GPUComputePipeline;
   private drawBuf!: GPUBuffer;
@@ -307,15 +314,20 @@ export class Trees implements Drawable {
 
     const cmod = shader(d, cullWGSL, "tree_cull.wgsl");
     this.cullPipe = d.createComputePipeline({ layout: "auto", compute: { module: cmod, entryPoint: "cull" } });
+    const maxChunks = Math.ceil(this.total / 128) + 512;
+    this.chunkCPU = new Uint32Array(maxChunks * 2);
     for (let p = 0; p < PASSES; p++) {
       const ub = d.createBuffer({ size: 8 * 16 + 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.cullBufs.push(ub);
+      const cb = d.createBuffer({ size: maxChunks * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: "tree cull chunks" });
+      this.chunkBufs.push(cb);
       this.cullGroups.push(d.createBindGroup({
         layout: this.cullPipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: this.instBuf } },
           { binding: 2, resource: { buffer: A.varBuf } }, { binding: 3, resource: { buffer: this.visBuf } },
           { binding: 4, resource: { buffer: this.argsBuf } }, { binding: 5, resource: { buffer: baseBuf } },
+          { binding: 6, resource: { buffer: cb } },
         ],
       }));
     }
@@ -352,6 +364,8 @@ export class Trees implements Drawable {
     enc.copyBufferToBuffer(this.argsTemplate, 0, this.argsBuf, 0, this.argsTemplate.size);
     const tanY = Math.tan(ctx.cam.fovY / 2);
     const skip = (p: number) => p > 0 && (!ctx.cascadeUpdate[p - 1] || p - 1 >= this.shadowCascades);
+    const ranges = this.ranges ? this.ranges() : [{ start: 0, count: this.total, box: null as ArrayLike<number> | null }];
+    const nChunks: number[] = new Array(PASSES).fill(0);
     for (let p = 0; p < PASSES; p++) {
       if (skip(p)) continue;
       const vp = p === 0 ? ctx.viewProj : ctx.shadowVP[p - 1];
@@ -371,18 +385,39 @@ export class Trees implements Drawable {
       const u = new Float32Array(8 * 4 + 20);
       planes.forEach((pl, i) => u.set(pl, i * 4));
       // w: shadow passes drop crowns smaller than this (about one shadow texel)
-      u.set([...ctx.cam.pos, p > 0 ? ctx.cascadeTexel[p - 1] * 0.8 : 0], 32);
+      u.set([...ctx.cam.pos, p > 0 ? Math.max(ctx.cascadeTexel[p - 1] * 0.8, this.minShadowR) : 0], 32);
       u.set([this.lodScreen[0], this.lodScreen[1], p === 0 ? this.lodScreen[2] : this.lodScreen[2] * 3, tanY], 36);
       new Uint32Array(u.buffer).set([this.total, p, p > 0 ? 1 : 0, this.nv, this.stride, this.nDraw, 0, 0], 40);
       u.set([this.fade[0], this.fade[1], 0, 0], 48);
       d.queue.writeBuffer(this.cullBufs[p], 0, u);
+      // chunk list: ranges whose box is inside every plane (camera-relative), 128 instances per workgroup
+      const cp = ctx.cam.pos, out = this.chunkCPU, cap = out.length / 2;
+      let n = 0;
+      for (const r of ranges) {
+        if (r.count <= 0) continue;
+        const b = r.box;
+        if (b) {
+          let inside = true;
+          for (const pl of planes) {
+            if (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2] === 0) continue;
+            // the box corner furthest along the plane normal
+            const x = (pl[0] >= 0 ? b[3] : b[0]) - cp[0], y = (pl[1] >= 0 ? b[4] : b[1]) - cp[1], z = (pl[2] >= 0 ? b[5] : b[2]) - cp[2];
+            if (pl[0] * x + pl[1] * y + pl[2] * z + pl[3] < 0) { inside = false; break; }
+          }
+          if (!inside) continue;
+        }
+        const end = r.start + r.count;
+        for (let c = r.start; c < end && n < cap; c += 128) { out[2 * n] = c; out[2 * n + 1] = Math.min(c + 128, end); n++; }
+      }
+      nChunks[p] = n;
+      if (n) d.queue.writeBuffer(this.chunkBufs[p], 0, out, 0, n * 2);
     }
     const pass = enc.beginComputePass({ label: "tree cull", timestampWrites: ctx.ts?.("treeCull") });
     pass.setPipeline(this.cullPipe);
     for (let p = 0; p < PASSES; p++) {
-      if (skip(p)) continue;
+      if (skip(p) || !nChunks[p]) continue;
       pass.setBindGroup(0, this.cullGroups[p]);
-      pass.dispatchWorkgroups(Math.ceil(this.total / 128));
+      pass.dispatchWorkgroups(nChunks[p]);
     }
     pass.end();
   }

@@ -209,6 +209,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
 
   // frame-time log for hitch checks
   const frameMs: number[] = [];
+  let benchPause = false;   // perf's busy-time loop renders on its own
   let path: ((t: number) => void) | undefined, pathT = 0;
   /** Fly a straight line at `speed` m/s (default 250 m/s, ~485 kt) for `seconds`; returns hitch stats. */
   const flythrough = async (from: V3, to: V3, speed = 250, alt?: number) => {
@@ -457,11 +458,28 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         }
         const pct = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
         const r1 = (v: number) => Math.round(v * 100) / 100;
+        // busy time: GPU throughput with the animation loop paused. Not rounded to whole vsync intervals the way
+        // the frame interval is (a frame just over 16.7 ms shows as 33 there).
+        const busy: number[] = [];
+        benchPause = true;
+        try {
+          const gz = groundAt(cam.pos[0], cam.pos[1]);
+          // 5 batches of 12 frames queued back to back, one wait each: GPU throughput per frame, no idle gaps
+          renderer.render(cam, settings, gz, 1 / 60);
+          await gpu.device.queue.onSubmittedWorkDone();
+          for (let b = 0; b < 5; b++) {
+            const t0 = performance.now();
+            for (let k = 0; k < 12; k++) renderer.render(cam, settings, gz, 1 / 60);
+            await gpu.device.queue.onSubmittedWorkDone();
+            busy.push((performance.now() - t0) / 12);
+          }
+        } finally { benchPause = false; }
         const mem = (performance as any).memory;
         outp[n] = {
           complete: cam0.complete, agl: r1(cam0.pos[2] - cam0.groundAt), unfocused_frames: hiddenFrames,
           frame_ms: { p50: r1(pct(frameMs.slice(1), 0.5)), p95: r1(pct(frameMs.slice(1), 0.95)), max: r1(Math.max(...frameMs.slice(1))) },
           fps: r1(1000 / pct(frameMs.slice(1), 0.5)),
+          busy_ms: { p50: r1(pct(busy, 0.5)), p90: r1(pct(busy, 0.9)) },
           cpu_ms: { mean: r1(cpuMs.reduce((a, b) => a + b, 0) / cpuMs.length), p95: r1(pct(cpuMs, 0.95)) },
           gpu_ms: Object.fromEntries(Object.entries(gpuSum).map(([k, v]) => [k, r1(v / gpuN)])),
           world: world.stats, scatter: scatter?.stats, buildings: bldgTiles?.stats,
@@ -624,6 +642,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   }
   let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
   const frame = (now: number) => {
+    if (benchPause) { last = now; requestAnimationFrame(frame); return; }
     const dtMs = now - last;
     const dt = Math.min(0.1, dtMs / 1000);
     last = now;

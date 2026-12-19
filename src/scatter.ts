@@ -68,6 +68,7 @@ export class Scatter implements Drawable {
   instances(): Float32Array[] { return this.slots.map((sl, k) => (sl && sl.ready ? this.cpu[k] : null)).filter((a): a is Float32Array => !!a); }
   get variantList() { return this.trees.vars; }
   private counts: number[] = [];
+  private boxes: Float32Array[] = [];
 
   private base: string;
   constructor(private device: GPUDevice, private world: World) { this.base = world.base; }
@@ -90,6 +91,15 @@ export class Scatter implements Drawable {
     // softer between 0.3 and 0.45 (WORKPLAN 3.5, chosen 2026-12-18)
     this.trees.lodScreen = [0.45, 0.15, 0.003];
     this.trees.shadowCascades = 2;
+    // cull only filled slots in each pass's frustum (was the whole 1.07 M capacity, four times a frame)
+    this.trees.ranges = () => {
+      const out: { start: number; count: number; box: ArrayLike<number> }[] = [];
+      for (let k = 0; k < this.slots.length; k++) {
+        if (!this.counts[k] || !this.boxes[k]) continue;
+        out.push({ start: this.slotRange(k)[0], count: this.counts[k], box: this.boxes[k] });
+      }
+      return out;
+    };
     this.slots = new Array(NEAR_SLOTS + FAR_SLOTS).fill(null);
     this.counts = new Array(this.slots.length).fill(0);
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
@@ -116,6 +126,7 @@ export class Scatter implements Drawable {
     }
   }
 
+  // (boxOf below: instance bounds padded by the largest crown and tree height)
   private slotRange(s: number): [number, number] {
     return s < NEAR_SLOTS ? [s * NEAR_CAP, NEAR_CAP] : [NEAR_SLOTS * NEAR_CAP + (s - NEAR_SLOTS) * FAR_CAP, FAR_CAP];
   }
@@ -142,6 +153,7 @@ export class Scatter implements Drawable {
     const [at] = this.slotRange(s);
     if (r.data.length) this.trees.setInstances(at, r.data);
     this.cpu[s] = r.data.subarray(0, r.count * 12);   // for sim.edgeCover and other checks
+    this.boxes[s] = boxOf(this.cpu[s]);
     slot.ready = true;
     this.counts[s] = r.count;
     // the other density of the same tile can go now that this one is drawn
@@ -219,4 +231,16 @@ export class Scatter implements Drawable {
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade: number) {
     if (this.visible) this.trees.draw(pass, g, mode, cascade);
   }
+}
+
+/** Bounds of a slot's instances (x, y, z base), padded by the widest crown (20 m) and the tallest tree (55 m). */
+function boxOf(a: Float32Array): Float32Array {
+  const b = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  for (let k = 0; k < a.length; k += 12) {
+    const x = a[k], y = a[k + 1], z = a[k + 2];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
+    if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+  }
+  b[0] -= 20; b[1] -= 20; b[2] -= 5; b[3] += 20; b[4] += 20; b[5] += 55;
+  return b;
 }
