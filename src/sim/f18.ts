@@ -156,9 +156,11 @@ export class F18 {
       // on-speed (8.1 deg AoA), full flaps, gear down, on a glide path of `gamma` (default -3 deg)
       const cfg = { tef: 45 * D2R, gear: 1 };
       const gam = opts.gamma ?? -3 * D2R;
-      let V = 70;
-      for (let k = 0; k < 30; k++) { const t = this.trim(V, opts.alt, cfg, gam); V *= Math.sqrt(Math.max(0.3, Math.min(3, t.alpha / (8.1 * D2R)))); }
-      const t = this.trim(V, opts.alt, cfg, gam);
+      // solved at the on-speed AoA directly: iterating speed on the plain trim diverged above ~1000 m (thin air
+      // needs a CL the trim's Newton overshot from its fixed start, and the failure read as "too fast")
+      const on = this.trimAtAlpha(8.1 * D2R, opts.alt, cfg, gam);
+      const V = on.V;
+      const t = this.trim(V, opts.alt, cfg, gam, { alpha: 8.1 * D2R, stab: on.stab });
       this.att = qFromEuler(0, t.alpha + gam, opts.heading);
       this.vel = [V * Math.cos(t.alpha), 0, V * Math.sin(t.alpha)];
       this.act.stab = t.stab;
@@ -193,9 +195,26 @@ export class F18 {
 
   approachV = 0;
   /** Steady straight flight trim on flight-path angle gamma: alpha, stabilator and throttle. */
-  trim(V: number, h: number, cfg = { tef: 0, gear: 0 }, gamma = 0) {
+  /** Speed and stabilator for steady flight at a given angle of attack (the approach is flown on AoA): Newton on
+   *  the stabilator for zero pitching moment, speed from the lift balance, repeated until the speed settles. */
+  trimAtAlpha(alpha: number, h: number, cfg = { tef: 0, gear: 0 }, gamma = 0) {
+    const at = isa(h), W = this.mass * G;
+    let V = 70, stab = 0;
+    for (let k = 0; k < 40; k++) {
+      const mach = V / at.a;
+      const f = (s: number) => aero({ alpha, beta: 0, mach, p: 0, q: 0, r: 0, V, stab: s, ail: 0, rud: 0, tef: cfg.tef, gear: cfg.gear, speedbrake: 0, hOverB: 50, stores: this.storeDrag() });
+      for (let i = 0; i < 8; i++) {
+        const c = f(stab), d = (f(stab + 1e-4).Cm - c.Cm) / 1e-4;
+        stab = clamp(stab - c.Cm / (Math.abs(d) > 1e-9 ? d : 1e-9), ACT.stab.min, ACT.stab.max);
+      }
+      const CL = Math.max(f(stab).CL, 0.05);
+      V = Math.sqrt(2 * W * Math.cos(gamma) / (at.rho * GEOM.S * CL));
+    }
+    return { V, stab };
+  }
+  trim(V: number, h: number, cfg = { tef: 0, gear: 0 }, gamma = 0, start?: { alpha: number; stab: number }) {
     const at = isa(h), qbar = 0.5 * at.rho * V * V, mach = V / at.a, W = this.mass * G;
-    let alpha = 0.05, stab = 0;
+    let alpha = start?.alpha ?? 0.05, stab = start?.stab ?? 0;
     for (let k = 0; k < 60; k++) {
       const f = (a: number, s: number) => aero({ alpha: a, beta: 0, mach, p: 0, q: 0, r: 0, V, stab: s, ail: 0, rud: 0, tef: cfg.tef, gear: cfg.gear, speedbrake: 0, hOverB: 50, stores: this.storeDrag() });
       const c = f(alpha, stab);

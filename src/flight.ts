@@ -298,6 +298,8 @@ export async function setupFlight(renderer: Renderer, cam: Camera, canvas: HTMLC
     override: undefined as Partial<typeof jet.surf> | undefined,
     /** cockpit head look (radians), e.g. setLook(0, -0.5) to look down at the panel */
     setLook: (yaw: number, pitch: number) => { look = { yaw, pitch }; },
+    /** restart from the start position (R key); kind "runway" | "air" | "approach", default the page's */
+    restart: (kind?: string) => start(kind as typeof opts.start),
     /** look-dev: move the cockpit eye by (aft, right, up) metres from the design eye */
     setHead: (ds: number, dy: number, dz: number) => { headPos = [ds, dy, dz]; },
     setCamera: (m: CamMode, o?: Partial<typeof orbit>) => { camMode = m; if (m === "cockpit") look = { yaw: 0, pitch: PIT_PITCH }; Object.assign(orbit, { fwd: 0, up: 0, right: 0 }, o ?? {}); smooth.init = false; flyby = undefined; },

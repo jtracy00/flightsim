@@ -39,8 +39,32 @@ export class StaticMesh implements Drawable {
     // roads sit on the smoothed road surface; the UE terrain was lowered 12 cm under them instead
     const params = buffer(d, new Float32Array([...tone, 0, this.kind === "road" ? 0.12 : 0, 0, 0, 0]), GPUBufferUsage.UNIFORM);
     const mod = shader(d, SCENE_PRELUDE + meshWGSL, "meshes.wgsl");
-    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
-    this.group = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: params } }] });
+    // meshes.wgsl is shared with the streamed building tiles (buildings.ts), which add roof drapes and surface
+    // materials at bindings 1-7. These one-off meshes have neither: bind placeholders (drape layer -1 = off,
+    // material layer 0 = plain white with a flat normal and a 4 m tile) so the layout matches.
+    const F = GPUShaderStage.FRAGMENT;
+    const l1 = d.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX | F, buffer: { type: "uniform" } },
+      { binding: 1, visibility: F, buffer: { type: "read-only-storage" } },
+      { binding: 2, visibility: F, texture: { viewDimension: "2d-array" } },
+      { binding: 3, visibility: F, sampler: {} },
+      { binding: 4, visibility: F, texture: { viewDimension: "2d-array" } },
+      { binding: 5, visibility: F, texture: { viewDimension: "2d-array" } },
+      { binding: 6, visibility: F, sampler: {} },
+      { binding: 7, visibility: F, buffer: { type: "read-only-storage" } },
+    ] });
+    const px = (rgba: number[]) => {
+      const t = d.createTexture({ size: [1, 1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      d.queue.writeTexture({ texture: t }, new Uint8Array(rgba), { bytesPerRow: 4 }, [1, 1, 1]);
+      return t.createView({ dimension: "2d-array" });
+    };
+    const smp = d.createSampler();
+    this.group = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: params } },
+      { binding: 1, resource: { buffer: buffer(d, new Float32Array([0, 0, 1, -1]), GPUBufferUsage.STORAGE) } },
+      { binding: 2, resource: px([0, 0, 0, 255]) }, { binding: 3, resource: smp },
+      { binding: 4, resource: px([255, 255, 255, 255]) }, { binding: 5, resource: px([128, 128, 255, 255]) },
+      { binding: 6, resource: smp },
+      { binding: 7, resource: { buffer: buffer(d, new Float32Array([4, 4, 0, 0, 0.5, 0.5, 0.5, 0]), GPUBufferUsage.STORAGE) } }] });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, l1] });
     const vbufs: GPUVertexBufferLayout[] = [{
       arrayStride: 48, attributes: [

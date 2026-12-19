@@ -493,38 +493,70 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     await post(`${tag}/perf.json`, JSON.stringify(meta, null, 1));
     return meta;
   };
-  /** Snapshot gallery (renders/snapshots/<region>/, wiped and rebuilt by tools/snapshots.py): terrain views
-   *  from the current shot set, or, in flight mode (?fly=...), the jet over the region from outside and from
-   *  the cockpit. One PNG each. */
+  /** Snapshot gallery (renders/snapshots/<region>/, wiped and rebuilt by tools/snapshots.py): a small curated set per
+   *  region. Terrain names come from the current shot set; in flight mode (?fly=approach) the names are jet views
+   *  (outside orbits, wingtip vapour, cockpit). A "@sunset" suffix puts the sun 5 deg up in the west-southwest, with
+   *  the exposure raised (there is no auto-exposure yet). */
+  const SUNSET = { az: 255, el: 5 }, SUNSET_EXPOSURE = 3;
+  const SNAP_DEFAULT: Record<string, { terrain: string[]; jet: string[] }> = {
+    pax: { terrain: ["region_5000m", "forest_150m", "shore_30m", "region_1500m@sunset"], jet: ["jet_quarter_front", "jet_vapor_rear", "jet_side@sunset"] },
+    boulder: { terrain: ["region_1500m", "forest_150m", "rwy_final"], jet: ["jet_side", "jet_vapor_side", "jet_quarter_front@sunset"] },
+    nyc: { terrain: ["skyline_1500m", "canyon_30m", "row_street_15m", "skyline_1500m@sunset"], jet: ["jet_chase", "jet_rear_low@sunset", "jet_cockpit"] },
+  };
   const snapshots = async (names?: string[]) => {
     const dir = `snapshots/${name}`;
     const done: string[] = [];
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const split = (n: string) => { const [base, tag] = n.split("@"); return { base, sunset: tag === "sunset", file: tag ? `${base}_${tag}` : base }; };
     if (flight) {
       const views: Record<string, { yaw: number; pitch: number; dist: number; fov: number }> = {
         jet_chase: { yaw: 0.0, pitch: 0.2, dist: 32, fov: 60 },
-        jet_quarter: { yaw: 2.5, pitch: 0.28, dist: 30, fov: 55 },
-        jet_high: { yaw: -1.2, pitch: 0.75, dist: 80, fov: 60 },
+        jet_quarter_front: { yaw: 2.5, pitch: 0.28, dist: 30, fov: 55 },
+        jet_side: { yaw: -1.57, pitch: 0.08, dist: 34, fov: 50 },
+        jet_front_low: { yaw: 3.0, pitch: -0.12, dist: 28, fov: 50 },
+        jet_rear_low: { yaw: 0.45, pitch: -0.1, dist: 26, fov: 55 },
+        jet_quarter_rear: { yaw: -0.8, pitch: 0.14, dist: 38, fov: 55 },
+        jet_high: { yaw: -1.2, pitch: 0.4, dist: 90, fov: 60 },
+        // wingtip vapour: a humid day on the flapped approach makes the tip vortices condense (simulated, not forced)
+        jet_vapor_rear: { yaw: 0.55, pitch: 0.12, dist: 30, fov: 55 },
+        jet_vapor_side: { yaw: -1.25, pitch: 0.18, dist: 45, fov: 50 },
+        jet_vapor_quarter: { yaw: 2.6, pitch: 0.12, dist: 40, fov: 55 },
       };
-      for (const [k, v] of Object.entries(views)) {
-        flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: 0, up: 0, right: 0 });
-        hfov = v.fov;
-        await new Promise((r) => setTimeout(r, 1500));
-        await save(`${dir}/${k}`); done.push(k);
-      }
-      flight.setCamera("cockpit"); flight.setLook(0, -0.12); flight.setHead(0, 0, 0); hfov = 75;
-      await new Promise((r) => setTimeout(r, 1500));
-      await save(`${dir}/jet_cockpit`); done.push("jet_cockpit");
+      const list = names ?? SNAP_DEFAULT[name]?.jet ?? ["jet_chase", "jet_side", "jet_vapor_rear", "jet_cockpit"];
+      const keep = { sun: settings.sunDir, hum: flight.humidity, hfov, exp: settings.exposure };
+      try {
+        for (const n of list) {
+          const { base, sunset, file } = split(n);
+          const vapor = base.startsWith("jet_vapor");
+          settings.sunDir = sunset ? sunDirOf(SUNSET) : keep.sun;
+          settings.exposure = keep.exp * (sunset ? SUNSET_EXPOSURE : 1);
+          flight.humidity = vapor ? 1 : keep.hum;
+          // the approach flies open-loop: restart from 3 nm out for every frame; vapour trails need a few seconds to stream out
+          flight.restart();
+          await wait(vapor ? 5000 : 1000);
+          if (base === "jet_cockpit") { flight.setCamera("cockpit"); flight.setLook(0, -0.12); flight.setHead(0, 0, 0); hfov = 75; }
+          else {
+            const v = views[base];
+            if (!v) continue;
+            flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: 0, up: 0, right: 0 });
+            hfov = v.fov;
+          }
+          await wait(1500);
+          await save(`${dir}/${file}`); done.push(file);
+        }
+      } finally { settings.sunDir = keep.sun; settings.exposure = keep.exp; flight.humidity = keep.hum; hfov = keep.hfov; flight.setCamera("chase"); }
       return done;
     }
-    const pick = names ?? ["region_5000m", "region_1500m", "forest_150m", "forest_edge_8m", "field_60m", "suburb_150m",
-      "house_30m", "commercial_150m", "shore_30m", "rwy_final", "skyline_1500m", "rooftop_150m", "canyon_30m", "row_street_15m", "street_2m"];
+    const list = names ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
     const restore = fixConditions();
     try {
-      for (const n of pick) {
-        const q = SHOTS()[n];
+      for (const n of list) {
+        const { base, sunset, file } = split(n);
+        const q = SHOTS()[base];
         if (!q) continue;
-        await placeShot(q);
-        await save(`${dir}/${n}`); done.push(n);
+        const exp = q.exposure ?? (shots.exposure ? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air) : settings.exposure);
+        await placeShot(sunset ? { ...q, sun: SUNSET, exposure: exp * SUNSET_EXPOSURE } : q);
+        await save(`${dir}/${file}`); done.push(file);
       }
     } finally { restore(); }
     return done;
