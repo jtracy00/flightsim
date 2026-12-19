@@ -22,6 +22,9 @@ struct VO {
   @location(2) uv: vec2f,
   @location(3) col: vec4f,
   @location(4) @interpolate(flat) slot: u32,
+  // street canyon (buildings_worker Canyon): street width and the opposite eave above this wall's base, m;
+  // x = 0: open
+  @location(5) @interpolate(flat) cyn: vec2f,
 };
 
 @vertex fn vs(v: VI, @builtin(instance_index) inst: u32) -> VO {
@@ -30,7 +33,13 @@ struct VO {
   let world = v.pos + vec3f(0.0, 0.0, MP.lift.x);
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;
-  o.nrm = v.nrm;
+  let nl = length(v.nrm);
+  o.nrm = v.nrm / max(nl, 1e-6);
+  o.cyn = vec2f(0.0);
+  if (nl > 1.5) {
+    let c = u32(round(nl - 1.0)) - 1u;
+    o.cyn = vec2f(f32(c % 32u) * 2.0, f32(c / 32u) * 4.0);
+  }
   o.uv = v.uv;
   o.col = v.col;
   return o;
@@ -484,14 +493,27 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   // Street-canyon sky occlusion (WORKPLAN 5B.6): low on a wall the opposite buildings and the street hide most of
   // the sky; it opens over the first ~10 floors (UV y counts floors). Houses only get a contact band at the base.
   let typW = floor(i.col.a * 255.0 / 64.0 + 0.002);
+  // Sky visibility from the real building across the street (buildings_worker Canyon): at height h on the wall
+  // the opposite eave stands at elevation a, tan a = (H - h) / W, and a vertical wall facing an infinite
+  // canyon wall sees the sky fraction 1 - sin a of its open-sky share. Houses also keep a contact band.
   var ao = 1.0;
-  if (vert > 0.5 && typW < 2.5) {
-    ao = select(0.45 + 0.55 * smoothstep(0.0, 10.0, i.uv.y), 0.7 + 0.3 * smoothstep(0.0, 0.6, i.uv.y), typW < 0.5);
+  var oppVF = 0.0;   // view factor of the opposite facade (above and below this point's horizon)
+  if (vert > 0.5 && i.cyn.x > 0.0) {
+    let h = i.uv.y * 3.3;   // UV y counts floors (3.1-3.9 m by type)
+    let W = max(i.cyn.x, 1.0);
+    let tA = max(i.cyn.y - h, 0.0) / W;
+    let sinA = tA / sqrt(1.0 + tA * tA);
+    let tB = h / W;
+    ao = 1.0 - sinA;
+    oppVF = 0.5 * (sinA + tB / sqrt(1.0 + tB * tB)) * step(0.01, i.cyn.y);
   }
-  let bounce = (s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0)) * vert
+  if (vert > 0.5 && typW < 0.5) { ao *= 0.7 + 0.3 * smoothstep(0.0, 0.6, i.uv.y); }
+  // light off the sunlit facade opposite (albedo ~0.3, about 60 % of it in sun in a street canyon)
+  let oppSun = max(dot(-n, F.sunDir.xyz), 0.0);
+  let bounce = (s.col / PI * Ew * (0.5 * 0.18 * max(F.sunDir.z, 0.0) * mix(0.4, 1.0, ao) + 0.3 * 0.6 * oppSun * oppVF) * vert
              // the extra fill is light from the surroundings (other walls, trees, pavement), neutral rather than
              // a second helping of blue sky: shaded walls read grey-warm in the street photos, not blue
-             + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.9 * vert) * ao;
+             + s.col * vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.04, 1.0, 0.92) * 0.9 * vert * mix(0.6, 1.0, ao));
   var lit = shade(s.col, n, V, i.world, s.rough, 0.08 * s.spec, sh) - s.col * ambientFor(n) * (1.0 - ao);
   // commercial glass reflects the real sky (WORKPLAN 5B.4): each pane tilted a little differently (the uneven
   // reflections of real curtain walls), the reflection fading to the facades opposite when it points low, and

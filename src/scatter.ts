@@ -163,12 +163,25 @@ export class Scatter implements Drawable {
     }
   }
 
-  private update(cam: ArrayLike<number>) {
+  private update(cam: ArrayLike<number>, view?: { fovY: number; aspect: number; forward: ArrayLike<number> }) {
     const S = this.world.meta.root / 2 ** L, half = this.world.meta.root / 2;
     const agl = cam[2] - this.world.heightAt(cam[0], cam[1]);
     const want = new Map<string, { far: boolean; d: number; i: number; j: number }>();
+    // zoomed in (narrower than the 75 deg default): trees reach farther inside the view, so a long lens doesn't
+    // show them thinning out at a fixed distance; the extra tiles are only those in the view cone, so the slots
+    // still suffice (WORKPLAN 4.8 loose end). Fade moves out with the reach.
+    let zoom = 1, fx = 0, fy = 0, cosC = 1;
+    if (view) {
+      const tH = Math.tan(view.fovY / 2) * view.aspect;
+      zoom = Math.min(2, Math.max(1, Math.tan((75 * Math.PI) / 360) / tH));
+      const fl = Math.hypot(view.forward[0], view.forward[1]);
+      if (fl > 0.2) { fx = view.forward[0] / fl; fy = view.forward[1] / fl; cosC = Math.cos(Math.atan(tH) + 0.15); }
+      else zoom = 1;   // looking straight down: no cone to extend along
+    }
+    const farM = FAR_M * zoom;
+    this.trees.fade = [farM - 1500, farM - 150];
     if (agl < MAX_AGL) {
-      const n = Math.ceil(FAR_M / S) + 1;
+      const n = Math.ceil(farM / S) + 1;
       const ci = Math.floor((cam[0] + half) / S), cj = Math.floor((cam[1] + half) / S);
       for (let dj = -n; dj <= n; dj++) for (let di = -n; di <= n; di++) {
         const i = ci + di, j = cj + dj, key = `${i}_${j}`;
@@ -177,7 +190,11 @@ export class Scatter implements Drawable {
         const x0 = -half + i * S, y0 = -half + j * S;
         const dx = Math.max(x0 - cam[0], 0, cam[0] - x0 - S), dy = Math.max(y0 - cam[1], 0, cam[1] - y0 - S);
         const d = Math.hypot(dx, dy, Math.max(0, agl - 300));
-        if (d > FAR_M) continue;
+        if (d > farM) continue;
+        if (d > FAR_M) {   // beyond the usual reach: only tiles whose centre is inside the view cone
+          const cx = x0 + S / 2 - cam[0], cy = y0 + S / 2 - cam[1], cl = Math.hypot(cx, cy);
+          if ((cx * fx + cy * fy) / cl < cosC) continue;
+        }
         want.set(key, { far: d > NEAR_M, d, i, j });
       }
     }
@@ -225,7 +242,7 @@ export class Scatter implements Drawable {
 
   prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
     if (!this.visible) return;
-    this.update(ctx.cam.pos);
+    this.update(ctx.cam.pos, ctx.cam);
     this.trees.prepare(enc, ctx);
   }
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade: number) {

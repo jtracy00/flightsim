@@ -534,7 +534,15 @@ def _built_mask(xs: np.ndarray, ys: np.ndarray):
     if not found:
         return None
     from scipy import ndimage
-    return ndimage.binary_dilation(np.asarray(img) > 0, iterations=max(1, int(round(2 / res))))
+    m = ndimage.binary_dilation(np.asarray(img) > 0, iterations=max(1, int(round(2 / res))))
+    # rear yards and light wells enclosed by buildings count as built too (WORKPLAN 5B.6): the bare-earth DEM is
+    # interpolated level under a city block, so a shaded yard passed the flatness test and drew as water.
+    # Closing by 15 m on a ~1.25 m grid; open water between piers is hydro-flattened and kept by the DEM test.
+    f = max(1, int(round(1.25 / res)))
+    small = m[::f, ::f]
+    closed = ndimage.binary_closing(small, iterations=max(1, int(round(15 / (res * f)))))
+    up = np.repeat(np.repeat(closed, f, 0), f, 1)[: m.shape[0], : m.shape[1]]
+    return m | up
 
 
 def _bake_block(job):

@@ -102,6 +102,56 @@ function footprints(i: number, j: number): Promise<Foot[]> {
   return footCache.get(k)!;
 }
 
+/** TIGER roads of a level-9 tile (r/, tools/rb roads stage): segments (ax, ay, bx, by, half width) on a 16 m grid */
+interface Roads { seg: number[]; grid: Map<number, number[]> }
+const roadCache = new Map<string, Promise<Roads>>();
+function roads(i: number, j: number): Promise<Roads> {
+  const k = `${i}_${j}`;
+  if (!roadCache.has(k)) {
+    if (roadCache.size > 64) roadCache.delete(roadCache.keys().next().value!);
+    roadCache.set(k, fetch(`${cfg.base}/r/${k}.json`).then((r) => (r.ok ? r.json() : { r: [] })).catch(() => ({ r: [] })).then((d) => {
+      const out: Roads = { seg: [], grid: new Map() };
+      for (const rr of d.r as number[][]) {
+        const hw = rr[1] / 2;
+        for (let q = 2; q + 3 < rr.length; q += 2) {
+          const id = out.seg.length / 5, ax = rr[q], ay = rr[q + 1], bx = rr[q + 2], by = rr[q + 3];
+          out.seg.push(ax, ay, bx, by, hw);
+          const e = hw + 1;
+          for (let gi = Math.floor((Math.min(ax, bx) - e) / 16); gi <= Math.floor((Math.max(ax, bx) + e) / 16); gi++)
+            for (let gj = Math.floor((Math.min(ay, by) - e) / 16); gj <= Math.floor((Math.max(ay, by) + e) / 16); gj++) {
+              const key = gi * 100003 + gj; let l = out.grid.get(key); if (!l) out.grid.set(key, (l = [])); l.push(id);
+            }
+        }
+      }
+      return out;
+    }));
+  }
+  return roadCache.get(k)!;
+}
+/** A lidar tree is placed under its crown's middle, which for a street tree is often over the roadway: move a
+ *  trunk that lands on a road to 1.2 m past the nearest edge (the curb strip). Farther than 8 m is left alone
+ *  (a tree on a median the road width includes). WORKPLAN 5B.6 loose ends. */
+function curb(R: Roads, x: number, y: number): [number, number] {
+  const l = R.grid.get(Math.floor(x / 16) * 100003 + Math.floor(y / 16));
+  if (!l) return [x, y];
+  let bx = x, by = y, best = Infinity;
+  for (const id of l) {
+    const o = id * 5, ax = R.seg[o], ay = R.seg[o + 1], ex = R.seg[o + 2] - ax, ey = R.seg[o + 3] - ay, hw = R.seg[o + 4];
+    const L2 = ex * ex + ey * ey;
+    if (L2 < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / L2));
+    const px = ax + ex * t, py = ay + ey * t, dx = x - px, dy = y - py, d = Math.hypot(dx, dy);
+    if (d >= hw) continue;
+    const move = hw + 1.2 - d;
+    if (move > 8 || move >= best) continue;
+    // away from the centreline (perpendicular; a trunk right on it goes to the left side)
+    let nx = dx, ny = dy;
+    if (d < 1e-3) { const L = Math.sqrt(L2); nx = -ey / L; ny = ex / L; } else { nx /= d; ny /= d; }
+    best = move; bx = px + nx * (hw + 1.2); by = py + ny * (hw + 1.2);
+  }
+  return [bx, by];
+}
+
 /** ax: crown aspect E-W over N-S as a horizontal stretch (sqrt(rx / ry), clamped), 1 for a round crown */
 interface LidarTree { x: number; y: number; h: number; r: number; ax: number }
 const treeCache = new Map<string, Promise<LidarTree[]>>();
@@ -146,8 +196,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
   treeSet ??= new Set(cfg.treeTiles ?? []);
   const lidar = treeSet.has(`${job.i >> 1}_${job.j >> 1}`);
-  const [veg, hts, blds, found] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j),
-    footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([])]);
+  const [veg, hts, blds, found, rds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j),
+    footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([]), roads(job.i >> 1, job.j >> 1)]);
   // canopy occupancy (crown discs at 2 m) over this tile plus a 30 m margin, from this and the neighbouring
   // lidar tiles: a tree with open ground beside it stands on a forest edge (4.4)
   const OG = 2, OM = 30, ON = Math.ceil((S + 2 * OM) / OG);
@@ -230,6 +280,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     if (lidar) {
       lt = found2[q];
       x = lt.x; y = lt.y; gx = Math.round(x * 50); gy = Math.round(y * 50);   // per-tree hashes, stable across tiles
+      const m = curb(rds, x, y);
+      if (!onRoof(m[0], m[1])) { x = m[0]; y = m[1]; }   // not into a building beside a narrow street
       if (job.far && hash(gx, gy, 3) > 0.3 && lt.h < 22) continue;          // far: tall trees and a third of the rest
     } else {
       const gi = (q % (GRID / step)) * step, gj = Math.floor(q / (GRID / step)) * step;
@@ -390,7 +442,9 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       out_[q] = t.x; out_[q + 1] = t.y; out_[q + 2] = ground(t.x, t.y) - 0.15; out_[q + 3] = hash(gx, gy, 117) * Math.PI * 2;
       out_[q + 4] = Math.max(0.6 * ssz, Math.min(1.8 * ssz, t.r / (SV.cover_radius_m ?? SV.crown_radius_m))); out_[q + 5] = ssz; out_[q + 6] = si;
       out_[q + 7] = hash(gx, gy, 118);
-      out_[q + 8] = sb[0] * Math.min(mixc(0), g * 1.1); out_[q + 9] = sb[1] * g; out_[q + 10] = sb[2] * Math.min(mixc(2), g * 1.1);
+      // hue within +-6 % of the green channel, as for the trees (it took the photo's hue up to +10 %)
+      const hue = (k: number) => Math.min(1.06, Math.max(0.94, mixc(k) / g));
+      out_[q + 8] = sb[0] * g * hue(0); out_[q + 9] = sb[1] * g; out_[q + 10] = sb[2] * g * hue(2);
       n++;
     }
   }

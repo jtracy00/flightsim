@@ -105,7 +105,15 @@ struct MVO {
   let nr = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
   o.nrm = normalize(vec3f(nr.xy / an, nr.z));
   o.uv = uv;
-  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * D.gain;
+  // LOD1 reads brighter than LOD0 by an amount that depends on the view: straight down it wants ~0.6, at 150 m
+  // oblique ~0.8 (WORKPLAN 4.8); lodGain[1] (0.7) is the middle, moved by the depression angle of this tree
+  var gain = D.gain;
+  if (gain < 0.99) {
+    let dv = world - F.camPos;
+    let down = saturate(-dv.z / max(length(dv), 1.0));
+    gain += 0.14 - 0.24 * smoothstep(0.35, 0.95, down);
+  }
+  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * gain;
   o.ao = crownAO(p, vi);
   o.atlas = u32(vi.info.y);
   return o;

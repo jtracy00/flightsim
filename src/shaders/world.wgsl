@@ -504,6 +504,10 @@ fn fs(i: VOut) -> FOut {
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
   // to the street photos (WORKPLAN 5B.4)
   land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
+  // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), off the forest floor
+  // (under a canopy the surroundings are leaves; WORKPLAN 5B.6)
+  land += alb * (1.0 - sh) * dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5
+        * (1.0 - mw.a * i.hasMat);
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one

@@ -493,6 +493,42 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     await post(`${tag}/perf.json`, JSON.stringify(meta, null, 1));
     return meta;
   };
+  /** Snapshot gallery (renders/snapshots/<region>/, wiped and rebuilt by tools/snapshots.py): terrain views
+   *  from the current shot set, or, in flight mode (?fly=...), the jet over the region from outside and from
+   *  the cockpit. One PNG each. */
+  const snapshots = async (names?: string[]) => {
+    const dir = `snapshots/${name}`;
+    const done: string[] = [];
+    if (flight) {
+      const views: Record<string, { yaw: number; pitch: number; dist: number; fov: number }> = {
+        jet_chase: { yaw: 0.0, pitch: 0.2, dist: 32, fov: 60 },
+        jet_quarter: { yaw: 2.5, pitch: 0.28, dist: 30, fov: 55 },
+        jet_high: { yaw: -1.2, pitch: 0.75, dist: 80, fov: 60 },
+      };
+      for (const [k, v] of Object.entries(views)) {
+        flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: 0, up: 0, right: 0 });
+        hfov = v.fov;
+        await new Promise((r) => setTimeout(r, 1500));
+        await save(`${dir}/${k}`); done.push(k);
+      }
+      flight.setCamera("cockpit"); flight.setLook(0, -0.12); flight.setHead(0, 0, 0); hfov = 75;
+      await new Promise((r) => setTimeout(r, 1500));
+      await save(`${dir}/jet_cockpit`); done.push("jet_cockpit");
+      return done;
+    }
+    const pick = names ?? ["region_5000m", "region_1500m", "forest_150m", "forest_edge_8m", "field_60m", "suburb_150m",
+      "house_30m", "commercial_150m", "shore_30m", "rwy_final", "skyline_1500m", "rooftop_150m", "canyon_30m", "row_street_15m", "street_2m"];
+    const restore = fixConditions();
+    try {
+      for (const n of pick) {
+        const q = SHOTS()[n];
+        if (!q) continue;
+        await placeShot(q);
+        await save(`${dir}/${n}`); done.push(n);
+      }
+    } finally { restore(); }
+    return done;
+  };
   // jet look-dev: orbit views matching the reference photos, one labelled sheet
   const JET_VIEWS: Record<string, { yaw: number; pitch: number; dist: number; fov: number; fwd?: number; up?: number; right?: number }> = {
     side_r: { yaw: -1.62, pitch: 0.03, dist: 26, fov: 45 },
@@ -630,7 +666,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+  (window as any).sim = { snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

@@ -148,6 +148,10 @@ def lidar_canopy(ldir: Path, w: dict, origin, shape):
                 with rasterio.open(pc) as r:
                     ch = r.read(1); cn = r.nodata
                 tall = ((ch != cn) if cn is not None else np.isfinite(ch)) & (ch > CANOPY_M)
+                if tall.shape != nd.shape:   # the CHM is often 0.5 m against the 1 m nDSM: bring it to the nDSM grid
+                    k = tall.shape[0] // nd.shape[0]
+                    m = nd.shape[0]
+                    tall = tall[: m * k, : m * k].reshape(m, k, m, k).mean((1, 3)) > 0.5
             n = nd.shape[0] // f
             blk = lambda a: a[: n * f, : n * f].reshape(n, f, n, f).mean((1, 3))
             tx0, ty1 = -half + i * S9, -half + (j + 1) * S9            # tile's west edge, north edge

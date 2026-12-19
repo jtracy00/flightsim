@@ -31,10 +31,63 @@ function rng(seed: number) {
 }
 const surf = (t: number, style = 0, rnd = 0) => (t * 64 + style * 16 + rnd) / 255;
 
+/** Street canyons (WORKPLAN 5B.6): every building's walls hashed on an 8 m grid, so a wall can find the building
+ *  across the street (one ray from its middle along its normal, up to 60 m) and that building's eave height.
+ *  The answer rides in the wall normal's length (meshes.wgsl decodes it): 1 + qW + 32 qH, W = 2 qW m street width,
+ *  H = 4 qH m of the opposite eave above this wall's base; a plain unit normal means open sky. Buildings in the
+ *  next tile are not seen (those walls read as open). */
+class Canyon {
+  private seg: number[] = [];   // ax, ay, bx, by, owner, top z
+  private grid = new Map<number, number[]>();
+  private static C = 8;
+  private key(i: number, j: number) { return (i + 32768) * 65536 + (j + 32768); }
+  add(owner: number, ring: P[], top: number) {
+    const C = Canyon.C;
+    for (let k = 0; k < ring.length; k++) {
+      const a = ring[k], b = ring[(k + 1) % ring.length], id = this.seg.length / 6;
+      this.seg.push(a[0], a[1], b[0], b[1], owner, top);
+      const i0 = Math.floor(Math.min(a[0], b[0]) / C), i1 = Math.floor(Math.max(a[0], b[0]) / C);
+      const j0 = Math.floor(Math.min(a[1], b[1]) / C), j1 = Math.floor(Math.max(a[1], b[1]) / C);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) continue;   // absurdly long edge: skip rather than flood the grid
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const kk = this.key(i, j); let l = this.grid.get(kk); if (!l) this.grid.set(kk, (l = [])); l.push(id);
+      }
+    }
+  }
+  query(owner: number, a: P, b: P, n: number[], z0: number): number {
+    const C = Canyon.C, S = this.seg;
+    const mx = (a[0] + b[0]) / 2 + n[0] * 0.2, my = (a[1] + b[1]) / 2 + n[1] * 0.2;
+    let best = 60, top = 0;
+    const seen = new Set<number>();
+    for (let t = 0; t <= best + C; t += C / 2) {
+      const kk = this.key(Math.floor((mx + n[0] * t) / C), Math.floor((my + n[1] * t) / C));
+      for (const id of this.grid.get(kk) ?? []) {
+        if (seen.has(id)) continue; seen.add(id);
+        const o = id * 6;
+        if (S[o + 4] === owner) continue;
+        // m + n t = A + (B - A) u
+        const ex = S[o + 2] - S[o], ey = S[o + 3] - S[o + 1];
+        const den = n[0] * ey - n[1] * ex;
+        if (Math.abs(den) < 1e-6) continue;
+        const qx = S[o] - mx, qy = S[o + 1] - my;
+        const tt = (qx * ey - qy * ex) / den, u = (qx * n[1] - qy * n[0]) / den;
+        if (u < 0 || u > 1 || tt < 0.5 || tt >= best) continue;
+        best = tt; top = S[o + 5];
+      }
+      if (top && t > best) break;
+    }
+    if (!top) return 1;
+    const qW = Math.min(31, Math.max(1, Math.round(best / 2))), qH = Math.min(127, Math.max(0, Math.round((top - z0) / 4)));
+    return 2 + qW + 32 * qH;
+  }
+}
+
 class Builder {
   v: number[] = [];
   idx: number[] = [];
   private n = 0;
+  /** set while a building's walls are made: the street-canyon code for a wall (Canyon.query) */
+  cyn: ((a: P, b: P, n: number[], z0: number) => number) | null = null;
   vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, w: number, c: number[]) {
     this.v.push(x, y, z, nx, ny, nz, u, w, c[0], c[1], c[2], c[3]);
     return this.n++;
@@ -59,6 +112,7 @@ class Builder {
       let n = [dy / len, -dx / len, 0];
       let pa = a, pb = b;
       if (inward) { n = [-n[0], -n[1], 0]; pa = b; pb = a; }
+      else if (this.cyn) { const sc = this.cyn(a, b, n, z0); n = [n[0] * sc, n[1] * sc, 0]; }
       this.quad([[pa[0], pa[1], z0], [pb[0], pb[1], z0], [pb[0], pb[1], z1], [pa[0], pa[1], z1]], n,
         [[0, 0], [bays, 0], [bays, fl], [0, fl]], [...(k === frontK && frontRgb ? frontRgb : rgb), k === frontK ? frontS : s]);
     }
@@ -159,8 +213,23 @@ async function gen(job: BJob): Promise<BResult> {
     return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
   };
   const B = new Builder();
-  for (const r0 of recs) {
-    if (!Array.isArray(r0)) { genV2(B, r0, ground); continue; }
+  const canyon = new Canyon();
+  recs.forEach((r0, k) => {
+    if (Array.isArray(r0)) return;
+    const ring = ringOf(r0.o);
+    if (ring.length < 3) return;
+    if (area2(ring) < 0) ring.reverse();
+    const base = Math.min(...ring.map((p) => ground(p[0], p[1]))) - 0.3;
+    canyon.add(k, ring, base + 0.3 + r0.e);
+  });
+  for (let k = 0; k < recs.length; k++) {
+    const r0 = recs[k];
+    if (!Array.isArray(r0)) {
+      B.cyn = (a, b, n, z0) => canyon.query(k, a, b, n, z0);
+      genV2(B, r0, ground);
+      B.cyn = null;
+      continue;
+    }
     const r = r0;
     const [kind, eaveH, ridgeH, pitched, rr, rg, rb, seed] = r;
     const R = rng(seed);
