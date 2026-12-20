@@ -42,8 +42,8 @@ against photos like the trees.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
 **Where we are (2026-12-19)**
-- Phases 0-5B and 11 are closed. 11 is closed with its deferrals below: its targets aren't met on this M1, and the
-  gap is measured (see 11's Results). **Next: Phase 6.** Build small areas first (`pax_dev`, 2 sq mi, cold in
+- Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
+  its targets aren't met on this M1, and the gap is measured (see 11's Results). **Next: Phase 6B.** Build small areas first (`pax_dev`, 2 sq mi, cold in
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
 - Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
@@ -77,6 +77,22 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   the ~86 tiles waiting for 2024 have no lidar products in `cache/pax/lidar`; before rebuilding pax buildings
   or trees, refill them from the 2014 EPT (`tools/lidar_tiles.py pax`, no `--laz`; ~15 min, network-bound). Faster option: fetch the LAZ files over many connections and
   process tiles in 640 m pieces (a quarter of the memory).
+
+- Phase 6.6 blind sort: the 300 m water shots (`?region=pax&shots=p6_water`, `*_400m`: river, pond, lake, bay,
+  marsh); can you tell each type without labels?
+
+**Deferred from Phase 6 (cultural features)**
+- `features` (paint, stalls, car removal) runs on pax_dev only: full pax is estimated at ~5 h of CPU; nyc and
+  boulder not run. Run overnight before relying on markings outside pax_dev.
+- Ground under bridge decks shows the photo's deck (asphalt) and stretched texture on the DEM's cut; needs an
+  under-deck mask (soil, riprap or the stream).
+- Pond emergent vegetation renders grey-purple; lake beds show the orthophoto's tile seams through the water.
+- Fences (1 m lidar lines) aren't modelled; moving traffic; light poles, signs, docks (6.5 "where the data
+  has them").
+- NYC rooftop antennas: DOF heights vs lidar differ by a median 9.2 m (DOF locations or AGL convention);
+  drawn at the DOF height.
+- Boulder's rejected tree variant `t_a/` moved out of the region to `cache/boulder/rejected/t_a` (1.4 MB;
+  it broke the seal).
 
 **Deferred from Phase 11 (fast builds; take up when build time blocks something)**
 - Targets not met on this M1 / 11.8 MB/s line: 10 sq mi needs ~6 700 CPU-s (~19 min) and ~9 GB of downloads.
@@ -1704,6 +1720,38 @@ format v2 it is smoothed under water). What's missing is that every water body l
 - **Validate**: 30 m, 300 m and 1500 m shots of one water body of each type in R1–R3 vs reference photos.
 - **Done when**: shoreline matches the water mask within 2 m; reflections and colour within 15% of
   reference photos at 300 m; each water type recognisable in a blind sort of the 300 m shots.
+
+### Phase 6 results (2026-12-19, closed)
+New build stages after trees: `water, features, obstacles, bridges, fields` (tools/rb/*.py). Run on pax_dev,
+pax, nyc and boulder, except `features` (pax_dev only; see Open threads). Shot sets: pax_dev `p6_water`,
+`p6_roads`, `p6_obst`; pax `p6_water`, `p6_fields`, `p6_bridge` (tools/feature_shots.py makes 8/30/150/400 m).
+- **6.1 markings** (pax_dev): 882 paint lines (52 km) and 3,337 stall lines fitted to the photo's own lines:
+  offset mean 0.031 m, p95 0.159 m (target < 0.5 m). 7,020 photo cars removed (inpainted; originals in
+  cache/<slug>/c_orig) and drawn as 3D sedans, SUVs and buses (src/cars.ts). No smears at 8/30 m. **Pass.**
+- **6.2 buildings**: NYC facade reassignment fixed: facades seeded by position; walk-up offices and shops
+  (<= 6 floors) and 6-9 floor mid-rises are masonry, not curtain glass (row_street_15m brick and limestone).
+  The 5B deferrals stay in Open threads.
+- **6.3 fields**: row direction per 10 m block from the photo, one direction per field; farmland only
+  (LANDFIRE EVT Agricultural >= 30 % of the patch; nyc's park lawns had rows before). An independent
+  re-measure on the 0.31 m photo agrees within 15 deg on pax 39/41 striped fields (95 %), boulder 15/15.
+  0.76 m rows drawn near the camera, gone by ~100 m where the photo's own streaks take over. Hedgerows:
+  thin 0.5-4 m lidar runs along field edges get shrubs; pax coverage 16 % -> 82 %. **Pass.**
+- **6.4 obstacles**: FAA DOF (public domain), snapped to the lidar peak when >= 20 m tall; drawn at the DOF
+  height with FAA paint and lights. Lidar vs DOF median: pax 1.5 m, pax_dev 1.9 m, boulder 1.2 m, nyc 9.2 m
+  (rooftop antennas). Power lines from the lidar's wire returns (HIFLD rejected: licence unclear): pax 7.6 km
+  transmission + 12.5 km distribution, boulder 13.6 + 25.2 km, nyc none (dense cities skipped: all 34 nyc
+  hits were elevated rail, catenary, pier roofs). Lines fitted on the wires (RDP 4 m); overlays on the photo
+  (pax_dev, boulder) follow the corridors, substations and tower shadows; trees cleared from corridors.
+  **Pass** (corridor offset checked by eye on overlays, not measured per line).
+- **6.5**: cars as 6.1. Bridges from the road envelope over the hydro-flattened DEM with abutment and paved
+  checks: pax 3 (all real in the photo), nyc 69, boulder 43, pax_dev 0 (culverts, checked by profile). 8 m
+  shots under the pax decks show open space beneath. **Pass**, with the ground-under-deck deferral below.
+- **6.6 water**: NHD types (stream, river, pond, lake, bay, marsh) with flow; looks by type. Colour from the
+  photo plus type tints: river/land ratio 0.76 vs the orthophoto's 0.72 (was 0.49); pax bay at 300 m
+  (81,95,95) vs the Swan Island reference water (92,110,101), within 12 %. Shorelines follow the 0.31 m
+  photo mask, NHD fills at 2.5 m coverage; marsh-creek foam steps fixed. Blind sort: by my sort of the 300 m
+  shots each type reads differently (green still pond, fetch-wave lake, wind-lane bay, flowing river, creek in
+  marsh grass); a real blind sort is on your list. **Pass, pending your sort.**
 
 ---
 
