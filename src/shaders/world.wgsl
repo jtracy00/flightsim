@@ -603,6 +603,7 @@ fn fs(i: VOut) -> FOut {
   let wetKeep = max(select(0.0, 1.0, wi.t >= 1 && wi.t <= 6), saturate(wi.nhd * 3.0));
   var alb = deshadow(max(c.rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
   let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
+  let alb0 = alb;      // the photo before ground detail, crop rows and paint: the water's own colour (6.6)
   // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
   // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
   let tx = 1.0 / CN;
@@ -709,14 +710,22 @@ fn fs(i: VOut) -> FOut {
     // edge (dark centre, lighter or browner margins)
     var depth = smoothstep(0.55, 1.0, wfar);
     if (G.wi.w > 0.5 && wt > 0) { depth = min(depth, saturate(wi.shore / Lk.depthM)); }
-    var tint = mix(Lk.shallow, Lk.deep, depth);
-    // the photo lifts it where it exists (sediment plumes, algae), never more than a third
-    tint = mix(tint, alb * 0.55, 0.3 * step(0.02, lum));
+    // type tints scaled to the photo: pax river/bay rendered 0.49 of the land beside them where the orthophoto
+    // has 0.72; now 0.7 (Chesapeake water is turbid, not black; WORKPLAN 6.6)
+    var tint = mix(Lk.shallow, Lk.deep, depth) * 2.0;
+    // the photo carries the real water colour (sediment plumes, algae, tannin) where it exists; capped so a
+    // sun-glint tile in the orthophoto doesn't read as a bright patch
+    let pa = alb0 * 1.5 * min(1.0, 0.07 / max(lum, 1e-4));
+    tint = mix(tint, pa, 0.7 * step(0.02, lum));
     var wc = water(i.world, V, fw, tint, sh, Lk, wi.flow);
     // foam line along lake and bay shores, broken up along the shore
     // shore proximity from the photo's water and the NHD outline together (NHD-only water has no photo edge)
     let edgeF = max(wnear, smoothstep(0.5, 0.98, wi.nhd));
-    let foam = Lk.foam * smoothstep(0.92, 0.6, edgeF) * smoothstep(0.35, 0.6, vn(i.world.xy * 0.35 + F.time * 0.05)) * saturate((1.5 - pfw) / 1.0);
+    // only on open water: a tidal creek through marsh has no surf, and its 10 m type cells (bay beside marsh)
+    // drew foam in stair steps along the banks (marsh_400m, WORKPLAN 6.6). The photo's water ~20 m around says
+    // whether this shore faces open water
+    let wide = smoothstep(0.45, 0.8, textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 6.0).a);
+    let foam = Lk.foam * wide * smoothstep(0.92, 0.6, edgeF) * smoothstep(0.35, 0.6, vn(i.world.xy * 0.35 + F.time * 0.05)) * saturate((1.5 - pfw) / 1.0);
     wc = mix(wc, vec3f(0.55, 0.57, 0.56) * (sunLight(i.world.z) * max(F.sunDir.z, 0.0) * sh / PI + atmo.skyAmbient.rgb), foam * 0.6);
     col = mix(land, wc, wmask);
   }
