@@ -132,6 +132,13 @@ def st_fields(r: Region) -> dict:
     area = ndi.sum(np.ones_like(lab), lab, index=np.arange(1, n + 1)) * PX * PX
     big = np.zeros(n + 1, bool)
     big[1:] = area >= 15000
+    # farmland only: a city's lawns, parks and ball fields are open ground too (nyc: 250 ha of "fields" with
+    # rows drawn across Brooklyn lawns). LANDFIRE EVT (public domain, cached by the forest_type stage) must
+    # call >= 30 % of the patch Agricultural, within one 30 m cell
+    agri = _agricultural(r.slug, N, half)
+    if agri is not None:
+        share = ndi.mean(agri, lab, index=np.arange(1, n + 1))
+        big[1:] &= share >= 0.3
     F = big[lab]
     G[~F] = 0
     out = reg.region_dir(r.slug) / "fields.png"
@@ -144,6 +151,24 @@ def st_fields(r: Region) -> dict:
     cf = F & (G >= 64)
     return {"hedgerows": hg, "field_ha": round(float(F.sum()) * PX * PX / 1e4, 1), "rowed_ha": round(float(cf.sum()) * PX * PX / 1e4, 1),
             "patches": int(big.sum())}
+
+
+def _agricultural(slug: str, N: int, half: float) -> np.ndarray | None:
+    """LANDFIRE EVT_PHYS == Agricultural on the fields grid (dilated one EVT cell), or None without the EVT."""
+    import csv
+    import io
+    from scipy import ndimage as ndi
+    d = _fsp.CACHE / slug / "landfire"
+    if not (d / "evt.tif").exists() or not (d / "LF2024_EVT.csv").exists():
+        return None
+    import rasterio
+    rows = csv.DictReader(io.StringIO((d / "LF2024_EVT.csv").read_bytes().decode("latin-1")))
+    ag = {int(q["VALUE"]) for q in rows if q["EVT_PHYS"] == "Agricultural"}
+    with rasterio.open(d / "evt.tif") as ds:
+        e = ds.read(1).astype(np.int64)
+    a = ndi.binary_dilation(np.isin(e, list(ag)), iterations=1)
+    idx = np.clip(((np.arange(N) + 0.5) / N * a.shape[0]).astype(int), 0, a.shape[0] - 1)
+    return a[np.ix_(idx, idx)].astype(np.float32)
 
 
 # ---- hedgerows (WORKPLAN 6.3) ------------------------------------------------------------------------------------

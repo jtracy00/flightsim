@@ -445,7 +445,7 @@ DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water"]}
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"]}
 
 
 def stamp(name: str) -> str:

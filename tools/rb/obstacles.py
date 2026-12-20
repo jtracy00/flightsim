@@ -255,7 +255,10 @@ def st_obstacles(r: Region) -> dict:
             if any(abs(o["x"] - rec["x"]) < 3 and abs(o["y"] - rec["y"]) < 3 and abs(o["agl_m"] - rec["agl_m"]) < 1 for o in obs):
                 continue                          # the same structure filed twice (two studies)
             obs.append(rec)
-    lines = supports(_merge(power_lines(r.slug, r)), _Surface(r.slug, r)) if nd.tiles else []
+    # not in a dense city: there the nDSM's long thin raised features are elevated rail, catenary, pier-roof
+    # ridges and crane rails (nyc, all 34 checked against the photo were false), and Manhattan's lines are buried
+    dense = bool(reg.load(r.slug).get("layers", {}).get("buildings", {}).get("dense_urban"))
+    lines = supports(_merge(power_lines(r.slug, r)), _Surface(r.slug, r)) if nd.tiles and not dense else []
     poles = [{"kind": "pylon", "agl_m": p[2], "x": p[0], "y": p[1]} for l in lines if l["kind"] == "transmission" for p in l["pylons"]]
     removed = _clear_trees(r.slug, obs + poles, lines)
     out = reg.region_dir(r.slug) / "obstacles.json"
