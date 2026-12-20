@@ -72,7 +72,10 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   2026-12-19: one PDAL process reaches ~10 GB on these 0.5 m tiles, so it swaps the 8 GB machine even at 1 job.
   Run `cache/builds/pax_lidar2024_overnight.sh` when the machine is free (resumable; ~10-20 min a tile, so a
   night or two); it then rebuilds pax buildings, trees and finalize. The 2014 products it replaces were deleted
-  (re-streamable from EPT if a tile fails). Faster option: fetch the LAZ files over many connections and
+  (re-streamable from EPT if a tile fails).
+  Parked (not needed to fly: `regions/pax` still holds the buildings and trees made from 2014). Until it runs,
+  the ~86 tiles waiting for 2024 have no lidar products in `cache/pax/lidar`; before rebuilding pax buildings
+  or trees, refill them from the 2014 EPT (`tools/lidar_tiles.py pax`, no `--laz`; ~15 min, network-bound). Faster option: fetch the LAZ files over many connections and
   process tiles in 640 m pieces (a quarter of the memory).
 
 **Deferred from Phase 11 (fast builds; take up when build time blocks something)**
