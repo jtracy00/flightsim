@@ -68,11 +68,12 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   were reassigned, e.g. the brick walk-ups in `row_street_15m` are now glass curtain walls. **Check this in
   Phase 6.2 / 5B.4**: brick rows read more like the photos; facade choice should not hang on part ids.
   Jet orbit views differ run to run (open-loop approach restart), so they say nothing about the regions.
-- Running: pax 2024 lidar (`lidar_tiles.py pax --laz --redo-older --jobs 2`, log `cache/builds/pax_laz2024.log`,
-  ~86 tiles, ~7 h from rockyweb at ~100 KB/s per connection; 4 jobs swapped: 4-7 GB per PDAL process at 0.5 m).
-  `cache/builds/after_laz.sh` waits for it, then rebuilds pax buildings, trees and finalize
-  (log `cache/builds/pax_after_laz.log`). Faster option: download the LAZ files with many connections, process
-  1-2 tiles at a time.
+- Waiting: pax 2024 lidar, 4 of 86 tiles done this round (log `cache/builds/pax_laz2024.log`). Stopped on
+  2026-12-19: one PDAL process reaches ~10 GB on these 0.5 m tiles, so it swaps the 8 GB machine even at 1 job.
+  Run `cache/builds/pax_lidar2024_overnight.sh` when the machine is free (resumable; ~10-20 min a tile, so a
+  night or two); it then rebuilds pax buildings, trees and finalize. The 2014 products it replaces were deleted
+  (re-streamable from EPT if a tile fails). Faster option: fetch the LAZ files over many connections and
+  process tiles in 640 m pieces (a quarter of the memory).
 
 **Deferred from Phase 11 (fast builds; take up when build time blocks something)**
 - Targets not met on this M1 / 11.8 MB/s line: 10 sq mi needs ~6 700 CPU-s (~19 min) and ~9 GB of downloads.
@@ -1559,7 +1560,8 @@ machine and line. The levers left are filed in Open threads ("After Phase 11").
 | Look-dev `--area 600 --force buildings,trees` (pax_dev) | whole-region rebuild | **22 s** | imagery for the same area: 8 s |
 | Warm one-stage rebuild, pax_dev | | bake_terrain 9 s, bake_imagery 68 s, bake_surroundings 28 s | 10 sq mi: imagery 7 min (over the 2 min target) |
 
-**Per stage, luke10 cold** (first run; `region.py timings luke10` prints this table):
+**Per stage, luke10 cold** (first run; luke10 = Luke AFB, 33.535, -112.383, radius 1.78 mi; the test region was
+deleted afterwards to save space: add it back to regions.json to rebuild it):
 | Stage | Wall s | Cores | Bytes | Bound by |
 |---|---|---|---|---|
 | fetch (elevation 52 s, imagery 156 s, 10 m ring 96 s, side by side) | 156 | 0.2 | 2.0 GB | network (USGS 502s, Planetary Computer 5.9 MB/s) |
