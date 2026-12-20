@@ -28,7 +28,7 @@ against photos like the trees.
 4. Trees placed from lidar
 5. Realistic tree assets built in Blender
 5B. Buildings: every roof shape, suburb to downtown (built; closed 2026-12-19 with deferrals)
-11. Fast builds: a region in minutes (**next**; added 2026-12-19, numbered 11 to keep 6-10 as they are)
+11. Fast builds: a region in minutes (closed 2026-12-19 with deferrals; numbered 11 to keep 6-10 as they are)
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
 7. Acceptance across biomes and conditions
@@ -42,9 +42,9 @@ against photos like the trees.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
 **Where we are (2026-12-19)**
-- Phases 0-3 done. Phase 4 (trees from lidar), 5 (tree assets) and 5B (buildings) are built and pushed, and closed
-  with the deferrals below. **Next: Phase 11 (fast builds)**, then 6. Build small areas first (`pax_dev`, 2 sq mi)
-  and expand once a stage is right: that is 11's whole point.
+- Phases 0-5B and 11 are closed. 11 is closed with its deferrals below: its targets aren't met on this M1, and the
+  gap is measured (see 11's Results). **Next: Phase 6.** Build small areas first (`pax_dev`, 2 sq mi, cold in
+  8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
 - Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
   and again with `&fly=approach`, then `tools/snapshots.py index`. Keep `renders/` to the gallery and pending A/B
@@ -61,12 +61,33 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Delete when you're happy (renamed, not deleted, per the rule): `regions/pax_partial_rebake` (a stopped imagery
   rebake; `regions/pax` is the clean copy) and `regions/nyc_prewater` (NYC before the yard-water fix).
 
-**Rebuilds waiting for Phase 11** (each is a slow full-region rebuild today; do them as 11's test builds)
-- pax imagery with the yard water veto (NYC has it; a full pax run is 1024 blocks, ~3.5 h today).
-- pax trees after the 5B.2 outline fix; NYC buildings with the outline fix.
-- pax 2024 lidar (`lidar_tiles.py pax --laz --redo-older`): 17 of 140 tiles done and cached (2014 tiles kept in
-  `cache/pax/lidar_2014/`), ~10 min a tile from rockyweb. Resumable. Then tree_detect, buildings, reseal.
-- `forest_type` stage (LANDFIRE) for pax; boulder and nyc have it.
+**Rebuilds done with Phase 11** (old folders kept as `regions/pax_pre11` and `regions/nyc_pre11`)
+- Done: pax imagery with the yard water veto, pax `forest_type`, NYC buildings and trees with the 5B.2 outline fix.
+  Snapshot gallery refreshed (before set kept in the session scratchpad only): pax and Boulder terrain views
+  unchanged (mean |Δ| ≤ 0.2); NYC street views changed a lot: the outline fix gives new parts, so many facades
+  were reassigned, e.g. the brick walk-ups in `row_street_15m` are now glass curtain walls. **Check this in
+  Phase 6.2 / 5B.4**: brick rows read more like the photos; facade choice should not hang on part ids.
+  Jet orbit views differ run to run (open-loop approach restart), so they say nothing about the regions.
+- Running: pax 2024 lidar (`lidar_tiles.py pax --laz --redo-older --jobs 2`, log `cache/builds/pax_laz2024.log`,
+  ~86 tiles, ~7 h from rockyweb at ~100 KB/s per connection; 4 jobs swapped: 4-7 GB per PDAL process at 0.5 m).
+  `cache/builds/after_laz.sh` waits for it, then rebuilds pax buildings, trees and finalize
+  (log `cache/builds/pax_after_laz.log`). Faster option: download the LAZ files with many connections, process
+  1-2 tiles at a time.
+
+**Deferred from Phase 11 (fast builds; take up when build time blocks something)**
+- Targets not met on this M1 / 11.8 MB/s line: 10 sq mi needs ~6 700 CPU-s (~19 min) and ~9 GB of downloads.
+  The biggest costs left: imagery bake (CPU; pax 17-31 min), lidar bytes (100-180 MB per 1280 m tile), buildings
+  and trees (~4-5 min each for pax).
+- Levers not tried: coarse imagery levels made from the finished fine level (11.3); trees made at load time on the
+  GPU from the CHM (11.4); lidar products on one national grid shared between regions (11.2); a coarser EPT read
+  beyond the hero radius (11.1; needs a visual check: it changes trees and roofs out there); terrain over the hero
+  radius first (94 s for pax before the centre pass starts).
+- In a cold build the imagery's water veto sees roads but not buildings (buildings need the imagery's colour
+  raster), so a cold build and a later imagery rebuild differ on yard-water pixels.
+- USGS servers cache answers: a repeat of a "cold" build downloads much faster (fetch_far 219 s → 3 s). Time
+  cold downloads on a region not fetched before.
+- Detail reach is new: regions built before keep their old trees and buildings in the corner tiles outside the
+  circle + skirt until rebuilt with `"detail_m": "square"` or cleaned.
 
 **Deferred to Phase 6B (mountain biome): western conifers**
 - 4.7 on Boulder, measured 2026-12-19 (forest at -1152, -108 after a shots.py CHM fix): gap fraction passes, crown
@@ -1521,6 +1542,64 @@ lightweight; every stage gets a time budget and anything slow becomes opt-in.
   15 minutes**.
 - Warm rebuild after changing one stage's code: **under 2 minutes** for that stage over the whole region.
 - No stage over its budget without saying so: the build prints each stage's time against its budget.
+
+### Results (2026-12-19, M1 / 8 GB, 11.8 MB/s line measured from S3)
+**Verdict**: the targets are not met on this machine. Cold builds are 2-3x faster than before, look-dev runs
+take seconds, and every stage prints its time, cores, bytes and bound-by against a budget. What is left is
+measured: a 10 sq mi region at full detail needs ~6 700 CPU-seconds and ~9 GB of downloads (~19 min of CPU on
+this M1's ~6 effective cores, ~13 min of line), so "3 minutes" would need ~6x less work per km² or a much faster
+machine and line. The levers left are filed in Open threads ("After Phase 11").
+
+| Build | Before | Now | Notes |
+|---|---|---|---|
+| pax_dev, 2 sq mi (26 km² baked), cold | 23.1 min | **7.9 min** | tiles checked identical or explained, stage by stage |
+| luke10, 10 sq mi (105 km² baked), cold | (not built before) | 32.7 min, then ~24 min | second figure: lidar beside the imagery, detail reach (44 of 64 lidar tiles) |
+| pax, 100 sq mi, flyable around the centre | ~75 min (whole build) | **7.4 min** after downloads (+~4 min of downloads cold) | `--centre-first`: terrain 94 s, then imagery, lidar, buildings, trees over 3 km (343 s), seal |
+| pax, 100 sq mi, whole region | ~75 min (2.10's table sums to more) | 50.5 min | downloads cached; imagery 31 min with lidar (14 min, 9.9 GB) beside it; trees 5 min, buildings 4 min |
+| Look-dev `--area 600 --force buildings,trees` (pax_dev) | whole-region rebuild | **22 s** | imagery for the same area: 8 s |
+| Warm one-stage rebuild, pax_dev | | bake_terrain 9 s, bake_imagery 68 s, bake_surroundings 28 s | 10 sq mi: imagery 7 min (over the 2 min target) |
+
+**Per stage, luke10 cold** (first run; `region.py timings luke10` prints this table):
+| Stage | Wall s | Cores | Bytes | Bound by |
+|---|---|---|---|---|
+| fetch (elevation 52 s, imagery 156 s, 10 m ring 96 s, side by side) | 156 | 0.2 | 2.0 GB | network (USGS 502s, Planetary Computer 5.9 MB/s) |
+| fetch_far (40 m ring, background) | 219 | 1.1 | 0.9 GB | USGS NAIP server (capped; hidden behind the bakes) |
+| bake_terrain | 64 | 3.6 | | CPU |
+| bake_imagery (256 blocks) | 427 | 3.8 | | CPU (4 workers; 6 and 8 were slower: memory) |
+| lidar (64 tiles, 18.6 pts/m²) | 910 | 3.2 | ~11 GB | network: 8.1 GB for 44 tiles at 9.2 MB/s on the re-run |
+| bake_surroundings | 28 | 6.5 | | CPU |
+| buildings | 242 | 5.4 | | CPU |
+| trees | 112 | 5.3 | | CPU |
+| finalize (seal) | 4 | 1.7 | | disk |
+
+**What changed** (each speed-up checked tile by tile against the previous build):
+- 11.0: per-stage timer (wall, CPU incl. children, bytes per host, machine network unwrapped from macOS's 32-bit
+  counters, disk, bound-by, budget) in the build state; `region.py timings`; `FS_CACHE` / `FS_REGIONS` for cold
+  builds in a scratch folder.
+- Downloads: all elevation rings and region chunks side by side (195 → 33 s on pax_dev; one big request beats
+  many small ones on 3DEP); the 10 m ring's gaps filled from the 40 m ring instead of the USGS 10 m service (the
+  gap fill took ~500 s for 0.4 % of the pixels); the 40 m ring fetched in the background and baked after the
+  imagery (`fetch_far`, `bake_surroundings`).
+- Terrain and imagery: tiles written on 8 threads; imagery filters in strips (worker peak 1.65 → 1.1 GB, so no
+  swapping at 4 workers). AVIF speed 9 rejected (2x faster, ~4 dB PSNR worse; 3.0's decision stands).
+- Lidar: `hag_dem` (height above the 3DEP DEM, ~40 % less CPU after the read, median 4-7 cm from `hag_nn`)
+  beyond the hero radius only (pax's DEM is 2024 and its EPT 2014); the unused veg raster is opt-in (`--veg`);
+  6 jobs; a memory budget (whole machine; 70 % was slower); lidar runs beside the imagery bake (luke10: 979 s for
+  both vs 1286 s one after the other). Without a water mask yet, every tile counts as land.
+- Detail reach (11.1): lidar, buildings and trees cover the circle plus the 1 km skirt, not the corners of its
+  rounded bounding square (luke10 64 → 44 tiles, pax 256 → 224). regions.json `"detail_m": "square"` restores the
+  whole square.
+- Trees: neighbour CHMs read as windows (a tile 24.5 → 8.5 s, same trees); understory seeded with crc32 instead of
+  Python's randomised `hash()` (outputs now repeatable; jitter differs from earlier builds). Buildings: plain-float
+  `ortho_simplify` and windowed neighbour reads (same output).
+- Build order: roads and airfields now run before the imagery and buildings (a cold build ran buildings before
+  roads, so its output differed from a rebuild).
+- 11.5: `region.py build <slug> --area x,y,r|r --force/--stages ...` (look-dev: only the tiles touching the circle;
+  the region is sealed after, so it flies at once); stage code stamps: changing a stage's files marks it and what
+  depends on it stale (printed every build; `--stale` re-runs them); tree_detect `--only` merges into the
+  manifest.
+- 11.1: `--centre-first auto|on|off` (auto for regions wider than the hero radius + 1.5 km): imagery, lidar,
+  buildings and trees over the hero radius, seal, then the whole region.
 
 ### 11.0 Measure first
 - Per-stage timer in the build state, split into network wait, CPU and disk, plus bytes downloaded.
