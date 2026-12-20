@@ -39,6 +39,7 @@ struct GroundP {
   rw: array<Rwy, 16>,
   wi: vec4f,                  // water_info.png: half size m, px m, pixels per side, 1 if present
   ln: vec4f,                  // ground lines window: SW corner x, y, cell m (0: none), cells per side
+  fi: vec4f,                  // fields.png: half size m, px m, pixels per side, 1 if present
 };
 @group(1) @binding(6) var<uniform> G: GroundP;
 @group(1) @binding(7) var gCol: texture_2d_array<f32>;
@@ -49,7 +50,35 @@ struct Seg { ab: vec4f, k: vec4f };   // ends (world m); kind, half width, dista
 @group(1) @binding(11) var<storage, read> lSeg: array<Seg>;
 @group(1) @binding(12) var<storage, read> lCell: array<vec2u>;
 @group(1) @binding(13) var<storage, read> lIdx: array<u32>;
-@group(1) @binding(14) var wNhd: texture_2d<f32>;   // NHD open-water coverage over the same square as wInfo
+@group(1) @binding(14) var wNhd: texture_2d<f32>;
+@group(1) @binding(15) var fInfo: texture_2d<f32>;   // crop rows: direction, coherence, streak contrast, field weight
+
+// Crop rows (WORKPLAN 6.3): the photo shows a field's planter passes but not the 0.76 m rows, and near the
+// camera not even the passes. Returns (albedo factor, slope across the rows for the normal, weight).
+fn cropRows(p: vec2f, fw: f32) -> vec3f {
+  if (G.fi.w < 0.5 || fw > 0.6) { return vec3f(1.0, 0.0, 0.0); }
+  let uv = vec2f(p.x + G.fi.x, G.fi.x - p.y) / (2.0 * G.fi.x);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(1.0, 0.0, 0.0); }
+  // nearest texel for the direction (angles don't interpolate), bilinear weight for the field edge
+  let n = G.fi.z;
+  let f = textureLoad(fInfo, vec2i(clamp(uv * n, vec2f(0.0), vec2f(n - 1.0))), 0);
+  let w = f.a * smoothstep(0.25, 0.45, f.g);
+  if (w < 0.01) { return vec3f(1.0, 0.0, 0.0); }
+  let a = f.r * 3.14159265;
+  let across = vec2f(-sin(a), cos(a));
+  let u = dot(p, across);
+  // 0.76 m rows (30 in, corn and soybeans in Maryland): a soft ridge/furrow profile
+  let ph = fract(u / 0.76);
+  let ridge = smoothstep(0.0, 0.35, ph) * (1.0 - smoothstep(0.55, 1.0, ph));
+  // only where the photo can't show them: gone by ~0.15 m pixels (~100 m), where its own streaks take over and
+  // 0.76 m rows would alias into moire
+  let k = oct(0.76, fw) * (1.0 - smoothstep(0.06, 0.15, fw)) * w;
+  // the row plants (or ridges) lighter, the furrows darker; streakier where the photo's passes are contrasty
+  let amp = (0.22 + 0.25 * saturate(f.b * 3.0)) * k;
+  let alb = 1.0 + amp * (ridge - 0.5) * 2.0;
+  let slope = (smoothstep(0.0, 0.35, ph) - smoothstep(0.55, 1.0, ph)) * 0.35 * k;
+  return vec3f(alb, slope, w);
+}   // NHD open-water coverage over the same square as wInfo
 
 const HN: i32 = 259;   // height page samples per side (256 cells + apron)
 const CN: f32 = 258.0; // colour page texels per side
@@ -616,6 +645,15 @@ fn fs(i: VOut) -> FOut {
     // no material data: generic fine detail where the imagery runs out of pixels
     let d = (vn(i.world.xy * 0.9) - 0.5) * 0.18 + (vn(i.world.xy * 3.7 + 7.0) - 0.5) * 0.1;
     alb *= 1.0 + d * oct(0.6, fw);
+  }
+  // crop rows across open fields (not on paved or wet ground)
+  let cr = cropRows(i.world.xy, pfw);
+  if (cr.z > 0.0) {
+    let fa = cr.z * (1.0 - saturate(mw.r * i.hasMat * 2.0));
+    alb *= mix(1.0, cr.x, fa);
+    let fi = textureLoad(fInfo, vec2i(clamp(vec2f(i.world.x + G.fi.x, G.fi.x - i.world.y) / (2.0 * G.fi.x) * G.fi.z, vec2f(0.0), vec2f(G.fi.z - 1.0))), 0);
+    let a = fi.r * 3.14159265;
+    n = normalize(n + vec3f(-sin(a), cos(a), 0.0) * cr.y * fa);
   }
   // road paint and stall lines fitted to the photo, stream ribbons (WORKPLAN 6.1, 6.6)
   let dcam = length(i.rel);

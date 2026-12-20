@@ -409,7 +409,10 @@ function denseFacade(R: () => number, t: number, floors: number): Facade {
     if (k < 52) return of(M.BRICK_BUFF, 1, BUFF_BRICK);
     if (k < 68) return of(M.ASHLAR, 1, LIMESTONE);
     if (k < 80) return of(M.PRECAST, 0, PRECAST_C);
-    if (k < 92) return of(M.METAL_PANEL, 2, CURTAIN);
+    // curtain walls only on the taller (post-war) mid-rises: 6-9 floors is the pre-war walk-up and loft
+    // stock, masonry in every street reference (the row_street_15m walk-ups went glass on part-id luck)
+    if (k < 92 && floors >= 10) return of(M.METAL_PANEL, 2, CURTAIN);
+    if (k < 92) return of(M.BRICK_RED, 1, RED_BRICK);
     return of(M.STUCCO, 1, PAINT);
   }
   if (t === CHURCH) return k < 60 ? of(M.ASHLAR, 1, LIMESTONE) : of(M.BRICK_RED, 1, RED_BRICK);
@@ -531,8 +534,16 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const jit = 0.93 + 0.12 * R();
   const floorM = FLOOR_BY_TYPE[t] ?? 3.1;
   let wm: number;
-  if (cfg.dense && t !== HANGAR && t !== WAREHOUSE && t !== SHOP && t !== OFFICE) {
-    const fa = denseFacade(R, t, Math.round(r.e / floorM));
+  // in a dense city an office or shop part of <= 6 floors is the walk-up over a storefront or the pre-war loft:
+  // masonry, not the suburban office's ribbon or curtain glass. Any footprint size: the 5B.2 outline fix merges
+  // whole rows into one part (row_street_15m: 4,051 and 10,545 m2 "offices", 5 floors; WORKPLAN 6.2)
+  const walkup = cfg.dense && (t === SHOP || t === OFFICE) && Math.round(r.e / floorM) <= 6;
+  if (cfg.dense && t !== HANGAR && t !== WAREHOUSE && ((t !== SHOP && t !== OFFICE) || walkup)) {
+    // seeded by where the building stands (4 m grid), not by its part id: a rebuild that re-segments the
+    // footprints (the 5B.2 outline fix did) keeps each street's facades (WORKPLAN 6.2)
+    const cx = outer.reduce((s, p) => s + p[0], 0) / outer.length, cy = outer.reduce((s, p) => s + p[1], 0) / outer.length;
+    const Rf = rng(((Math.round(cx / 4) * 73856093) ^ (Math.round(cy / 4) * 19349663)) >>> 0);
+    const fa = denseFacade(Rf, walkup ? ROWHOUSE : t, Math.round(r.e / floorM));
     wm = fa.m; wb = fa.col;
     if (t !== HOUSE) sw = surf(T_COMMERCIAL, fa.style, rnd);
   } else {
