@@ -70,16 +70,17 @@ def mosaic(lid: Path, i: int, j: int, product: str = "ndsm", res: float = RES) -
                 if di == 0 and dj == 0:
                     return None
                 continue
-            with rasterio.open(p) as src:
-                a = src.read(1)
-            if a.shape != (S, S):
-                continue
-            have = True
             r0 = m + (-dj) * S
             c0 = m + di * S
             rs, re = max(r0, 0), min(r0 + S, out.shape[0])
             cs, ce = max(c0, 0), min(c0 + S, out.shape[1])
-            out[rs:re, cs:ce] = a[rs - r0:re - r0, cs - c0:ce - c0]
+            with rasterio.open(p) as src:
+                if (src.height, src.width) != (S, S):
+                    continue
+                # only the part inside the margin (WORKPLAN 11.4: neighbours were read whole)
+                from rasterio.windows import Window
+                out[rs:re, cs:ce] = src.read(1, window=Window(cs - c0, rs - r0, ce - cs, re - rs))
+            have = True
     return out if have else None
 
 

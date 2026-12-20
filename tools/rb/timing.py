@@ -82,13 +82,39 @@ def _http_snapshot() -> dict:
 
 
 # ------------------------------------------------------------------ snapshots
+_net = {"total": 0, "last": None}
+_net_lock = threading.Lock()
+
+
+def _net_bytes() -> int:
+    """Bytes received by the machine since the first call, unwrapped: macOS keeps the interface counters in 32
+    bits (they wrap every 4.3 GB; luke10's lidar read ~7 GB and showed 1 GB). A sampler thread reads them every
+    2 s, so no wrap is missed below ~2 GB/s."""
+    with _net_lock:
+        v = psutil.net_io_counters().bytes_recv
+        if _net["last"] is not None:
+            _net["total"] += (v - _net["last"]) % 2 ** 32 if v < _net["last"] else v - _net["last"]
+        _net["last"] = v
+        return _net["total"]
+
+
+def _sampler() -> None:
+    while True:
+        _net_bytes()
+        time.sleep(2)
+
+
+if psutil:
+    threading.Thread(target=_sampler, daemon=True, name="net-sampler").start()
+
+
 def snapshot() -> dict:
     s = resource.getrusage(resource.RUSAGE_SELF)
     c = resource.getrusage(resource.RUSAGE_CHILDREN)
     out = {"t": time.time(), "cpu": s.ru_utime + s.ru_stime + c.ru_utime + c.ru_stime, "http": _http_snapshot()}
     if psutil:
         n, d = psutil.net_io_counters(), psutil.disk_io_counters()
-        out.update(net=n.bytes_recv, disk_w=d.write_bytes if d else 0, disk_r=d.read_bytes if d else 0)
+        out.update(net=_net_bytes(), disk_w=d.write_bytes if d else 0, disk_r=d.read_bytes if d else 0)
     return out
 
 
@@ -104,9 +130,7 @@ def delta(a: dict, b: dict, stage: str, area_sqmi: float) -> dict:
     out = {"wall_s": round(wall, 1), "cpu_s": round(cpu, 1), "cores": round(cpu / wall, 2),
            "http_mb": round(http_mb, 1), "hosts": hosts}
     if "net" in a and "net" in b:
-        # macOS keeps the interface byte counters in 32 bits: they wrap every 4.3 GB (cold1's lidar read 1.7 GB
-        # and showed 112 MB). One wrap per stage is assumed.
-        out["net_mb"] = round(((b["net"] - a["net"]) % 2 ** 32 if b["net"] < a["net"] else b["net"] - a["net"]) / 1e6, 1)
+        out["net_mb"] = round((b["net"] - a["net"]) / 1e6, 1)   # unwrapped (_net_bytes)
         out["disk_w_mb"] = round((b["disk_w"] - a["disk_w"]) / 1e6, 1)
     net_mb = max(out.get("net_mb", 0.0), http_mb)
     rate = net_mb / wall

@@ -208,9 +208,17 @@ def land_tiles(w: dict) -> set[str]:
     if cache.exists():
         return set(json.loads(cache.read_text()))
     import region
-    idx = region.index(region.load(w["name"]))
+    m = region.load_or_new(w["name"])
+    if "colour" not in m.get("layers", {}) or not m["layers"]["colour"].get("tiles"):
+        # the build runs lidar beside the imagery bake (WORKPLAN 11.1), before the water mask exists: every tile
+        # counts as land (open water returns few lidar points, so those tiles are cheap). Not cached.
+        from rb import spec as rbspec
+        keys = [f"{i}_{j}" for i, j in rbspec.load(w["name"]).tiles(9)]
+        print(f"lidar: no water mask yet, all {len(keys)} tiles treated as land", flush=True)
+        return set(keys)
+    idx = region.index(m)
     out = set()
-    ext = region.load(w["name"])["layers"]["colour"]["ext"]
+    ext = m["layers"]["colour"]["ext"]
     for k in idx.get("mask", {}).get("10", {}):
         im = np.asarray(Image.open(region.region_dir(w["name"]) / "c" / "10" / f"{k}{ext}"))
         # alpha is the water mask (255 = water); the encoders drop a fully opaque alpha, so no alpha = all water
@@ -291,6 +299,47 @@ def dem_tile(w: dict, b: tuple, path: Path) -> Path | None:
                        crs=f"EPSG:{w['epsg']}", transform=tr) as d:
         d.write(sub, 1)
     return path
+
+
+class MemBudget:
+    """PDAL holds a tile's points in memory: ~1.7 GB for a 1280 m tile at 18.6 pts/m2 (luke10, measured
+    2026-12-19), ~60 bytes a point. Six of those on an 8 GB machine swapped (28 GB written, 33 % system time).
+    Tiles start only while their estimate fits the budget; one always may run. The budget is the machine's
+    whole memory: 70 % made luke10 slower (44 tiles in 15 min vs 64 in 15 min swapping at 6 jobs; macOS
+    compresses PDAL's arrays well), so it only stops the worst cases (6 x 2+ GB tiles of 20+ pts/m2)."""
+
+    def __init__(self, gb: float = 0.0):
+        import threading
+        try:
+            import psutil
+            tot = psutil.virtual_memory().total / 1e9
+        except ImportError:
+            tot = 8.0
+        self.total = gb or tot
+        self.used = 0.0
+        self.cv = threading.Condition()
+
+    @staticmethod
+    def need(dens: float) -> float:
+        S = ROOT / 2 ** 9
+        return 0.15 + S * S * dens * 60e-9
+
+    def hold(self, gb: float):
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm():
+            with self.cv:
+                while self.used > 0 and self.used + gb > self.total:
+                    self.cv.wait()
+                self.used += gb
+            try:
+                yield
+            finally:
+                with self.cv:
+                    self.used -= gb
+                    self.cv.notify_all()
+        return cm()
 
 
 def run_tile(w: dict, i: int, j: int, dataset: str, out: Path, chm_res: float = RES, ept_res: float | None = None,
@@ -441,6 +490,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--chm-res", type=float, default=RES)
+    ap.add_argument("--density", type=float, default=10.0, help="the project's points per m2, for the memory "
+                    "budget (WORKPLAN 11.2)")
+    ap.add_argument("--mem-gb", type=float, default=0.0, help="memory for PDAL processes (0: the machine's)")
     ap.add_argument("--ept-res", type=float, default=0.0, help="cap the point spacing read (0: all points)")
     ap.add_argument("--full-radius", type=float, default=0.0, help="no cap for tiles centred within this many metres of the centre")
     ap.add_argument("--cheap-beyond", type=float, default=0.0, help="tiles centred farther than this many metres from "
@@ -538,19 +590,25 @@ def main():
             hags[k] = hag
             if share_in(w, out, k, a.chm_res, cap, ds, hag) is not None:
                 return k, ds, 0.0, None
-            for attempt in range(4):
-                try:
-                    dt = run_tile(w, i, j, ds, out, a.chm_res, cap, hag=hag, veg=a.veg)
-                    break
-                except RuntimeError:
-                    if attempt == 3:
-                        raise
-                    time.sleep(10 * 2 ** attempt)        # S3 reads fail now and then; a burst at start-up
+            dens = min(a.density, 1.33 / cap ** 2) if cap else a.density
+            need = mem.need(dens)
+            with mem.hold(need):
+                for attempt in range(4):
+                    try:
+                        dt = run_tile(w, i, j, ds, out, a.chm_res, cap, hag=hag, veg=a.veg)
+                        break
+                    except RuntimeError:
+                        if attempt == 3:
+                            raise
+                        time.sleep(10 * 2 ** attempt)    # S3 reads fail now and then; a burst at start-up
             share_out(w, out, k, a.chm_res, cap, ds, hag)
             return k, ds, dt, None
         except Exception as e:  # noqa: BLE001
             return k, ds, 0.0, str(e)
 
+    mem = MemBudget(a.mem_gb)
+    print(f"lidar: memory budget {mem.total:.1f} GB ({mem.need(a.density):.1f} GB a full-density tile at "
+          f"{a.density:.1f} pts/m2)", flush=True)
     with ThreadPoolExecutor(a.jobs) as ex:
         for k, ds, dt, err in ex.map(one, todo):
             done += 1

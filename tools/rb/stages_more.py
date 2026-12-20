@@ -36,12 +36,41 @@ def hero_m(r: Region) -> float:
     return float(r.extra.get("hero_m", HERO_M))
 
 
+def detail_m(r: Region) -> float | None:
+    """Lidar, buildings and trees reach (WORKPLAN 11.1): the circle plus the skirt, not the corners of its bounding
+    square (a third of the square; half of it for a 10 sq mi region after rounding to 1280 m blocks). Outside it
+    the region keeps its imagery and terrain, like the surroundings. regions.json "detail_m": metres, or
+    "square" for the whole baked square (as built before 2026-12-19)."""
+    from .spec import SKIRT_M
+    v = r.extra.get("detail_m")
+    if v == "square":
+        return None
+    return float(v) if v else r.radius_m + SKIRT_M
+
+
+def detail_tiles(r: Region) -> list[tuple[int, int]]:
+    """Level-9 tiles that get lidar products: inside the detail reach, and touching the --area circle if any."""
+    from .spec import ROOT
+    reach = detail_m(r)
+    S = ROOT / 2 ** 9
+    out = []
+    for i, j in r.area_tiles(9):
+        x0, y0 = -ROOT / 2 + i * S, -ROOT / 2 + j * S
+        dx = max(x0, 0.0, -(x0 + S))           # distance from the centre (0, 0) to the tile
+        dy = max(y0, 0.0, -(y0 + S))
+        if reach is None or dx * dx + dy * dy <= reach * reach:
+            out.append((i, j))
+    return out
+
+
 def area_only(r: Region, have: str | None = None) -> list[str]:
-    """--only arguments for the level-9 tile tools under --area (11.5): the tiles touching the circle, limited to
-    those with a lidar product `have` (e.g. "ndsm") when given. [] without --area."""
-    if not r.area():
+    """--only arguments for the level-9 tile tools: the tiles within the detail reach (and touching the --area
+    circle under --area, 11.5), limited to those with a lidar product `have` (e.g. "ndsm") when given. [] when
+    that is every tile."""
+    tiles = detail_tiles(r)
+    if not r.area() and len(tiles) == len(r.tiles(9)):
         return []
-    keys = [f"{i}_{j}" for i, j in r.area_tiles(9)]
+    keys = [f"{i}_{j}" for i, j in tiles]
     if have:
         lid = _fsp.CACHE / r.slug / "lidar"
         keys = [k for k in keys if (lid / f"{k}_{have}.tif").exists()]
@@ -58,7 +87,7 @@ def st_lidar(r: Region) -> dict:
     # 6 PDAL processes: CPU-bound (decoding the EPT is ~45 % of a tile), ~0.6-1 GB each (WORKPLAN 11.2: 8 tiles
     # took 120 s with 4 jobs, 90 s with 8, on the 8 GB M1)
     cmd = PY + ["tools/lidar_tiles.py", r.slug, "--jobs", os.environ.get("LIDAR_JOBS", "6"), "--chm-res", str(chm),
-                "--cheap-beyond", str(hero_m(r))] + area_only(r)
+                "--cheap-beyond", str(hero_m(r)), "--density", str(dens or 10.0)] + area_only(r)
     if dens > discover.LIDAR_CAP_PTS:              # dense projects: read the octree only to ~9 pts/m2 (2+ per 0.5 m cell)
         # target spacing for ~LIDAR_CAP_PTS pts/m2 (all octree levels down to a spacing s hold ~1.33 / s^2 per m2)
         cmd += ["--ept-res", str(round((1.33 / discover.LIDAR_CAP_PTS) ** 0.5, 3))]

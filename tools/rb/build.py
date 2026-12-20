@@ -426,7 +426,10 @@ def extra_stages():
 # made different buildings and water than a rebuild (found comparing builds, WORKPLAN 11.0).
 ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "fetch_far", "bake_terrain", "roads",
          "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "finalize"]
-BACKGROUND = {"fetch_far": "bake_surroundings"}   # started with the fetches, joined before this stage
+# Stages run beside the others: name -> (started just before this stage, or at the start; joined before this one).
+# fetch_far waits on a capped server; lidar is network-bound (luke10: 7.9 GB at 9.2 MB/s on an 11.8 MB/s line,
+# 2.2 cores) while the imagery bake is CPU-bound, so they overlap.
+BACKGROUND = {"fetch_far": (None, "bake_surroundings"), "lidar": ("bake_imagery", "veg")}
 
 
 # Code each stage runs (tools/...), for its stamp: a stage whose code changed since it last ran is stale (11.5).
@@ -530,11 +533,16 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
                 st[x] = {**st[x], "done": False, "forced": True}
         save_state(r.slug, st)
 
+    said: set = set()
+
     def pending(name: str) -> bool:
         if only and name not in only:
             return False
         st = load_state(r.slug)
         if st.get(name, {}).get("done") and name not in force:
+            if name in said:
+                return False
+            said.add(name)
             print(f"[{name}] done {st[name]['at']} ({st[name]['seconds']} s), skipped", flush=True)
             return False
         return True
@@ -573,9 +581,17 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
     ran_parallel = False
     bg_pool = ThreadPoolExecutor(2)
     bg: dict = {}                              # background stage -> future (BACKGROUND)
-    for n, f in stages:
-        if n in BACKGROUND and pending(n):
-            bg[n] = bg_pool.submit(run, n, f)
+    fns = dict(stages)
+
+    started: set = set()                       # background stages started (a forced stage stays pending)
+
+    def start_bg(before: str | None) -> None:
+        for n, (b, _) in BACKGROUND.items():
+            if b == before and n in fns and n not in started and pending(n):
+                started.add(n)
+                bg[n] = bg_pool.submit(run, n, fns[n])
+
+    start_bg(None)
     for name, fn in stages:
         if name in BACKGROUND:
             continue
@@ -587,8 +603,13 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
             tc = time.time()
             r.extra["area"] = [0.0, 0.0, hero_m(r)]
             print(f"[centre first] {hero_m(r):.0f} m around the centre: {', '.join(CENTRE_FIRST)}", flush=True)
+            with ThreadPoolExecutor(1) as ex:  # lidar (network) beside the imagery (CPU), as in the full pass
+                lid = ex.submit(fns["lidar"], r)
+                fns["bake_imagery"](r)
+                lid.result()
             for n in CENTRE_FIRST:
-                dict(stages)[n](r)
+                if n not in ("bake_imagery", "lidar"):
+                    fns[n](r)
             del r.extra["area"]
             import region as reg
             reg.seal(r.slug)
@@ -600,9 +621,14 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
                 save_state(r.slug, st)
             print(f"[centre first] flyable around the centre {fly / 60:.1f} min after the start "
                   f"(hero pass {time.time() - tc:.0f} s); now the whole region", flush=True)
-        for b, joiner in BACKGROUND.items():   # a stage that needs a background stage's output waits for it here
-            if joiner == name and b in bg:
-                bg.pop(b).result()
+        start_bg(name)                         # after the centre-first pass: it runs lidar itself
+        for b, (_, joiner) in BACKGROUND.items():   # a stage that needs a background stage's output waits here
+            if joiner == name:
+                if b not in started and b in fns and pending(b):   # its start stage wasn't reached (--stages)
+                    started.add(b)
+                    bg[b] = bg_pool.submit(run, b, fns[b])
+                if b in bg:
+                    bg.pop(b).result()
         if name in PARALLEL:
             if ran_parallel:
                 continue
@@ -623,6 +649,9 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
             run(name, fn)
     for f in bg.values():
         f.result()
+    for n in BACKGROUND:                       # neither its start nor its join stage was in this run
+        if n in fns and n not in started and pending(n):
+            run(n, fns[n])
     bg_pool.shutdown()
     if area:                                   # look-dev: flyable straight away
         import region as reg
