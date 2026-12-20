@@ -10,6 +10,8 @@ import { Terrain, frustumPlanes } from "./terrain";
 import { Water } from "./water";
 import { Trees } from "./trees";
 import { Scatter, treeVariants } from "./scatter";
+import { Cars } from "./cars";
+import { Obstacles } from "./obstacles";
 import { BuildingTiles } from "./buildings";
 import type { Meta } from "./meta";
 import { setupFlight } from "./flight";
@@ -158,6 +160,29 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       renderer.drawables.push(bt);
       bldgTiles = bt;
     } catch (e) { console.warn("building tiles", e); }
+  }
+
+  // parked vehicles found in the photo (tools/rb/features.py, WORKPLAN 6.5)
+  let cars: Cars | undefined;
+  if (params.get("cars") !== "0") {
+    try {
+      const c = new Cars(gpu.device, world);
+      await c.load(renderer.frameLayout);
+      renderer.drawables.push(c);
+      cars = c;
+    } catch (e) { console.warn("cars", e); }
+  }
+
+  // towers, masts, poles from the FAA obstacle file (tools/rb/obstacles.py, WORKPLAN 6.4)
+  let obstacles: Obstacles | undefined;
+  const extra = (world.meta as unknown as { files_extra?: string[] }).files_extra ?? [];
+  if (params.get("obst") !== "0" && (extra.includes("obstacles.json") || extra.includes("bridges.json"))) {
+    try {
+      const o = new Obstacles(gpu.device, world);
+      await o.load(renderer.frameLayout, extra.includes("bridges.json"));
+      renderer.drawables.push(o);
+      obstacles = o;
+    } catch (e) { console.warn("obstacles", e); }
   }
 
   // forest everywhere else: grown around the camera from the world's vegetation tiles (tools/veg_tiles.py)
@@ -333,7 +358,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     while (performance.now() - t0 < maxMs) {
       await new Promise((r) => setTimeout(r, 100));
       const busy = world.stats.inflight + world.stats.queued + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
-        (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0);
+        (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0) + (cars ? cars.stats.pending : 0);
       calm = busy === 0 ? calm + 1 : 0;
       if (calm >= 5) { await new Promise((r) => setTimeout(r, 300)); return true; }
     }
@@ -698,7 +723,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

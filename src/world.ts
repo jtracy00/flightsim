@@ -9,6 +9,7 @@ import { boxVisible, frustumPlanes } from "./terrain";
 import type { FrameContext } from "./renderer";
 import worldWGSL from "./shaders/world.wgsl?raw";
 import maskUpWGSL from "./shaders/mask_up.wgsl?raw";
+import { GroundLines } from "./lines";
 
 /** The region manifest (src/region.ts) is the world's metadata: grid, layers with tile indexes, sources. */
 export type WorldMeta = RegionManifest;
@@ -81,7 +82,9 @@ export class World {
   private params!: GPUBuffer;
   /** close-range detail + runways (binding 6) */
   private gParams!: GPUBuffer;
-  private gU = new Float32Array(4 * 5 + 4 + 16 * 16);
+  private gU = new Float32Array(4 * 5 + 4 + 16 * 16 + 8);
+  /** WORKPLAN 6.1/6.6: road paint, stall lines and stream ribbons near the camera; water type raster */
+  lines!: GroundLines;
   runways: Runway[] = [];
   lodDetail = 170;
   /** detail texture strength (0 off, 1 full) and runway paint gain */
@@ -164,6 +167,27 @@ export class World {
     }));
     this.gU[21] = 1; this.gU[22] = 1;
     this.gParams = d.createBuffer({ size: this.gU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: "ground params" });
+    // water type, flow and shore distance (tools/rb/water.py): one RGBA8 raster over the region square
+    const wi = (this.meta as unknown as { water_info?: { file: string; half_m: number; px_m: number } }).water_info;
+    let wiTex: GPUTexture, wnTex: GPUTexture;
+    if (wi && this.meta.files_extra?.includes(wi.file)) {
+      const bmp = await createImageBitmap(await (await fetch(`${this.base}/${wi.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      wiTex = d.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "water info" });
+      d.queue.copyExternalImageToTexture({ source: bmp }, { texture: wiTex }, [bmp.width, bmp.height]);
+      this.gU.set([wi.half_m, wi.px_m, bmp.width, 1], 280);
+      bmp.close();
+      const nf = (wi as { nhd_file?: string }).nhd_file;
+      if (nf && this.meta.files_extra?.includes(nf)) {
+        const b2 = await createImageBitmap(await (await fetch(`${this.base}/${nf}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+        wnTex = d.createTexture({ size: [b2.width, b2.height], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "water nhd" });
+        d.queue.copyExternalImageToTexture({ source: b2 }, { texture: wnTex }, [b2.width, b2.height]);
+        b2.close();
+      } else wnTex = d.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "water nhd (none)" });
+    } else {
+      wnTex = d.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "water nhd (none)" });
+      wiTex = d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "water info (none)" });
+    }
+    this.lines = new GroundLines(d, this.base, this.meta);
     this.runways = this.meta.files_extra?.includes("airfield.json")
       ? await fetch(`${this.base}/airfield.json`).then((r) => r.json()).then((j) => j.runways)
       : [];
@@ -181,6 +205,11 @@ export class World {
         { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
         { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
         { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        { binding: 10, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+        { binding: 12, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+        { binding: 13, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+        { binding: 14, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
     const wrap = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -196,6 +225,11 @@ export class World {
         { binding: 7, resource: gCol.createView({ dimension: "2d-array" }) },
         { binding: 8, resource: gNrm.createView({ dimension: "2d-array" }) },
         { binding: 9, resource: wrap },
+        { binding: 10, resource: wiTex.createView() },
+        { binding: 11, resource: { buffer: this.lines.segBuf } },
+        { binding: 12, resource: { buffer: this.lines.cellBuf } },
+        { binding: 13, resource: { buffer: this.lines.idxBuf } },
+        { binding: 14, resource: wnTex.createView() },
       ],
     });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout1] });
@@ -417,6 +451,8 @@ export class World {
         r.end_a.displaced_m, r.end_b.displaced_m, la, lb, /CONC|PEM/.test(r.surface) ? 1 : 0, 0], 24 + k * 16);
     });
     this.gU[20] = near.length;
+    this.lines.update(cam, cam[2] - this.heightAt(cam[0], cam[1]));
+    this.gU.set(this.lines.window, 284);
     this.device.queue.writeBuffer(this.gParams, 0, this.gU);
   }
 

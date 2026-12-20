@@ -425,7 +425,7 @@ def extra_stages():
 # roads, 5B.5) and the buildings (street fronts and road masks). They used to run after both, so a cold build
 # made different buildings and water than a rebuild (found comparing builds, WORKPLAN 11.0).
 ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "fetch_far", "bake_terrain", "roads",
-         "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "finalize"]
+         "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "water", "features", "obstacles", "bridges", "finalize"]
 # Stages run beside the others: name -> (started just before this stage, or at the start; joined before this one).
 # fetch_far waits on a capped server; lidar is network-bound (luke10: 7.9 GB at 9.2 MB/s on an 11.8 MB/s line,
 # 2.2 cores) while the imagery bake is CPU-bound, so they overlap.
@@ -439,13 +439,13 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
         "buildings": ["buildings_tiles.py", "bldg.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "finalize": ["region.py"]}
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "finalize": ["region.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"]}
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"]}
 
 
 def stamp(name: str) -> str:
