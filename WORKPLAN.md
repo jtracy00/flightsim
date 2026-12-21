@@ -43,8 +43,10 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 
 **Where we are (2026-12-21)**
 - Phase 6B is organised by vegetation class (LANDFIRE EVT palettes), see its header. 6B.0 (western conifers) is
-  done except Boulder at 1500 m (crown +31 %: forest floor under drawn trees; see 6B.0 "Not done"). Next: the
-  forest-floor layer, then 6B.1-6B.4 by class, small dev areas first.
+  done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without aerial
+  perspective, since NAIP has none?). 6B.3 (desert) is in progress: the Sonoran dev site luke_dev passes; next are
+  R6 Fallon (Great Basin: dev site, sagebrush species), desert ground materials at eye level, then the full R4 and
+  R6 builds to confirm. 6B.2 urban and 6B.4 mountain / wetland not started. Nothing from 6B is pushed yet.
 - Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
   the 6B.0 ones are PD/CC0 only. Decide whether to replace the older ones (PD/CC0-only rule).
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
@@ -1850,6 +1852,62 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
   is no canopy; cacti, Joshua trees and planted palms in Blender (Phase 5 pipeline); irrigated fields and
   lawns that read as green islands.
 - **Done when**: R4 and R6 pass 4.7's top-down criteria at 400 and 1500 m and the 0.2 colour metrics vs NAIP.
+- **Status (2026-12-21): in progress. The Sonoran look-dev site passes; R4 (full) and R6 are not built.**
+  luke_dev (D2, 0.8 mi around 33.545 N 112.47 W: creosote flats, a mesquite / palo verde wash, a canal, a farm edge
+  and a subdivision) passes the top-down criteria and the colour metrics at 400 and 1500 m:
+
+  | luke_dev vs NAIP (photo sun)  | plant cover | plant radius | plant R/G | view R/G | view B/G |
+  |-------------------------------|-------------|--------------|-----------|----------|----------|
+  | 400 m                         | +0.019      | -7.5 %       | +0.041    | +0.002   | -0.007   |
+  | 1500 m                        | -0.012      | +4.0 %       | +0.008    | -0.004   | +0.011   |
+
+  Fine detail (0.2 hf) +4.6 % / -3.1 %. Before/after sheet: session scratchpad `p6b3_luke_dev_before_after.jpg`
+  (photo | before 6B.3 | now at 400 m, 1500 m, 150 m oblique, 8 m).
+
+  Tolerances as 4.7 (±0.05, ±20 %, ±0.05). `metrics.py topdown` scores nadir shots named `dry_*` this way
+  (`topdown_dry`): open shrubland has no canopy to find gaps in, so cover is the share of open ground darker than
+  0.8 x its 15 m median (plants with their shadows), radius is `crown_sizes` on the inverted luma, R/G is of those
+  pixels. The reference ortho now reads the photo as baked, not the features stage's edits (`_photo_of`); scores
+  taken against edited tiles before that were wrong.
+
+  Done:
+  - Exposure metering (renderer.ts, composite.wgsl `meter`): bright scenes are turned down to a mean of 0.21
+    (gain 0.25-1; forests and snowless scenes unchanged, 4.7 on Boulder and pax unchanged). Desert at a fixed
+    exposure was R/G -0.06, B/G +0.05 at 1500 m (ACES shoulder); metered, both within 0.01.
+  - Lidar shrubs (tools/tree_detect.py `dry_shrubs`): in dry palette cells (desert_scrub, sagebrush, chaparral,
+    sparse) the lidar alone decides; the photo's material mask called the plants bare ground and kept ~2 %. Every
+    0.4-3 m CHM blob is a record. luke_dev: 543k shrubs (207/ha, median 1.0 m, r 1.7 m; the lidar's own count is
+    ~200/ha, 20 % cover) and 21.7k trees.
+  - Buildings: in dry cells a roof must be unvegetated and smooth (NDVI < 0.08, roughness < 0.35 m); dormant
+    mesquite passed as roofs (200-600 per lidar tile in open desert, now 5-36).
+  - Species (Blender, USFS FEIS forms, PD photos in reference/trees/photos): creosote, foothill palo verde (green
+    bark), velvet mesquite. `desert_scrub` draws low growth as creosote and lidar trees as palo verde / mesquite.
+    Other dry palettes still use the eastern shrub rules (Mojave, Great Basin sagebrush, Chihuahuan, chaparral need
+    their own species: next).
+  - Colour: dry plants take the photo's colour under them (1.25 m tiles, decoded unpremultiplied: the alpha is the
+    water mask) through the shader's leaf model, leaf albedo capped at 0.18 (dry-season creosote / bursage, USGS
+    spectral library range 0.1-0.2); uncapped they were cream-white from the side.
+  - Photo shrubs out (features stage `shrubs_out`): the finest two colour levels lose the photo's own shrubs and
+    their flight-date shadows (lidar CHM >= 0.4 m, swept along the shadow), filled with the soil within ~5 m;
+    thickets with no soil near keep the photo. Without it each 3D plant stood beside its painted twin.
+    `FEATURES_ONLY=shrubs` runs just this (luke_dev ~25 min; the full stage with cars is ~7 min a lidar tile).
+
+  Not done:
+  - R4 full region (5.6 mi; build-time: features ~7 min a lidar tile, ~10 h for ~85 tiles) and R6 Fallon
+    (Great Basin: sagebrush, rabbitbrush, greasewood, playa; needs a spec in tools/regions.json, a dev site first
+    and the species).
+  - Eye level: the ground is the photo's 0.3 m texture, smooth and featureless at 2-8 m (desert pavement, gravel,
+    wash sand and caliche materials are the next item); creosote leaves read too broad at 2 m.
+  - Cacti (saguaro, cholla), Joshua trees, planted palms; irrigated fields and lawns are the photo's own green today.
+  - luke_dev's `features` stage ran shrubs-only (no road paint, cars); run it whole before luke_dev is used for
+    anything else.
+  - Two mesquite crowns still pass as 3 m houses at (18, 21) and (48, 25) in luke_dev: their LANDFIRE cell is
+    `grassland`, not a dry palette, so the dry roof test doesn't apply. The lidar's vegetation-only CHM can't veto
+    roofs here: the 2020 Maricopa lidar leaves buildings unclassified, so the CHM holds every house (tried; it removed
+    3/4 of the subdivision). Next idea: roof planarity at 0.5 m (a plane fit's residual), for every class.
+  - Reference photos for the Great Basin (reference/trees/photos, PD/CC0, ledger): big sagebrush 12, greasewood 8,
+    Carson Sink aerials 8; none yet for shadscale or rabbitbrush. Specs added: `fallon_dev` (D3, 39.395 N
+    118.655 W, Lahontan playas ecoregion; NAIP 0.6 m, 2020 lidar 5.2 pts/m2) and `fallon` (R6). Neither built.
 ### 6B.4 Mountain, snow and wetland
 - **Do**: talus, cliffs and alpine meadow by slope and elevation; a snow line (season-aware, with 7.2);
   marsh grass, cypress and tidal flats for R8.

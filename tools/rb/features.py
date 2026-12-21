@@ -23,6 +23,7 @@ own spacing.
 from __future__ import annotations
 
 import json
+import os
 import math
 import time
 from pathlib import Path
@@ -33,6 +34,8 @@ from PIL import Image
 from .spec import ROOT, Region
 
 L9 = 9
+S9_M = 655360.0 / 2 ** 9   # level-9 (lidar) tile size, m
+ONLY = os.environ.get("FEATURES_ONLY", "")   # "shrubs": skip paint, stalls and cars (look-dev on a dry site)
 LC = 13                 # colour level of the photo used (0.3125 m)
 LM = 11                 # material mask level (1.25 m)
 MARGIN_M = 40.0
@@ -636,6 +639,97 @@ def inpaint(slug: str, cm: Mosaic, keep: np.ndarray, fillc: np.ndarray, x0: floa
     return n
 
 
+# ---------------------------------------------------------------- dry-land shrubs (6B.3)
+SHRUB_MIN_H = 0.4          # m, lidar CHM
+SHRUB_FILL_SIGMA_M = 2.5   # soil colour around a plant: normalised Gaussian of the unmasked photo
+
+
+def _photo_sun(slug: str) -> tuple[float, float]:
+    """Azimuth (deg, clockwise from north) and elevation of the sun the photo was flown under (tools/shots.py
+    photo_sun); 11:00 solar on 21 June when the manifest has no flight dates."""
+    import shots
+    s = shots.photo_sun(slug)
+    if s:
+        return s["az"], s["el"]
+    import region as reg
+    lat = math.radians(reg.load(slug)["lonlat"][1])
+    dec, ha = math.radians(23.44), math.radians(-15)
+    el = math.asin(math.sin(lat) * math.sin(dec) + math.cos(lat) * math.cos(dec) * math.cos(ha))
+    az = math.atan2(-math.sin(ha) * math.cos(dec), math.cos(lat) * math.sin(dec) - math.sin(lat) * math.cos(dec) * math.cos(ha))
+    return math.degrees(az) % 360, math.degrees(el)
+
+
+def shrubs_out(slug: str, cm: Mosaic, i: int, j: int, stats: dict):
+    """Desert shrubs and trees taken out of the photo's finest levels where the sim draws them in 3D (dry-land
+    palette cells; tools/tree_detect.py dry_shrubs). Without it each 3D plant stood beside its own dark blob and
+    shadow in the imagery (luke_dev at 2-8 m). Only the two finest colour levels change (inpaint). Mask: lidar CHM >= SHRUB_MIN_H, swept along the photo's shadow
+    direction by the shadow length h / tan(el) (sun of the flight dates), grown one pixel; fill: the soil
+    around it. Returns (keep, fillc) on the mosaic grid, or None."""
+    from scipy import ndimage as ndi
+    from tree_detect import DRY_PALETTES
+    import chm as chmlib
+    import region as reg
+    from .spec import fspaths as _fsp
+    p = _fsp.CACHE / slug / "lidar" / f"{i}_{j}_chm.tif"
+    meta = reg.load(slug)
+    ft = meta.get("forest_type")
+    if not p.exists() or not ft:
+        return None
+    dry_ids = [k for k, nm in enumerate(ft.get("palettes", [])) if nm in DRY_PALETTES]
+    if not dry_ids:
+        return None
+    H, W = cm.a.shape[:2]
+    yy = cm.oy - (np.arange(H) + 0.5) * cm.px
+    xx = cm.ox + (np.arange(W) + 0.5) * cm.px
+    g = np.asarray(Image.open(reg.region_dir(slug) / ft["file"]).convert("RGB"))[..., 1]
+    fr = np.clip(((ft["half_m"] - yy) / ft["px_m"]).astype(int), 0, g.shape[0] - 1)
+    fc = np.clip(((xx + ft["half_m"]) / ft["px_m"]).astype(int), 0, g.shape[1] - 1)
+    dry = np.isin(g[np.ix_(fr, fc)], dry_ids)
+    if not dry.any():
+        return None
+    n = int(round(S9_M / 0.5))
+    chm = np.nan_to_num(chmlib.read(p, (0, n), (0, n))).astype(np.float32)
+    tx0, ty1 = -ROOT / 2 + i * S9_M, -ROOT / 2 + (j + 1) * S9_M
+    cr = ((ty1 - yy) / 0.5).astype(int)
+    cc = ((xx - tx0) / 0.5).astype(int)
+    inr, inc = (cr >= 0) & (cr < n), (cc >= 0) & (cc < n)
+    h = np.zeros((H, W), np.float32)
+    h[np.ix_(inr, inc)] = chm[np.ix_(cr[inr], cc[inc])]
+    m = ndi.binary_opening(h >= SHRUB_MIN_H, iterations=1) & dry
+    if not m.any():
+        return None
+    az, el = _photo_sun(slug)
+    # shadow direction on the grid (rows run south): away from the sun
+    dx, dy = -math.sin(math.radians(az)), -math.cos(math.radians(az))
+    k = 1.0 / max(math.tan(math.radians(el)), 0.2)
+    hh = np.where(m, h, 0)
+    sweep = m.copy()
+    for step in np.arange(cm.px, 3.0 * k + cm.px, cm.px):     # up to a 3 m tall plant's shadow
+        sr, sc = int(round(-dy * step / cm.px)), int(round(dx * step / cm.px))
+        src = np.roll(np.roll(hh, sr, 0), sc, 1)
+        sweep |= src * k >= step
+    keep = ndi.binary_dilation(sweep, iterations=1) & dry
+    # this lidar tile's own ground only: the margin's photo tiles belong to the neighbour's run (writing them here put
+    # the neighbour's plants back from the original, a band of tiles with every shrub in it)
+    own = ((xx >= tx0) & (xx < tx0 + S9_M))[None, :] & ((yy < ty1) & (yy >= ty1 - S9_M))[:, None]
+    keep &= own
+    rgb = cm.a.astype(np.float32)
+    # nearest soil first, then a little wider. Thickets (washes) with no open soil within ~5 m keep the photo: a single
+    # 2.5 m blur divided by ~0 weight there painted them black, and 40 m blurs left smooth blotches at 1500 m
+    fillc = np.zeros_like(rgb)
+    done = np.zeros(keep.shape, bool)
+    for sig_m in (SHRUB_FILL_SIGMA_M, 2 * SHRUB_FILL_SIGMA_M):
+        sig = sig_m / cm.px
+        wgt = ndi.gaussian_filter((~keep).astype(np.float32), sig)
+        f = np.stack([ndi.gaussian_filter(rgb[..., q] * ~keep, sig) for q in range(3)], -1) / np.maximum(wgt, 1e-6)[..., None]
+        ok = (wgt > 0.25) & ~done
+        fillc[ok] = f[ok]
+        done |= ok
+    keep &= done                                         # nothing to fill from: leave the photo
+    stats["shrub_px"] = stats.get("shrub_px", 0) + int(keep.sum())
+    return keep, fillc
+
+
 # ---------------------------------------------------------------- stage
 def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> dict:
     S = ROOT / 2 ** L9
@@ -647,6 +741,8 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
     mm = Mosaic(slug, "m", LM, x0 - MARGIN_M, y0 - MARGIN_M, x1 + MARGIN_M, y1 + MARGIN_M, mode="RGBA")
     stats: dict = {}
     paint = []
+    if ONLY == "shrubs":                                   # look-dev: the dry-land shrub step alone (minutes, not hours)
+        roads = []
     seen = set()
     uniq = []
     for r in roads:                                        # TIGER repeats some roads (county files, ramps): once each
@@ -674,8 +770,18 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
     corr = np.asarray(corr) > 0
     paint += stalls(cm, mm, corr, x0, y0, x1, y1, stats)
     car_recs = []
-    if cars_on:
+    keep = fillc = None
+    if cars_on and ONLY != "shrubs":
         car_recs, keep, fillc = cars(cm, mm, x0, y0, x1, y1, stats)
+    sh = shrubs_out(slug, cm, i, j, stats)
+    if sh is not None:
+        sk, sf = sh
+        if keep is None:
+            keep, fillc = sk, sf
+        else:
+            fillc = np.where((sk & ~keep)[..., None], sf, fillc)
+            keep = keep | sk
+    if keep is not None:
         stats["tiles_inpainted"] = inpaint(slug, cm, keep, fillc, x0, y0, x1, y1)
     res = stats.pop("resid", [])
     if res:

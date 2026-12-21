@@ -222,6 +222,16 @@ def diff(r: dict, f: dict) -> dict:
 
 
 # ------------------------------------------------------------------ ortho reference for nadir shots
+def _photo_of(world: str, L: int, p: Path):
+    """The original of a colour tile that the features stage edited (cars, desert shrubs taken out), if any: the
+    reference is the photo, never our edit of it."""
+    from rb.features import _orig_of
+    try:
+        return _orig_of(world, L, p)
+    except Exception:
+        return None
+
+
 def ortho(world: str, x: float, y: float, w_m: float, h_m: float, size: tuple[int, int]) -> np.ndarray:
     """The baked colour imagery (dehazed NAIP) over a w_m x h_m rectangle centred on (x, y), north up,
     resampled to `size` pixels from the finest level that covers it."""
@@ -243,7 +253,9 @@ def ortho(world: str, x: float, y: float, w_m: float, h_m: float, size: tuple[in
         mos = np.zeros(((j1 - j0 + 1) * 256, (i1 - i0 + 1) * 256, 3), np.uint8)
         for j in range(j0, j1 + 1):
             for i in range(i0, i1 + 1):
-                t = np.asarray(Image.open(region.colour_tile(wdir, L, f"{i}_{j}")).convert("RGB"))[1:-1, 1:-1]
+                ct = region.colour_tile(wdir, L, f"{i}_{j}")
+                o = _photo_of(world, L, ct)                 # the photo as baked, not the features stage's edits
+                t = np.asarray(Image.open(o or ct).convert("RGB"))[1:-1, 1:-1]
                 r0, c0 = (j1 - j) * 256, (i - i0) * 256
                 mos[r0:r0 + 256, c0:c0 + 256] = t
         ox, oy = -half + i0 * S, -half + (j1 + 1) * S          # world x of column 0 edge, y of row 0 edge
@@ -434,6 +446,44 @@ def buildings(world: str, tag: Path, ab: int = 0, seed: int = 53) -> dict:
     return out
 
 
+DRY_PLANT = 0.8           # a plant (or its shadow) is darker than 0.8 x the 15 m median of the open ground around it
+
+
+def topdown_dry(world: str, tag: Path, k: str) -> dict:
+    """4.7's criteria for open shrubland (WORKPLAN 6B.3; shots named dry_*): there is no closed canopy to measure gaps
+    in, so the same three numbers are taken on the plants seen against bright soil, over open ground (15 m median
+    luma >= 0.7 x the frame's: canals, asphalt and building shade left out). cover: share of pixels darker than
+    DRY_PLANT x their 15 m median (plants with their shadows, as in the photo; tolerance as gap fraction); plant radius:
+    crown_sizes on the inverted luma (dark features), tolerance as crown radius; R/G of the plant pixels."""
+    dst, gsd, L, px = nadir_ref(world, tag, k)
+    r_img, f_img = load(tag / f"{k}.png"), load(dst)
+    row = {"gsd_m": round(gsd, 3)}
+    w = max(3, int(round(15.0 / gsd)))
+    yf = luma(f_img)
+    medf = ndi.median_filter(yf[::4, ::4], size=max(3, w // 4))
+    medf = np.kron(medf, np.ones((4, 4)))[:yf.shape[0], :yf.shape[1]]
+    m = class_mask(f_img, "ground") & (medf >= 0.7 * np.median(yf))
+    row["open_share"] = round(float(m.mean()), 3)
+    for name, a in (("render", r_img), ("photo", f_img)):
+        y = luma(a)
+        med = ndi.median_filter(y[::4, ::4], size=max(3, w // 4))
+        med = np.kron(med, np.ones((4, 4)))[:y.shape[0], :y.shape[1]]
+        plant = (y < DRY_PLANT * med) & m
+        mean = a[plant].mean(0)
+        row[name] = {"gap_fraction": round(float(plant[m].mean()), 4),
+                     **crown_sizes(255.0 - y, gsd, m, rmax=8.0), "rg": round(float(mean[0] / mean[1]), 3),
+                     "bg": round(float(mean[2] / mean[1]), 3), "lum_plant": round(float(y[plant].mean()), 1),
+                     "lum_open": round(float(np.median(y[m])), 1)}
+    R, F = row["render"], row["photo"]
+    checks = {"gap_fraction": R["gap_fraction"] - F["gap_fraction"],
+              "crown_r_rel": R["crown_r_m"] / F["crown_r_m"] - 1 if F.get("crown_r_m") and R.get("crown_r_m") else None,
+              "rg": R["rg"] - F["rg"]}
+    row["checks"] = {c: {"diff": None if d is None else round(d, 3), "tol": TOPDOWN_TOL[c],
+                         "pass": d is not None and abs(d) <= TOPDOWN_TOL[c]} for c, d in checks.items()}
+    row["pass"] = all(v["pass"] for v in row["checks"].values())
+    return row
+
+
 def topdown(world: str, tag: Path, ab: int = 0, seed: int = 47) -> dict:
     """WORKPLAN 4.7 on every forest nadir shot of a sheet: the render against the ortho at the same scale, over the
     photo's forest only (foliage pixels of the ortho, opened and shrunk by 3 m so stand edges and gaps between
@@ -444,6 +494,9 @@ def topdown(world: str, tag: Path, ab: int = 0, seed: int = 47) -> dict:
     out, pairs = {}, []
     rng = np.random.default_rng(seed)
     for k, rec in shots.items():
+        if rec.get("kind") == "nadir" and k.startswith("dry"):
+            out[k] = topdown_dry(world, tag, k)
+            continue
         if rec.get("kind") != "nadir" or not k.startswith("forest"):
             continue
         dst, gsd, L, px = nadir_ref(world, tag, k)

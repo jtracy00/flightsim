@@ -231,7 +231,10 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         return None
     x0, y1 = tx0 - MARGIN, ty0 + S + MARGIN
     rgbn = naip.grid(x0, y1, nd.shape[0], RES)
-    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True, dry=dry_mask(w, x0, y1, nd.shape[0], RES))
+    dry = dry_mask(w, x0, y1, nd.shape[0], RES)
+    # (the lidar's vegetation-only CHM can't veto roofs: luke_dev's 2020 lidar leaves buildings unclassified, so the
+    # CHM holds every house; tried 2026-12-21, it removed 3/4 of the subdivision)
+    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True, dry=dry)
     D = roof_surface(lid, i, j, nd)
     r5 = bldg.RES
     cand = np.repeat(np.repeat(cand1, 2, 0), 2, 1) & (D >= MIN_H - 0.5)

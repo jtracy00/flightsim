@@ -66,6 +66,22 @@
    "radius_mi": 0.8,
    "snap_m": 10,
    "note": "WORKPLAN 6B desert class: Sonoran desert scrub meeting irrigated fields at the White Tank foothills' east edge"
+  },
+  "fallon_dev": {
+   "id": "D3",
+   "title": "Fallon look-dev site (Great Basin: sagebrush, greasewood, playa edge, farm edge)",
+   "lat": 39.395,
+   "lon": -118.655,
+   "radius_mi": 0.8,
+   "snap_m": 10,
+   "note": "WORKPLAN 6B.3 dry-land class, Great Basin: dev site for R6. Iterate here; build the full R6 only to confirm."
+  },
+  "fallon": {
+   "id": "R6",
+   "title": "NAS Fallon and the Lahontan Valley, NV (high desert, sagebrush, playa)",
+   "lat": 39.417,
+   "lon": -118.7,
+   "radius_mi": 5.6
   }
  }
 }
