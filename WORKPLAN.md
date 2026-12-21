@@ -57,9 +57,8 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Blind A/B at 400 m nadir: `ab.html?tag=b8_nyc` and `ab.html?tag=b8_pax` (5B.8 gate: photo picked 75 % or less).
   The forest A/B folders (t48, t49) were cleared with the old renders; `tools/metrics.py topdown pax <tag> --ab 24`
   makes new ones.
-- Labels: `bldg_label.html?region=pax` and `?region=nyc`, then `tools/bldg_labels.py <r> --score` (5B.2, 5B.3).
-- Delete when you're happy (renamed, not deleted, per the rule): `regions/pax_partial_rebake` (a stopped imagery
-  rebake; `regions/pax` is the clean copy) and `regions/nyc_prewater` (NYC before the yard-water fix).
+- Labels: `bldg_label.html?region=pax` (16 of 100 roofs done) and `?region=nyc` (none yet), then
+  `tools/bldg_labels.py <r> --score` (5B.2, 5B.3).
 
 **Rebuilds done with Phase 11** (old folders kept as `regions/pax_pre11` and `regions/nyc_pre11`)
 - Done: pax imagery with the yard water veto, pax `forest_type`, NYC buildings and trees with the 5B.2 outline fix.
@@ -78,8 +77,9 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   or trees, refill them from the 2014 EPT (`tools/lidar_tiles.py pax`, no `--laz`; ~15 min, network-bound). Faster option: fetch the LAZ files over many connections and
   process tiles in 640 m pieces (a quarter of the memory).
 
-- Phase 6.6 blind sort: the 300 m water shots (`?region=pax&shots=p6_water`, `*_400m`: river, pond, lake, bay,
-  marsh); can you tell each type without labels?
+- Phase 6.6 blind sort: `renders/blind_water/sheet.jpg` (the five `p6_water` `*_400m` shots, shuffled A-E,
+  rendered 2026-12-20); write a guess for each, then open `key.txt`. My own read: the river and bay shots are
+  both open water at 400 m and may not be separable from each other.
 
 **Deferred from Phase 6 (cultural features)**
 - `features` (paint, stalls, car removal) runs on pax_dev only: full pax is estimated at ~5 h of CPU; nyc and
