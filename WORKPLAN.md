@@ -1775,8 +1775,9 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
 - Boulder's foothills are 99.5 % conifer (LANDFIRE). Build a ponderosa pine and a Douglas fir in the Blender tree
   generator (conical, open, olive), then turn on the LANDFIRE forest type (`?ftype=1`, `tools/rb/forest_type.py`)
   by default and rerun 4.7's top-down check on Boulder (crown radius and R/G failed with the loblolly models).
-- **Status (2026-12-21): mostly done; Boulder at 1500 m still fails crown radius (+31 %).** Everything else passes,
-  and pax now passes at both heights (its 1500 m gap fraction had failed since Phase 5).
+- **Status (2026-12-21): done except two 1500 m near-misses on Boulder** (crown radius +21.6 %, limit 20 %; gap
+  fraction -0.094, mostly aerial perspective, see below). 400 m passes on Boulder and pax; pax 1500 m sits at the
+  gap limit (-0.050) and passes crown and R/G.
 
   Done:
   - Species: `ponderosa_pine` and `douglas_fir` (tools/blender/trees/species), checked against 8 PD/CC0 photos
@@ -1793,6 +1794,11 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
   - Terrain: NAIP water only on flat ground (the water test fired on shaded slopes); forest floor shade at coarse
     shadow texels (`FLOOR_VIS`) and canopy-transmitted fill where the map resolves crowns (`FLOOR_FILL`); the photo's
     own slope shading divided out with the flight-date sun (`captureSun`, world.ts; `DL_SKY`).
+  - Forest floor (`floor` stage, tools/rb/floor.py -> regions/<r>/floor.png, 10 m): the colour of the photo's
+    sunlit open ground (lidar nDSM < 1 m, off crown edges, brighter than 0.9x its surroundings) within 30 m, else
+    90 m at half weight. The terrain uses it as albedo under forest where trees are drawn (fading out with them),
+    instead of the photo's own crowns and shadows. pax 0.20 of the square covered (nDSM only near the hero area),
+    boulder 0.96, nyc 0.82.
   - Renderer, all views: cascade 0 fitted to the depth actually in view (world node boxes + the jet's sphere;
     1.1x ladder). From 1500 m AGL its texels went from ~2 m to ~0.8 m. Terrain LOD ranges scale with zoom
     (narrower than 75 deg), as the tree scatter already did: the 40 deg nadir shots drew 0.6 m imagery at 1.2 m
@@ -1801,27 +1807,30 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
   Results (4.7 top-down, photo sun; tolerances gap ±0.05, crown ±20 %, R/G ±0.05):
   | | before 6B.0 | after |
   |---|---|---|
-  | Boulder 400 m: gap / crown / R/G | +0.038 / +0.659 / -0.113 | -0.007 / +0.159 / -0.037, **pass** |
-  | Boulder 1500 m | -0.045 / +0.889 / -0.105 | -0.065 / +0.310 / -0.052, fail |
-  | Boulder 1500 m without aerial perspective | | +0.011 / +0.317 / +0.004 |
-  | pax 400 m | pass | -0.031 / -0.048 / -0.025, pass |
-  | pax 1500 m | gap -0.069 fail | -0.049 / +0.007 / -0.015, **pass** |
+  | Boulder 400 m: gap / crown / R/G | +0.038 / +0.659 / -0.113 | -0.034 / +0.082 / -0.028, **pass** |
+  | Boulder 1500 m | -0.045 / +0.889 / -0.105 | -0.094 / +0.216 / -0.040, fail (near) |
+  | Boulder 1500 m, no floor, without aerial perspective | | +0.011 / +0.317 / +0.004 |
+  | pax 400 m | pass | -0.030 / -0.073 / -0.024, pass |
+  | pax 1500 m | gap -0.069 fail | -0.050 / -0.005 / -0.014, at the gap limit |
   Before/after sheet: photo, before, after at 60 / 150 / 400 / 1500 m (scratchpad of 2026-12-21; regenerate with
   `sim.sheet` on the before commit 4a2a1be^ and now).
 
   Not done / why:
-  - Boulder 1500 m crown +31 %. Drawn crown cover matches the lidar (60 % vs the segments' 65 %, 900 crowns/ha
-    from 118 segments/ha). The difference is the floor between crowns: the photo shows sunlit olive grass there,
-    the render shows the photo's own trees and shadows (the ground texture under a forest is a picture of that
-    forest). Next: a build-time forest-floor colour layer (the colour of the photo's open pixels near each forest
-    cell, `tools/veg_tiles.py` lit_crowns is a start) used as albedo under drawn trees.
-  - Boulder 1500 m gap and R/G fail only with aerial perspective: the render adds ~1.5 km of Rayleigh in-scatter
+  - Boulder 1500 m crown +21.6 % (was +31 % before the floor layer). Drawn crown cover matches the lidar (60 % vs
+    the segments' 65 %, 900 crowns/ha from 118 segments/ha). Left: the render's dense stands still read as one dark
+    mass where the photo shows separate crowns; tried and dropped (no effect): Beer-Lambert darkening with depth
+    in the crown, a higher self-shade floor, 4096 shadow maps (+36 % instead of +43 %, 4x memory).
+  - Boulder 1500 m gap fails mostly with aerial perspective: the render adds ~1.5 km of Rayleigh in-scatter
     (blue shade pixels), the reference NAIP was haze-corrected at bake. Not a tree error; the 4.7 protocol could
     compare surface reflectance (render without aerial perspective) at 1500 m. Your call.
   - `CAN_C0..C2` not refitted. A 16-view probe on Boulder (4 heights x 4 sun-relative directions, 2.2 km slant,
     trees on/off) gave trees/ground ratios from 0.4 to 2.5 per view: in mountains the view centre lands on ridges,
     rock and occluding slopes. Needs a probe that averages forest-mask pixels only, over flat-ish forest.
   - Oblique forest views (60 m, 150 m) came out darker than before; no oblique photo reference yet to judge them.
+  - Build-runner gotcha hit here: `region.py build <r> --force floor` also runs every stale stage before it; on pax
+    that started `features` (car inpainting, ~5 h) and edited 118 colour tiles before it was stopped. All were
+    restored from `cache/pax/c_orig` (hashes matched); the book and the two paint files are in the session's
+    scratchpad. Run a single stage by calling its function (`rb.floor.st_floor(spec.load(r))`) when others are stale.
   - Seen in the gallery, not investigated: a few lime-green trees among Boulder's conifers (default palette?),
     white specks on the hills in Boulder's jet_side.
 

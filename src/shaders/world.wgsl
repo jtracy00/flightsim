@@ -41,6 +41,7 @@ struct GroundP {
   wi: vec4f,                  // water_info.png: half size m, px m, pixels per side, 1 if present
   ln: vec4f,                  // ground lines window: SW corner x, y, cell m (0: none), cells per side
   fi: vec4f,                  // fields.png: half size m, px m, pixels per side, 1 if present
+  fl: vec4f,                  // floor.png: half size m, px m, pixels per side, 1 if present
 };
 @group(1) @binding(6) var<uniform> G: GroundP;
 @group(1) @binding(7) var gCol: texture_2d_array<f32>;
@@ -52,7 +53,8 @@ struct Seg { ab: vec4f, k: vec4f };   // ends (world m); kind, half width, dista
 @group(1) @binding(12) var<storage, read> lCell: array<vec2u>;
 @group(1) @binding(13) var<storage, read> lIdx: array<u32>;
 @group(1) @binding(14) var wNhd: texture_2d<f32>;
-@group(1) @binding(15) var fInfo: texture_2d<f32>;   // crop rows: direction, coherence, streak contrast, field weight
+@group(1) @binding(15) var fInfo: texture_2d<f32>;
+@group(1) @binding(16) var fFloor: texture_2d<f32>;  // forest floor: the photo's sunlit open ground near each 10 m cell (tools/rb/floor.py)   // crop rows: direction, coherence, streak contrast, field weight
 
 // Crop rows (WORKPLAN 6.3): the photo shows a field's planter passes but not the 0.76 m rows, and near the
 // camera not even the passes. Returns (albedo factor, slope across the rows for the normal, weight).
@@ -584,6 +586,7 @@ struct FOut { @location(0) c: vec4f };
 
 const FLOOR_VIS: f32 = 0.2;
 const DL_SKY: f32 = 0.3;
+const FLOOR_PHOTO: f32 = 1.0;
 const FLOOR_FILL: f32 = 0.15;
 const CAN_C0 = vec3f(-0.19, 0.024, -0.185);
 const CAN_C1 = vec3f(0.376, 0.277, 0.159);
@@ -614,6 +617,16 @@ fn fs(i: VOut) -> FOut {
     let ng = normalize(i.nrm);
     let dl = clamp((P.capSun.z + DL_SKY) / (max(dot(ng, P.capSun.xyz), 0.0) + DL_SKY), 0.6, 1.8);
     alb *= mix(dl, 1.0, 0.5 * saturate(mw.a * i.hasMat));
+  }
+  // forest floor under the drawn trees: the photo under a forest is a picture of those crowns and shadows, drawn a
+  // second time between the sim's own; the floor there is the photo's open ground nearby (floor.png). Out where
+  // the trees fade the photo is the forest again (6B.0)
+  var wFloor = 0.0;
+  if (G.fl.w > 0.5) {
+    let fuv = vec2f(i.world.x + G.fl.x, G.fl.x - i.world.y) / (2.0 * G.fl.x);
+    let fl = textureSampleLevel(fFloor, csmp, fuv, 0.0);
+    wFloor = saturate(mw.a * i.hasMat) * fl.a * (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * FLOOR_PHOTO;
+    alb = mix(alb, fl.rgb * P.dbg.z, wFloor);
   }
   let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
   let alb0 = alb;      // the photo before ground detail, crop rows and paint: the water's own colour (6.6)
@@ -727,7 +740,7 @@ fn fs(i: VOut) -> FOut {
   let fcan = mw.a * i.hasMat * smoothstep(800.0, 2000.0, length(i.rel));
   if (fcan > 0.001) {
     let K = exp(CAN_C0 + CAN_C1 * dot(V, F.sunDir) + CAN_C2 * (1.0 - V.z));
-    land = mix(land, land * K, fcan);
+    land = mix(land, land * K, fcan * (1.0 - wFloor));
   }
   var col = land;
   if (wmask > 0.0) {
