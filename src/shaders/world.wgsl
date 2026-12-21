@@ -670,7 +670,10 @@ fn fs(i: VOut) -> FOut {
   // the shoreline at the photo's resolution, blurred ~2 texels: wet banks and foam lines follow it
   let wnear = textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 2.0).a;
   let wfar = textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 4.0).a;
-  var wmask = smoothstep(0.35, 0.75, c.a);
+  // the photo's water test (low NIR, NIR ~ green) also fires on shaded rock and soil: on Boulder's forested
+  // 30-50 degree slopes it drew grey ponds among the trees (6B.0). Standing water is level: none on ground
+  // steeper than ~15 degrees (the mesh normal, before any detail; NHD water and stream ribbons are separate)
+  var wmask = smoothstep(0.35, 0.75, c.a) * smoothstep(0.94, 0.975, normalize(i.nrm).z);
   if (wi.t == 7) { wmask = 0.0; }
   // NHD outlines add the water the photo's NDWI misses (dark, weedy ponds), but not under overhanging canopy
   // (only a confident forest class: sun glint on open water classifies as ~0.55 forest, real crowns >= 0.9)
@@ -679,7 +682,7 @@ fn fs(i: VOut) -> FOut {
   let rib = lh.ribbon * mix(1.0, smoothstep(350.0, 120.0, dcam), saturate(mw.a * i.hasMat * 1.5));
   wmask = max(wmask, rib);
   // wet bank: a band of land ~1-2 m wide along the water darkens and turns glossy (not on pavement)
-  let wet = saturate(smoothstep(0.12, 0.45, wnear) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
+  let wet = saturate(smoothstep(0.12, 0.45, wnear) * smoothstep(0.94, 0.975, normalize(i.nrm).z) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
   let sh = shadowAt(i.world, n);
@@ -688,10 +691,11 @@ fn fs(i: VOut) -> FOut {
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
   // to the street photos (WORKPLAN 5B.4)
   land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
-  // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), off the forest floor
-  // (under a canopy the surroundings are leaves; WORKPLAN 5B.6)
+  // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), half of it on the forest
+  // floor (under a canopy the surroundings are leaves, WORKPLAN 5B.6; but none at all left the ground between
+  // open ponderosa crowns at 0.12 of the stand's median brightness from above, the photo's at 0.4: 6B.0)
   land += alb * (1.0 - sh) * dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5
-        * (1.0 - mw.a * i.hasMat);
+        * (1.0 - 0.5 * mw.a * i.hasMat);
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one

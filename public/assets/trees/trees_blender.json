@@ -1006,5 +1006,301 @@
       0.0753,
       0.0288
     ]
+  },
+  "ponderosa_pine_forest_0": {
+    "species": "ponderosa_pine",
+    "kind": "evergreen",
+    "form": "ponderosa",
+    "height_m": 20.31876564025879,
+    "crown_radius_m": 3.919732093811035,
+    "atlas": "pine_ponderosa",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1475.287980904567
+    ],
+    "crown_radii_cm": [
+      391.9732093811035,
+      391.9732093811035,
+      556.5885831213119
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      8990,
+      1708
+    ],
+    "lods": [
+      "ponderosa_pine_forest_0_lod1.glb",
+      "ponderosa_pine_forest_0_lod2.glb"
+    ],
+    "leaves": 1232,
+    "crown_cover_radius_m": 3.463,
+    "leaf_lum_lin": 0.0649,
+    "leaf_rgb_lin": [
+      0.0549,
+      0.0721,
+      0.0227
+    ],
+    "crown_transmittance": 0.4
+  },
+  "ponderosa_pine_forest_1": {
+    "species": "ponderosa_pine",
+    "kind": "evergreen",
+    "form": "ponderosa",
+    "height_m": 21.009620666503906,
+    "crown_radius_m": 4.156311511993408,
+    "atlas": "pine_ponderosa",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1523.8185697016274
+    ],
+    "crown_radii_cm": [
+      415.6311511993408,
+      415.6311511993408,
+      577.1434969487633
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      11342,
+      2100
+    ],
+    "lods": [
+      "ponderosa_pine_forest_1_lod1.glb",
+      "ponderosa_pine_forest_1_lod2.glb"
+    ],
+    "leaves": 1631,
+    "crown_cover_radius_m": 3.74,
+    "leaf_lum_lin": 0.0649,
+    "leaf_rgb_lin": [
+      0.0549,
+      0.0721,
+      0.0227
+    ],
+    "crown_transmittance": 0.4
+  },
+  "ponderosa_pine_open_0": {
+    "species": "ponderosa_pine",
+    "kind": "evergreen",
+    "form": "ponderosa",
+    "height_m": 16.31641387939453,
+    "crown_radius_m": 4.908815860748291,
+    "atlas": "pine_ponderosa",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      959.6729467142185
+    ],
+    "crown_radii_cm": [
+      490.8815860748291,
+      490.8815860748291,
+      671.9684412252346
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      14828,
+      2608
+    ],
+    "lods": [
+      "ponderosa_pine_open_0_lod1.glb",
+      "ponderosa_pine_open_0_lod2.glb"
+    ],
+    "leaves": 2296,
+    "crown_cover_radius_m": 4.309,
+    "leaf_lum_lin": 0.0649,
+    "leaf_rgb_lin": [
+      0.0549,
+      0.0721,
+      0.0227
+    ],
+    "crown_transmittance": 0.4
+  },
+  "ponderosa_pine_open_1": {
+    "species": "ponderosa_pine",
+    "kind": "evergreen",
+    "form": "ponderosa",
+    "height_m": 17.93867301940918,
+    "crown_radius_m": 4.795819282531738,
+    "atlas": "pine_ponderosa",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1049.5688550466425
+    ],
+    "crown_radii_cm": [
+      479.5819282531738,
+      479.5819282531738,
+      744.2984468942755
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      16788,
+      2908
+    ],
+    "lods": [
+      "ponderosa_pine_open_1_lod1.glb",
+      "ponderosa_pine_open_1_lod2.glb"
+    ],
+    "leaves": 2651,
+    "crown_cover_radius_m": 4.331,
+    "leaf_lum_lin": 0.0649,
+    "leaf_rgb_lin": [
+      0.0549,
+      0.0721,
+      0.0227
+    ],
+    "crown_transmittance": 0.4
+  },
+  "douglas_fir_forest_0": {
+    "species": "douglas_fir",
+    "kind": "evergreen",
+    "form": "fir",
+    "height_m": 20.40851402282715,
+    "crown_radius_m": 3.891698122024536,
+    "atlas": "fir_douglas",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1377.4324701715707
+    ],
+    "crown_radii_cm": [
+      389.1698122024536,
+      389.1698122024536,
+      663.4189321111442
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      11822,
+      2248
+    ],
+    "lods": [
+      "douglas_fir_forest_0_lod1.glb",
+      "douglas_fir_forest_0_lod2.glb"
+    ],
+    "leaves": 1420,
+    "crown_cover_radius_m": 3.49,
+    "leaf_lum_lin": 0.0405,
+    "leaf_rgb_lin": [
+      0.0272,
+      0.0459,
+      0.0261
+    ],
+    "crown_transmittance": 0.25
+  },
+  "douglas_fir_forest_1": {
+    "species": "douglas_fir",
+    "kind": "evergreen",
+    "form": "fir",
+    "height_m": 21.37923240661621,
+    "crown_radius_m": 3.7100889682769775,
+    "atlas": "fir_douglas",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      1442.4463865930873
+    ],
+    "crown_radii_cm": [
+      371.00889682769775,
+      371.00889682769775,
+      695.4768540685338
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      10984,
+      2304
+    ],
+    "lods": [
+      "douglas_fir_forest_1_lod1.glb",
+      "douglas_fir_forest_1_lod2.glb"
+    ],
+    "leaves": 1170,
+    "crown_cover_radius_m": 3.078,
+    "leaf_lum_lin": 0.0405,
+    "leaf_rgb_lin": [
+      0.0272,
+      0.0459,
+      0.0261
+    ],
+    "crown_transmittance": 0.25
+  },
+  "douglas_fir_open_0": {
+    "species": "douglas_fir",
+    "kind": "evergreen",
+    "form": "fir",
+    "height_m": 14.947714805603027,
+    "crown_radius_m": 4.492774963378906,
+    "atlas": "fir_douglas",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      791.8901560490202
+    ],
+    "crown_radii_cm": [
+      449.2774963378906,
+      449.2774963378906,
+      702.8813245112825
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      20560,
+      3716
+    ],
+    "lods": [
+      "douglas_fir_open_0_lod1.glb",
+      "douglas_fir_open_0_lod2.glb"
+    ],
+    "leaves": 2711,
+    "crown_cover_radius_m": 4.241,
+    "leaf_lum_lin": 0.0405,
+    "leaf_rgb_lin": [
+      0.0272,
+      0.0459,
+      0.0261
+    ],
+    "crown_transmittance": 0.25
+  },
+  "douglas_fir_open_1": {
+    "species": "douglas_fir",
+    "kind": "evergreen",
+    "form": "fir",
+    "height_m": 16.51165199279785,
+    "crown_radius_m": 4.474905967712402,
+    "atlas": "fir_douglas",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      874.6807654465177
+    ],
+    "crown_radii_cm": [
+      447.49059677124023,
+      447.49059677124023,
+      776.4844338332674
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      17668,
+      3308
+    ],
+    "lods": [
+      "douglas_fir_open_1_lod1.glb",
+      "douglas_fir_open_1_lod2.glb"
+    ],
+    "leaves": 2195,
+    "crown_cover_radius_m": 3.966,
+    "leaf_lum_lin": 0.0405,
+    "leaf_rgb_lin": [
+      0.0272,
+      0.0459,
+      0.0261
+    ],
+    "crown_transmittance": 0.25
   }
 }

@@ -65,6 +65,33 @@ def forest_clean(wdir: Path, k: str, f10: np.ndarray) -> np.ndarray:
     return up.reshape(256, 2, 256, 2).mean((1, 3))
 
 
+def lit_crowns(wdir, dense_keys: list[str], n_tiles: int = 160, seed: int = 7) -> list[float] | None:
+    """Median linear colour of sunlit crowns in dense forest, from the finest imagery (level 13, ~0.3 m): the
+    brightest quarter of the green pixels of sampled 80 m tiles. forest_ref_lin (5 m blocks) mixes crowns with the
+    shadows and soil between them, which in an open conifer stand (Boulder: brown soil) reads as a different hue
+    from the crowns themselves (WORKPLAN 6B.0)."""
+    rng = np.random.default_rng(seed)
+    keys = [dense_keys[i] for i in rng.choice(len(dense_keys), min(n_tiles, len(dense_keys)), replace=False)] if dense_keys else []
+    px = []
+    for k in keys:
+        i, j = (int(v) for v in k.split("_"))
+        ci, cj = rng.integers(0, 8, 2)
+        p = region_colour(wdir, 13, f"{i * 8 + ci}_{j * 8 + cj}")
+        if not p.exists():
+            continue
+        a = np.asarray(Image.open(p).convert("RGB")).astype(np.float32)[1:-1, 1:-1]
+        lin = srgb_to_lin(a)
+        y = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        g = (lin[..., 1] > lin[..., 2] * 1.05) & (lin[..., 1] > 0.6 * lin[..., 0]) & (y > 0.004)
+        if g.mean() < 0.25:                      # not a forest tile at this sample (open conifer stands: ~30-50 % crowns)
+            continue
+        cut = np.percentile(y[g], 75)
+        px.append(lin[g & (y >= cut)][::7])
+    if not px:
+        return None
+    return np.median(np.concatenate(px), axis=0).round(5).tolist()
+
+
 def main(name: str) -> None:
     import region
     wdir = region.region_dir(name)
@@ -72,7 +99,7 @@ def main(name: str) -> None:
     keys = sorted(idx["mask"][str(L)])
     out = wdir / "v" / str(L)
     out.mkdir(parents=True, exist_ok=True)
-    tiles, dense = [], []
+    tiles, dense, dense_keys = [], [], []
     for n, k in enumerate(keys):
         c = np.asarray(Image.open(region.colour_tile(wdir, L, k)).convert("RGBA")).astype(np.float32)
         m = np.asarray(Image.open(wdir / "m" / str(L) / f"{k}.webp").convert("RGBA")).astype(np.float32)
@@ -91,6 +118,7 @@ def main(name: str) -> None:
         sel = rgb[d2 > 0.85]
         if len(sel):
             dense.append(sel[:: max(1, len(sel) // 400)])
+        dense_keys.append((float(d2.mean()), k))
         if n % 500 == 0:
             print(f"  {n}/{len(keys)} tiles, {len(tiles)} with forest")
     ref = np.median(srgb_to_lin(np.concatenate(dense)), axis=0) if dense else np.array([0.04, 0.06, 0.03])
@@ -100,9 +128,19 @@ def main(name: str) -> None:
         op = im[..., 3] > 127
         op[:, im.shape[1] // 2:] = False          # foliage only (right half is bark)
         atlas[a] = srgb_to_lin(im[..., :3][op]).mean(axis=0).round(5).tolist()
-    meta = {"level": L, "px": N, "tiles": tiles, "forest_ref_lin": ref.round(5).tolist(), "atlas_mean_lin": atlas}
+    # the region's most forested tiles (the top fifth by forest density, at least 0.3): an open conifer region has no
+    # tile that is mostly closed canopy
+    dense_keys.sort(reverse=True)
+    lit = lit_crowns(wdir, [k for d, k in dense_keys[: max(1, len(dense_keys) // 5)] if d >= 0.3])
+    meta = {"level": L, "px": N, "tiles": tiles, "forest_ref_lin": ref.round(5).tolist(), "forest_lit_ref_lin": lit,
+            "atlas_mean_lin": atlas}
     region.update_layer(name, "veg", level_dirs=True, **meta)
-    print(f"veg tiles: {len(tiles)} of {len(keys)}; dense-forest colour (linear) {ref.round(4).tolist()}; atlas means {atlas}")
+    print(f"veg tiles: {len(tiles)} of {len(keys)}; dense-forest colour (linear) {ref.round(4).tolist()}; lit crowns {lit}; atlas means {atlas}")
+
+
+def region_colour(wdir, L, k):
+    import region
+    return region.colour_tile(wdir, L, k)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,9 @@ import type { ScatterInit, ScatterJob, ScatterResult } from "./scatter_worker";
 const L = 10;
 const NEAR_M = 2000, FAR_M = 4200, MAX_AGL = 6000;
 const NEAR_SLOTS = 44, FAR_SLOTS = 120;
-const NEAR_CAP = Math.ceil(92 * 92 * 2.2), FAR_CAP = 46 * 46;   // near: trees, edge shrubs and the understory layer (4.4)
+// near: trees, edge shrubs and the understory layer (4.4); 4.0 x the grid since dense western conifer stands split into
+// several hundred narrow crowns a hectare (6B.0: at 2.2 x, 25 of Boulder's 152 near tiles ran out and left bare patches)
+const NEAR_CAP = Math.ceil(92 * 92 * 4.0), FAR_CAP = 46 * 46;
 const WORKERS = 3;
 // Species tints (linear albedo multipliers) as calibrated for the hero lidar trees against the same imagery
 // (tools/prep_web.py medians for knhk_hero); the scatter scales them by each tree's own canopy colour.
@@ -58,7 +60,7 @@ export async function treeVariants(): Promise<TreeVariant[]> {
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
     crown_cover_radius_m: a[n].crown_cover_radius_m, leaf_lum_lin: a[n].leaf_lum_lin, leaf_rgb_lin: a[n].leaf_rgb_lin,
     crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),
-    lods: a[n].lods, atlas: a[n].atlas, count: 0,
+    lods: a[n].lods, atlas: a[n].atlas, count: 0, crown_transmittance: a[n].crown_transmittance ?? 0,
   }));
 }
 
@@ -100,7 +102,9 @@ export class Scatter implements Drawable {
     // cheaper than the hero set: meshes only when big on screen, sub-2-px crowns dropped, near shadows only
     // LOD0 only above 0.45 of half the screen height (was 0.3): forest_canopy_60m 31 -> 26 ms, crowns a little
     // softer between 0.3 and 0.45 (WORKPLAN 3.5, chosen 2026-12-18)
-    this.trees.lodScreen = [0.45, 0.15, 0.003];
+    // crowns under ~1 px dropped (was 2 px): a dense stand of narrow western conifers is all 1.5-2 m crowns, and
+    // from 1500 m the whole young stand vanished into a dark hole in the canopy (6B.0, Boulder forest_top_1500m)
+    this.trees.lodScreen = [0.45, 0.15, 0.0015];
     this.trees.shadowCascades = 2;
     // cull only filled slots in each pass's frustum (was the whole 1.07 M capacity, four times a frame)
     this.trees.ranges = () => {
@@ -114,9 +118,11 @@ export class Scatter implements Drawable {
     this.slots = new Array(NEAR_SLOTS + FAR_SLOTS).fill(null);
     this.counts = new Array(this.slots.length).fill(0);
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
-    // LANDFIRE forest type (conifer stands get needle-leaf models, tints follow the region's forest hue): opt-in with
-    // ?ftype=1 until a western conifer model exists (4.7 Boulder; the loblolly models made it worse, see WORKPLAN 6B)
-    const ftypeOn = new URLSearchParams(location.search).get("ftype") === "1";
+    // LANDFIRE forest type (conifer stands get needle-leaf models picked from the cell's national palette, tints follow
+    // the region's forest hue): on by default since the western conifers (6B.0); ?ftype=0 turns it off for A/B
+    const ftMeta = (this.world.meta as unknown as { forest_type?: { half_m: number; px_m: number; treed?: number; palettes?: string[];
+      palette_defs?: Record<string, { conifer?: Record<string, number> }>; fallback?: Record<string, string[]> } }).forest_type;
+    const ftypeOn = !!ftMeta && new URLSearchParams(location.search).get("ftype") !== "0";
     const init: ScatterInit = {
       type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
       vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: ftypeOn ? regionTints(this.veg.forest_ref_lin, (this.world.meta as unknown as { forest_type?: { treed?: number } }).forest_type?.treed) : TINTS, holes,
@@ -127,12 +133,10 @@ export class Scatter implements Drawable {
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).trees?.tiles ?? {}),
       // ?edges=0 turns off the forest-edge treatment (open-grown edge trees, edge shrubs; 4.4) for A/B
       edges: new URLSearchParams(location.search).get("edges") !== "0",
-      // ?ftype=1&conif=cedar: conifer stands drawn with the cedar cone instead of the loblolly pine
+      // &conif=cedar: every conifer stand drawn with one form (look-dev), instead of the palette's
       ftype: !ftypeOn ? undefined :
-        (this.world.meta as unknown as { forest_type?: { half_m: number; px_m: number } }).forest_type &&
-        { half: (this.world.meta as unknown as { forest_type: { half_m: number } }).forest_type.half_m,
-          px: (this.world.meta as unknown as { forest_type: { px_m: number } }).forest_type.px_m,
-          conif: new URLSearchParams(location.search).get("conif") ?? undefined },
+        { half: ftMeta!.half_m, px: ftMeta!.px_m, conif: new URLSearchParams(location.search).get("conif") ?? undefined,
+          palettes: ftMeta!.palettes?.map((n) => ftMeta!.palette_defs?.[n] ?? {}), fallback: ftMeta!.fallback },
       // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
       shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),

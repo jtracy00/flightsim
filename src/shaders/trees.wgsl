@@ -1,7 +1,7 @@
 // Procedural lidar trees: mesh LODs near, octahedral impostors far, plus the impostor bake.
 // Prepended: frame, atmo_common, render_common.
 
-struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z
+struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z, y atlas, z crown transmittance
 struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: foliage brightness of this LOD
 
 @group(1) @binding(0) var<storage, read> inst: array<vec4f>;
@@ -47,6 +47,8 @@ fn canopyShadow(world: vec3f, n: vec3f) -> f32 {
   return s * mix(1.0, CANOPY_VIS, smoothstep(0.3, 2.0, tx));
 }
 const LEAF_HUE = vec3f(0.72, 1.146, 0.388);
+const CROWN_NORMAL: f32 = 0.55;
+const IMP_CROWN_FLOOR: f32 = 0.2;
 fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))) * LEAF_HUE, tc, 0.3); }
 // per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
 // over 3 m, pax); the wider swing this had (R/G +-5 %) read as olive and yellow crowns in a green canopy (4.8)
@@ -87,6 +89,7 @@ struct MVO {
   @location(3) tint: vec3f,
   @location(4) ao: f32,
   @location(5) @interpolate(flat) atlas: u32,
+  @location(6) cn: vec3f,
 };
 
 @vertex fn vsMesh(@location(0) p: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @builtin(instance_index) ii: u32) -> MVO {
@@ -116,6 +119,10 @@ struct MVO {
   o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * gain;
   o.ao = crownAO(p, vi);
   o.atlas = u32(vi.info.y);
+  // outward normal of the crown's ellipsoid at this point (world): the crown as a volume facing the sun
+  let cl = (p - vi.crown.xyz) / max(vi.radii.xyz, vec3f(0.1));
+  let cw = rotZ(cl / max(vi.radii.xyz, vec3f(0.1)), a.w);
+  o.cn = vec3f(cw.xy / an, cw.z);
   return o;
 }
 
@@ -137,7 +144,11 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 }
 
 @fragment fn fsMesh(i: MVO) -> FOut {
-  let nmap = atlasNormal(normalize(i.nrm), i.world, i.uv, i.atlas);
+  // Crown volume (6B.0): from above, real crowns are lit on the sun side and dark on the far side (a cone or a dome
+  // shades itself); a cloud of sky-facing leaf cards lit one by one is evenly bright, a flat disc beside the photo's
+  // crowns (Boulder ponderosa at 400 m). The leaf normal leans toward the crown's outward normal.
+  let cn = i.cn;
+  let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.world, i.uv, i.atlas), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
   let t = textureSample(texA, smp, i.uv, i.atlas);
   // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
   let bark = i.uv.x > 0.5;
@@ -154,8 +165,16 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   o.c = vec4f(foliage(base, nmap, V, i.world, sh), ac);
   return o;
 }
+// Crown transmittance (6B.0): a needle crown lets a share of the sun through its clumps (ponderosa ~0.4, Douglas fir
+// ~0.25); alpha-tested cards in a shadow map of 0.3-1 m texels cast it as a solid disc, so dense western stands went
+// black between the lit tops (Boulder 400 m: shadows at 0.12 of the median luma, the photo's at 0.4). Foliage
+// fragments drop out of the shadow pass at that rate (hashed on world position, so the pattern is stable);
+// the shadow filter turns the holes into partial shade. Bark always casts. Broadleaf species: 0.
+fn hash3(p: vec3f) -> f32 { return fract(sin(dot(floor(p * 7.0), vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
 @fragment fn fsMeshShadow(i: MVO) {
   if (textureSample(texA, smp, i.uv, i.atlas).a < 0.45) { discard; }
+  let tr = vars[D.variant].info.z;
+  if (tr > 0.0 && i.uv.x < 0.5 && hash3(i.world) < tr) { discard; }
 }
 
 // ---------------------------------------------------------------- impostors
@@ -182,6 +201,8 @@ struct IVO {
   @location(4) fw: vec4f,                            // their bilinear weights
   @location(5) @interpolate(flat) yaw_var: vec2f,
   @location(6) @interpolate(flat) variant: u32,
+  @location(7) @interpolate(flat) crownC: vec3f,     // crown ellipsoid: world centre and radii (shading, fsImp)
+  @location(8) @interpolate(flat) crownR: vec3f,
 };
 
 @vertex fn vsImp(@builtin(vertex_index) vi_: u32, @builtin(instance_index) ii: u32) -> IVO {
@@ -213,6 +234,8 @@ struct IVO {
   var o: IVO;
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;
+  o.crownC = vec3f(a.xy + rotZ(vec3f(vi.crown.xy * b.x * aniso(c), 0.0), a.w).xy, a.z + vi.crown.z * b.y);
+  o.crownR = max(vi.radii.xyz, vec3f(0.1)) * vec3f(b.x * aniso(c), b.y);
   o.quv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
   o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * D.gain;
   o.frames = vec4u(base, base + 1u, base + u32(IMP_N), base + u32(IMP_N) + 1u);
@@ -247,12 +270,28 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   let a = saturate((alb.a - 0.42) / max(fwidth(alb.a), 1e-4) + 0.5);   // crisp clumps with real holes, no veil
   let base = alb.rgb / max(alb.a, 1e-3) * mix(vec3f(0.85), i.tint, leafy);
   var n = rotZ(normalize(nrm + vec3f(0.0, 0.0, 1e-3)), i.yaw_var.x);
+  // where this pixel's view ray meets the crown ellipsoid: the card itself runs through the tree's middle (seen
+  // from above it lies at half the height, inside the canopy and under the neighbours' shadows: a stand on a slope
+  // facing away from the sun went black from 1500 m), and its baked normals are the leaf cards', so a crown lit
+  // evenly across and touching neighbours ran together into one bright blob where the photo's are parted by their
+  // shaded north sides (6B.0, Boulder). Past the ellipsoid's outline the ray's closest point stands in.
+  let rd = normalize(i.world - F.camPos);
+  let ro = (F.camPos - i.crownC) / i.crownR;
+  let dd = rd / i.crownR;
+  let qa = dot(dd, dd);
+  let qb = dot(ro, dd);
+  let disc = qb * qb - qa * (dot(ro, ro) - 1.0);
+  let tc = select(-qb / qa, (-qb - sqrt(max(disc, 0.0))) / qa, disc > 0.0);
+  let ue = ro + dd * tc;                                  // unit-sphere space
+  let surf = i.crownC + ue * i.crownR;
+  let sph = normalize(ue / i.crownR);
+  let selfSun = mix(IMP_CROWN_FLOOR, 1.0, smoothstep(0.05, 0.75, dot(sph, F.sunDir)));
   let V = normalize(F.camPos - i.world);
   // a billboard can't self-shadow through the shadow map: occlude sunlight deep inside the crown instead
   // the floor: light scattered between crowns and leaves fills a real canopy's shade. From straight above the
   // render's crown-to-crown brightness spread was twice the photo's (luma CV 0.18 vs 0.085 at 400 m, pax) with
   // full-depth shade; a floor of 0.5 overshot at 1500 m (4.8)
-  let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * canopyShadow(i.world, n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy);
+  let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * canopyShadow(mix(i.world, surf, 0.5), n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy) * selfSun;
   var o: FOut;
   o.c = vec4f(foliage(base, n, V, i.world, sh), a);
   return o;
@@ -262,6 +301,8 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   var k = 0u;
   for (var j = 1u; j < 4u; j++) { if (i.fw[j] > i.fw[k]) { k = j; } }
   if (textureSampleLevel(texA, smp, frameUV(i.frames[k], i.quv), i.variant, 1.0).a < 0.45) { discard; }
+  let tr = vars[i.variant].info.z;   // crown transmittance, as fsMeshShadow
+  if (tr > 0.0 && hash3(i.world) < tr) { discard; }
 }
 
 // ---------------------------------------------------------------- impostor bake (once at load)

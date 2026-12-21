@@ -182,6 +182,14 @@ def grow(form, rng):
         pe, de, _ = b1.at(1.0)
         for _ in range(4):
             sprays.append((pe, norm(de + rng.normal(0, 0.6, 3)), rng.integers(0, len(SPRAYS)), rng.uniform(0.9, 1.2), rng.normal(0, 0.6)))
+    # conifers with a pointed top (Douglas fir): foliage along the leader to its tip, not a bare spike above the crown
+    ld = F.get("leader_sprays")
+    if ld and not fork:
+        for m in range(ld):
+            t = 0.8 + 0.2 * (m + rng.uniform(0, 1)) / ld
+            pl, dl, _ = trunk.at(t)
+            side = rotate(perp(dl), dl, rng.uniform(0, 2 * math.pi))
+            sprays.append((pl, norm(dl * 0.6 + side * 0.8), rng.integers(0, len(SPRAYS)), rng.uniform(0.75, 1.0) * (1.6 - 0.8 * t), rng.normal(0, 0.6)))
     # dead stubs on the clear bole (pines self-prune)
     for _ in range(F.get("stubs", 0)):
         z = rng.uniform(0.25, 0.95) * cb
@@ -397,6 +405,7 @@ def main():
                 "height_m": h, "crown_radius_m": r, "atlas": SP["atlas"],
                 "crown_centre_cm": [0.0, 0.0, cz * 100], "crown_radii_cm": [r * 100, r * 100, (h - t["cb"]) / 2 * 100],
                 "tris": 0, "lod_tris": [0, int(len(lods[0][3])), int(len(lods[1][3]))], "lods": files,
+                "crown_transmittance": SP.get("crown_transmittance", 0.0),
                 "leaves": len(t["sprays"])}
             print(f"{name}: {h:.1f} m, crown r {r:.1f} m, base {t['cb']:.1f} m, {len(t['sprays'])} sprays, "
                   f"tris LOD1 {len(lods[0][3])}, LOD2 {len(lods[1][3])}")

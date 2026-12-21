@@ -132,7 +132,7 @@ def build_spray(rng, k):
             d = v_norm(v_add(d, (rng.gauss(0, 0.08), rng.gauss(0, 0.08), rng.gauss(0, 0.03))))
             pts.append(v_add(pts[-1], v_mul(d, length / 6)))
         for a, b in zip(pts, pts[1:]):
-            twigs.append((a, b, 0.004 if depth == 0 else 0.003))
+            twigs.append((a, b, (0.004 if depth == 0 else 0.003) * (0.45 if SP["spray"]["kind"] == "fir" else 1)))
         return pts, d
 
     if SP["spray"]["kind"] == "oak":
@@ -190,6 +190,34 @@ def build_spray(rng, k):
             tip = pts[-1]
             ln = rng.uniform(lo, hi); li = rng.randrange(nleaf); meta = LV["leaves"][li]
             cards.append((li, card(tip, v_norm(v_add(v_norm(v_add(pts[-1], v_mul(pts[-2], -1))), (0, 0, 0.1))), (0, 0, 1), ln, ln * meta["w"] / meta["h"], 0)))
+    elif SP["spray"]["kind"] == "fir":                # Douglas fir: a flat branchlet, short single needles in two rows
+        main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.75, 0)
+        shoots = [main]
+        for t, side in ((0.2, -1), (0.32, 1), (0.45, -1), (0.57, 1), (0.7, -1), (0.8, 1)):
+            p = main[int(t * 6)]
+            ang = side * rng.uniform(0.75, 1.0)
+            sp_, _ = shoot(p, (math.sin(ang), math.cos(ang), 0.02), L * rng.uniform(0.22, 0.34) * (1.1 - 0.5 * t), 1)
+            shoots.append(sp_)
+        for pts in shoots:
+            seg = len(pts) - 1
+            n = 60 if pts is main else 30
+            for j in range(n):
+                t = 0.05 + 0.95 * j / n
+                i = min(int(t * seg), seg - 1)
+                f = t * seg - i
+                p = v_add(v_mul(pts[i], 1 - f), v_mul(pts[i + 1], f))
+                ax0 = v_norm(v_add(pts[i + 1], v_mul(pts[i], -1)))
+                sd = v_norm(v_cross(ax0, (0, 0, 1)))
+                for s in (-1, 1):                     # spread sideways and a little forward, mostly in the spray's plane
+                    a = math.radians(rng.uniform(50, 80))
+                    ax = v_norm(v_add(v_add(v_mul(ax0, math.cos(a)), v_mul(sd, s * math.sin(a))), (0, 0, rng.uniform(-0.05, 0.35))))
+                    ln = rng.uniform(lo, hi)
+                    li = rng.randrange(nleaf); meta = LV["leaves"][li]
+                    cards.append((li, card(p, ax, (0, 0, 1), ln, 2.2 * ln * meta["w"] / meta["h"], rng.uniform(-0.4, 0.4))))
+                if rng.random() < 0.5:                # a few on top of the shoot, forward
+                    ax = v_norm(v_add(v_mul(ax0, 0.6), (0, 0, 0.8)))
+                    ln = rng.uniform(lo, hi); li = rng.randrange(nleaf); meta = LV["leaves"][li]
+                    cards.append((li, card(p, ax, (0, 0, 1), ln, ln * meta["w"] / meta["h"], rng.uniform(-1, 1))))
     else:                                             # pine: fascicles bristling forward, tip burst
         main, d = shoot((0, 0, 0), (0, 1, 0), L * 0.55, 0)
         shoots = [(main, d, 1.0)]

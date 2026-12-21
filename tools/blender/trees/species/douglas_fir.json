@@ -1,0 +1,126 @@
+{
+ "name": "douglas_fir",
+ "latin": "Pseudotsuga menziesii var. glauca",
+ "kind": "evergreen",
+ "atlas": "fir_douglas",
+ "silvics": "USFS Silvics Manual vol. 1 (Hermann & Lavender): Rocky Mountain Douglas-fir 15-30 m; a dense, regular, sharply pointed cone; open-grown trees keep live limbs nearly to the ground; lower limbs droop with upturned tips, upper ones ascend. Needles single, flat, 2-3 cm, set all round the shoot but spreading into flat sprays; dark blue-green; bark grey-brown, thick and deeply furrowed.",
+ "leaves": {
+  "source": "PineNeedles001",
+  "kind": "needles",
+  "size_m": [
+   0.022,
+   0.032
+  ],
+  "target_srgb": [
+   44,
+   60,
+   46
+  ],
+  "recolour_srgb": [
+   60,
+   82,
+   62
+  ]
+ },
+ "bark": {
+  "source": "Bark014",
+  "grey": 0.25,
+  "gain": 0.7
+ },
+ "spray": {
+  "kind": "fir",
+  "length_m": 0.4
+ },
+ "forms": {
+  "forest": {
+   "sim_forms": [
+    "fir"
+   ],
+   "height_m": [
+    18,
+    24
+   ],
+   "crown_base": 0.35,
+   "radius_m": [
+    2.5,
+    3.2
+   ],
+   "widest_at": 0.14,
+   "blunt": 0.85,
+   "dbh_m": 0.4,
+   "lean_deg": 2,
+   "sweep": 0.03,
+   "stubs": 16,
+   "l1": {
+    "count": 56,
+    "angle_deg": [
+     104,
+     55
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.15,
+    "radius_frac": 0.26,
+    "whorls": 22
+   },
+   "l2": {
+    "per_m": 2.4,
+    "angle_deg": 55,
+    "len_frac": 0.4,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.2,
+   "spray_from": 0.3,
+   "leader_sprays": 26
+  },
+  "open": {
+   "sim_forms": [
+    "fir"
+   ],
+   "height_m": [
+    14,
+    18
+   ],
+   "crown_base": 0.06,
+   "radius_m": [
+    3.1,
+    3.8
+   ],
+   "widest_at": 0.12,
+   "blunt": 0.85,
+   "dbh_m": 0.55,
+   "lean_deg": 2,
+   "sweep": 0.04,
+   "stubs": 2,
+   "l1": {
+    "count": 64,
+    "angle_deg": [
+     108,
+     58
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.16,
+    "radius_frac": 0.26,
+    "whorls": 24
+   },
+   "l2": {
+    "per_m": 2.4,
+    "angle_deg": 55,
+    "len_frac": 0.4,
+    "wobble": 0.2
+   },
+   "l3": null,
+   "spray_every_m": 0.2,
+   "spray_from": 0.3,
+   "leader_sprays": 26
+  }
+ },
+ "flare": 0.2,
+ "tip_sprays": [
+  2,
+  3
+ ],
+ "spray_scale": 2.2,
+ "cross_cards": true,
+ "crown_transmittance": 0.25
+}

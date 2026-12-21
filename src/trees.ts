@@ -164,7 +164,7 @@ export class Trees implements Drawable {
       for (let k = 0; k < g.positions.length; k += 3) {
         R = Math.max(R, Math.hypot(g.positions[k], g.positions[k + 1], g.positions[k + 2] - cz));
       }
-      vinfo.set([...v.crown_centre_m, R * 1.02, ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), 0, 0], i * 12);
+      vinfo.set([...v.crown_centre_m, R * 1.02, ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), v.crown_transmittance ?? 0, 0], i * 12);
     });
     const varBuf = buffer(d, vinfo, GPUBufferUsage.STORAGE);
 

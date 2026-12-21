@@ -10,7 +10,9 @@ export interface ScatterInit {
   treeDir?: string;       // "t", or a detector variant's folder (t_a, t_c) for look-dev
   shrubTiles?: string[];  // level-9 tiles with an understory layer (u/, WORKPLAN 4.4)
   edges?: boolean;        // forest-edge treatment on (default)
-  ftype?: { half: number; px: number; conif?: string };   // forest_type.png (tools/rb/forest_type.py, LANDFIRE EVT): 1 conifer 2 hardwood 3 mixed
+  // forest_type.png (tools/rb/forest_type.py, LANDFIRE EVT): R 1 conifer 2 hardwood 3 mixed; G the national palette
+  // index (tools/rb/veg_palettes.json): which needle-leaf forms the cell's conifers are drawn as
+  ftype?: { half: number; px: number; conif?: string; palettes?: { conifer?: Record<string, number> }[]; fallback?: Record<string, string[]> };
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -25,22 +27,40 @@ let kindLum: Record<string, number[]> | null = null;
  *  distinct atlases; deciduous and evergreen share one mean, shrubs have their own). Brightness: the tulip poplar
  *  atlas is 40 % brighter than the rest; hue: from straight above the photo's crowns differ in R/G by 0.02 (SD at
  *  3 m), the species atlases by several times that. */
+// trees.wgsl leafColour keeps 30 % of an atlas's own hue and takes the rest from LEAF_HUE x its luma: the gain must
+// even out the colour that reaches the screen, not the atlas's (it pulled the olive ponderosa's red down for a hue
+// the shader mostly drops, so its crowns drew greener than the eastern trees; 6B.0)
+const LEAF_HUE = [0.72, 1.146, 0.388];
+const shown = (c: number[]) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map((v, k) => 0.7 * y * LEAF_HUE[k] + 0.3 * v); };
 function speciesGain(V: ScatterVariant): number[] {
   const kindOf = (v: ScatterVariant) => (v.kind === "shrub" ? "shrub" : "tree");
   if (!kindLum) {
     const by: Record<string, Map<string, number[]>> = {};
-    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), v.leaf_rgb);
+    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
     kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => {
       const l = [...s.values()];
       return [k, [0, 1, 2].map((c) => l.reduce((a, b) => a + b[c], 0) / l.length)];
     }));
   }
   const ref = kindLum[kindOf(V)];
-  return [0, 1, 2].map((c) => (V.leaf_rgb && ref ? Math.min(1.25, Math.max(0.6, Math.pow(ref[c] / V.leaf_rgb[c], 0.8))) : 1));
+  const own = V.leaf_rgb ? shown(V.leaf_rgb) : null;
+  return [0, 1, 2].map((c) => (own && ref ? Math.min(1.25, Math.max(0.6, Math.pow(ref[c] / own[c], 0.8))) : 1));
 }
 const byForm: Record<string, number[]> = {};
 // open-grown variants (crowns to the ground, tools/blender/trees "open" forms) for trees on a forest edge (4.4)
 const openVars: Record<string, number[]> = { deciduous: [], evergreen: [] };
+// open-grown variants by form: a western conifer on an edge stays its own species (the eastern lists are mixed)
+const openByForm: Record<string, number[]> = {};
+// western conifer segments split into SPLIT_COVER x (segment / crown area) trees: the segment radius carries the
+// 1.15 interlock factor, and the drawn crowns overlap; calibrated on Boulder's 4.7 gap fraction at 400 m (6B.0)
+const SPLIT_COVER = 1.6;
+// hue of the western needle-leaf models relative to the eastern trees the tints were matched with (pax): their
+// sunlit needles drew yellow-green where the Front Range photo's ponderosa crowns are grey-olive (lit crowns from
+// straight above, linear: render R/G 0.71 B/G 0.29 against the photo's 0.78 / 0.54, Boulder 400 m; 6B.0). Region
+// hue (regionTints) still comes on top, so a wetter region's fir stays greener.
+const FORM_HUE: Record<string, number[]> = { ponderosa: [1.08, 1, 1.6], fir: [1.04, 1, 1.5] };
+// crown cover radius / height of the forest-grown models of each form (the species' own allometry, 6B.0)
+const coverRatio: Record<string, number> = {};
 // 8 directions for the edge test
 const DIRS = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
 
@@ -154,7 +174,7 @@ function curb(R: Roads, x: number, y: number): [number, number] {
 }
 
 /** ax: crown aspect E-W over N-S as a horizontal stretch (sqrt(rx / ry), clamped), 1 for a round crown */
-interface LidarTree { x: number; y: number; h: number; r: number; ax: number }
+interface LidarTree { x: number; y: number; h: number; r: number; ax: number; split?: boolean }
 const treeCache = new Map<string, Promise<LidarTree[]>>();
 let treeSet: Set<string> | null = null;
 let shrubSet: Set<string> | null = null;
@@ -274,18 +294,107 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const step = job.far ? 2 : 1;
   // lidar trees (4.1): every tree stands on a crown found in the lidar, with its measured height and crown;
   // otherwise (no lidar, 4.6) a jittered grid thinned by the forest mask
-  const found2 = found.filter((t) => t.x >= x0 && t.x < x0 + S && t.y > y1 - S && t.y <= y1);
-  const count = lidar ? found2.length : (GRID / step) * (GRID / step);
+  let found2 = found.filter((t) => t.x >= x0 && t.x < x0 + S && t.y > y1 - S && t.y <= y1);
+  // western conifer stands (6B.0): a watershed segment of the CHM covers the whole flank region between tops, and in
+  // a dense stand of narrow cones one segment often holds several trees whose tops the detector merged (Boulder:
+  // segment radius median 3.0 m, a quarter over 5.8 m, for 14 m ponderosa with ~2.3 m crowns; the photo's crowns
+  // measure 1.8 m from above). In the closed stand each crown takes its species' crown-to-height ratio (the models'
+  // own), and a segment wider than 1.4 crowns becomes as many trees as keep its cover. A lone wide crown (thin
+  // forest, an edge, a meadow) stays as measured: it is open-grown.
+  // (far tiles keep the segments whole: a quarter of the trees at 2-4 km, where crowns are a few pixels)
+  if (lidar && ftGrid && !job.far) {
+    const outT: LidarTree[] = [];
+    for (const t of found2) {
+      const gx = Math.round(t.x * 50), gy = Math.round(t.y * 50);
+      const wf = forestType(t.x, t.y) === 1 && t.h >= 7 ? westForm(t.x, t.y, hash(gx, gy, 31)) : null;
+      // lone: open ground on six or more of eight sides in the lidar's own canopy (the photo's forest mask calls a
+      // shadowed conifer stand thin, so it can't tell)
+      const eo = occ ? edgeOut(t) : null;
+      if (!wf || (eo && eo[2] >= 6)) { outT.push(t); continue; }
+      // drawn at 0.75 of the model's crown-to-height ratio: a dense Front Range stand is a mosaic of narrow crowns
+      // (photo: 1.8 m from above; the lidar found 156 trees/ha where such stands hold several hundred)
+      const nat = 0.75 * t.h * (coverRatio[wf] ?? 0.16) * (0.85 + 0.3 * hash(gx, gy, 33));
+      if (t.r <= nat) { outT.push(t); continue; }
+      const k = Math.min(16, Math.max(1, Math.round(SPLIT_COVER * (t.r / nat) ** 2)));
+      outT.push({ ...t, r: nat, ax: 1, split: true });
+      for (let m = 1; m < k; m++) {
+        // sunflower layout over the segment: crowns tile it evenly instead of piling up and leaving holes that
+        // read as gaps from above (random spots left the photo's closed canopy 17 points darker, b3)
+        const a = 2.39996 * m + 2 * Math.PI * hash(gx, gy, 34), d = t.r * 0.92 * Math.sqrt((m + 0.25 * hash(gx, gy, 44 + m)) / k);
+        const x = t.x + Math.cos(a) * d, y = t.y + Math.sin(a) * d;
+        if (x < x0 || x >= x0 + S || y <= y1 - S || y > y1) continue;
+        const h = t.h * (0.7 + 0.28 * hash(gx, gy, 54 + m));
+        outT.push({ x, y, h, r: 0.75 * h * (coverRatio[wf] ?? 0.16) * (0.85 + 0.3 * hash(gx, gy, 64 + m)), ax: 1, split: true });
+      }
+    }
+    found2 = outT;
+    // crowns in a stand space themselves out (competition): split crowns placed segment by segment overlapped their
+    // neighbours at random, and 1,200 trees/ha with crowns summing to 1.1x the ground covered only 64 % of it from
+    // above where the photo's stand covers 81 % (6B.0). A few passes push overlapping crowns apart, each move kept
+    // inside the lidar's canopy and the tile
+    const CG = 4, cn = Math.ceil(S / CG);
+    for (let it = 0; it < 4; it++) {
+      const cells = new Map<number, number[]>();
+      found2.forEach((t, k) => {
+        const key = Math.floor((t.x - x0) / CG) + Math.floor((y1 - t.y) / CG) * cn;
+        const l = cells.get(key);
+        if (l) l.push(k); else cells.set(key, [k]);
+      });
+      const mv = found2.map(() => [0, 0]);
+      found2.forEach((t, k) => {
+        if (!t.split) return;
+        const c0 = Math.floor((t.x - x0) / CG), r0 = Math.floor((y1 - t.y) / CG);
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) for (const j of cells.get(c0 + dc + (r0 + dr) * cn) ?? []) {
+          if (j === k) continue;
+          const o = found2[j], dx = t.x - o.x, dy = t.y - o.y, dd = Math.hypot(dx, dy), want = 0.85 * (t.r + o.r);
+          if (dd >= want) continue;
+          const push = (want - dd) * (o.split ? 0.5 : 1) * 0.5, ux = dd > 1e-3 ? dx / dd : Math.cos(k), uy = dd > 1e-3 ? dy / dd : Math.sin(k);
+          mv[k][0] += ux * push; mv[k][1] += uy * push;
+        }
+      });
+      found2.forEach((t, k) => {
+        if (!t.split) return;
+        const l = Math.hypot(mv[k][0], mv[k][1]), cap = Math.min(1, (0.5 * t.r) / Math.max(l, 1e-6));
+        const nx = t.x + mv[k][0] * cap, ny = t.y + mv[k][1] * cap;
+        if (nx < x0 || nx >= x0 + S || ny <= y1 - S || ny > y1 || (occ && !canopyAt(nx, ny))) return;
+        t.x = nx; t.y = ny;
+      });
+    }
+  }
+  // a tile over its cap loses the trees drawn last: in hash order that thins it evenly, in the lidar's file order
+  // it cut a 60 m bare patch out of one corner of a dense Boulder stand (34,436 trees against 33,856)
+  if (lidar && found2.length > job.cap * 0.5) {
+    const key = (t: LidarTree) => hash(Math.round(t.x * 50), Math.round(t.y * 50), 5);
+    found2 = found2.map((t) => [key(t), t] as const).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  }
+  // lidar voids under forest (6B.0): on steep slopes under a closed canopy the lidar's ground classification can
+  // follow the crowns, and its height-above-ground comes out ~0 there (Boulder -1170,-460: nDSM median 0.2 m on a
+  // 50-degree slope the 2023 photo shows as dense pine). Where the photo is dense forest and the lidar canopy is
+  // empty for 6 m around, the grid trees of the no-lidar path (4.6) fill in
+  const fill: number[] = [];
+  if (lidar && occ) {
+    const G = GRID / step;
+    for (let gq = 0; gq < G * G; gq++) {
+      const gi = (gq % G) * step, gj = Math.floor(gq / G) * step;
+      const cx = x0 + (gi + 0.5) * cell, cy = y1 - (gj + 0.5) * cell;
+      if (dens(cx, cy) < 0.6) continue;
+      if (canopyAt(cx, cy) || canopyAt(cx + 6, cy) || canopyAt(cx - 6, cy) || canopyAt(cx, cy + 6) || canopyAt(cx, cy - 6)) continue;
+      fill.push(gq);
+    }
+  }
+  const count = lidar ? found2.length + fill.length : (GRID / step) * (GRID / step);
   grid: for (let q = 0; q < count; q++) {
     let x: number, y: number, gx: number, gy: number, lt: LidarTree | null = null;
-    if (lidar) {
-      lt = found2[q];
+    // fill trees first: a tile over its cap thins the (hash-ordered) lidar trees evenly instead
+    if (lidar && q >= fill.length) {
+      lt = found2[q - fill.length];
       x = lt.x; y = lt.y; gx = Math.round(x * 50); gy = Math.round(y * 50);   // per-tree hashes, stable across tiles
       const m = curb(rds, x, y);
       if (!onRoof(m[0], m[1])) { x = m[0]; y = m[1]; }   // not into a building beside a narrow street
       if (job.far && hash(gx, gy, 3) > 0.3 && lt.h < 22) continue;          // far: tall trees and a third of the rest
     } else {
-      const gi = (q % (GRID / step)) * step, gj = Math.floor(q / (GRID / step)) * step;
+      const gq = lidar ? fill[q] : q;
+      const gi = (gq % (GRID / step)) * step, gj = Math.floor(gq / (GRID / step)) * step;
       gx = job.i * GRID + gi; gy = job.j * GRID + gj;   // global grid index: hashes match across tiles
       x = x0 + (gi + 0.1 + 0.8 * hash(gx, gy, 1)) * cell;
       y = y1 - (gj + 0.1 + 0.8 * hash(gx, gy, 2)) * cell;
@@ -328,17 +437,23 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else { const w = hash(gx, gy, 7); form = w < 0.3 ? "broad" : w < 0.45 ? "tall" : "round"; }
     // conifer stands of the West are cones (ponderosa, Douglas fir), not the flat-topped loblolly the pine models are
     if (cfg.ftype?.conif && ft === 1 && form === "pine" && byForm[cfg.ftype.conif]) form = cfg.ftype.conif;
+    else if (form === "pine" && (ft === 1 || ft === 3)) form = conifForm(paletteAt(x, y), hash(gx, gy, 31)) ?? form;
+    // a western conifer stand (LANDFIRE conifer, palette ponderosa / Douglas fir): every canopy tree is the palette's
+    // conifer; the eastern edge rules (open-grown hardwoods, cedars, tall poplars) don't apply there
+    const west = ft === 1 ? westForm(x, y, hash(gx, gy, 31)) : null;
+    if (west && form !== "sapling") form = west;
+    const needle = form === "pine" || form === "ponderosa" || form === "fir";
     let list = byForm[form] ?? byForm.round;
     // a forest-edge tree gets the open-grown form of its kind: branches low on the lit side, no bare bole
-    if (out && lt!.h >= 7) {
-      const ol = openVars[form === "pine" ? "evergreen" : "deciduous"];
+    if (out && lt!.h >= 7 && !west) {
+      const ol = openByForm[form]?.length ? openByForm[form] : openVars[needle ? "evergreen" : "deciduous"];
       if (ol.length) list = ol;
     }
     // height: stand-scale variation, shorter at edges; crown radius sized to close the canopy at this spacing
     const tallness = vnoise(x, y, 260, 21);
     const nz = hash(gx, gy, 9) - 0.5;
     let H: number, R: number;
-    if (form === "pine") { H = 15 + 10 * tallness + 4 * nz; R = 3.4 + 0.8 * nz; }
+    if (needle) { H = 15 + 10 * tallness + 4 * nz; R = (form === "pine" ? 3.4 : 2.8) + 0.8 * nz; }
     else if (form === "cedar") { H = 6 + 6 * hash(gx, gy, 10); R = 1.6 + 0.8 * hash(gx, gy, 11); }
     else if (form === "sapling") { H = 5 + 3 * hash(gx, gy, 10); R = 2.2 + 0.6 * nz; }
     else if (form === "open") { H = 9 + 6 * tallness + 3 * nz; R = 4.5 + 2.0 * hash(gx, gy, 10); }
@@ -349,7 +464,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // a crown wide for its height (yards, field trees, gaps) is open-grown: forest models (crown radius ~0.19 x height)
     // squeezed to 2.2 x would draw it a third too narrow (4.2 canopy check), the open forms are 0.35-0.6 x
     if (lt && R > 0.32 * H && form !== "sapling" && form !== "cedar") {
-      const ol = openVars[form === "pine" ? "evergreen" : "deciduous"];
+      const ol = openByForm[form]?.length ? openByForm[form] : openVars[needle ? "evergreen" : "deciduous"];
       if (ol.length) list = ol;
     }
     // species of a form differ in size (Virginia pine 15 m, loblolly 28 m): pick among the variants modelled near this
@@ -379,14 +494,16 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // bright atlas (tulip poplar, +40 %) doesn't put pale discs on the canopy the photo doesn't show; a fifth of the
     // difference is kept
     const sg = speciesGain(V);
-    const tint = [base[0] * g * hue(0) * sg[0], base[1] * g * sg[1], base[2] * g * hue(2) * sg[2]];
+    const fh = FORM_HUE[V.form] ?? FORM_HUE[form] ?? [1, 1, 1];
+    const tint = [base[0] * g * hue(0) * sg[0] * fh[0], base[1] * g * sg[1], base[2] * g * hue(2) * sg[2] * fh[2]];
     const k = n * 12;
     out_[k] = x; out_[k + 1] = y; out_[k + 2] = ground(x, y) - 0.3; out_[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
     out_[k + 4] = sxy; out_[k + 5] = sz; out_[k + 6] = vi; out_[k + 7] = hash(gx, gy, 13);
     out_[k + 8] = tint[0]; out_[k + 9] = tint[1]; out_[k + 10] = tint[2]; out_[k + 11] = lt ? lt.ax : 1;
     if (++n >= job.cap) break grid;
     // lidar forest edge (4.4): saplings and shrubs under the crown's outer half and beyond it, along the edge
-    if (out && byForm.shrub && byForm.sapling) {
+    // (not in a western conifer stand: grass runs up to the trunks in the Front Range photos, no hedge-like edge)
+    if (out && !west && byForm.shrub && byForm.sapling) {
       const [nx, ny] = out, tx = -ny, ty = nx;
       // enough to tile the crown's width along the edge (about one per 1.5 m of crown diameter)
       // one per ~1.8 m of crown width, so a wide edge crown (radius to 12 m since 4.2) still gets a continuous wall
@@ -410,7 +527,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       }
     }
     // photo forest edge (no lidar): a wall of saplings and shrubs in the edge light, leafy to the ground (near tiles only)
-    if ((!lt || cfg.edges === false) && !job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
+    if ((!lt || cfg.edges === false) && !west && !job.far && rim > 0.3 && hash(gx, gy, 14) < 0.9 * rim && byForm.shrub) {
       const sap = hash(gx, gy, 15) < 0.45;
       const sl = sap ? byForm.sapling : byForm.shrub;
       const si = sl[Math.floor(hash(gx, gy, 16) * sl.length) % sl.length];
@@ -435,7 +552,11 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       if (n >= job.cap) break;
       const gx = Math.round(t.x * 50), gy = Math.round(t.y * 50);
       const sap = t.h > 2.6;
-      const sl = sap ? byForm.sapling : byForm.shrub;
+      // under ponderosa / Douglas fir (Front Range, photos): young conifers, grass and a few low shrubs, not the
+      // eastern red-maple saplings; two in three low lidar returns are grass and down wood there
+      const wu = forestType(t.x, t.y) === 1 ? westForm(t.x, t.y, hash(gx, gy, 119)) : null;
+      if (wu && !sap && hash(gx, gy, 120) < 0.67) continue;
+      const sl = wu && sap && openByForm[wu]?.length ? openByForm[wu] : sap ? byForm.sapling : byForm.shrub;
       const si = sl[Math.floor(hash(gx, gy, 116) * sl.length) % sl.length];
       const SV = cfg.variants[si];
       const ssz = Math.max(0.3, t.h) / SV.height_m;
@@ -450,7 +571,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       out_[q + 7] = hash(gx, gy, 118);
       // hue within +-6 % of the green channel, as for the trees (it took the photo's hue up to +10 %)
       const hue = (k: number) => Math.min(1.06, Math.max(0.94, mixc(k) / g));
-      out_[q + 8] = sb[0] * g * hue(0); out_[q + 9] = sb[1] * g; out_[q + 10] = sb[2] * g * hue(2);
+      const tb = wu && sap ? cfg.tints.evergreen : sb;
+      out_[q + 8] = tb[0] * g * hue(0); out_[q + 9] = tb[1] * g; out_[q + 10] = tb[2] * g * hue(2);
       n++;
     }
   }
@@ -458,7 +580,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
 }
 
 // forest type grid (region square, north up); null until loaded or when the region has none
-let ftGrid: { a: Uint8Array; n: number; half: number; px: number } | null = null;
+let ftGrid: { a: Uint8Array; p: Uint8Array; n: number; half: number; px: number } | null = null;
 let ftReady: Promise<void> = Promise.resolve();
 const loadForestType = async (c: ScatterInit) => {
   ftGrid = null;
@@ -467,11 +589,43 @@ const loadForestType = async (c: ScatterInit) => {
     const bm = await createImageBitmap(await (await fetch(`${c.base}/forest_type.png`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext("2d")!;
     g.drawImage(bm, 0, 0);
-    const d = g.getImageData(0, 0, bm.width, bm.height).data, a = new Uint8Array(bm.width * bm.height);
-    for (let k = 0; k < a.length; k++) a[k] = d[k * 4];
-    ftGrid = { a, n: bm.width, ...c.ftype };
+    const d = g.getImageData(0, 0, bm.width, bm.height).data, a = new Uint8Array(bm.width * bm.height), p = new Uint8Array(a.length);
+    for (let k = 0; k < a.length; k++) { a[k] = d[k * 4]; p[k] = d[k * 4 + 1]; }
+    ftGrid = { a, p, n: bm.width, ...c.ftype };
   } catch (err) { console.warn("scatter: forest type", err); }
 };
+/** national palette index at world (x, y), -1 outside or none */
+const paletteAt = (x: number, y: number) => {
+  const f = ftGrid;
+  if (!f) return -1;
+  const c = Math.floor((x + f.half) / f.px), r = Math.floor((f.half - y) / f.px);
+  return c < 0 || r < 0 || c >= f.n || r >= f.n ? -1 : f.p[r * f.n + c];
+};
+/** the cell's needle-leaf form: the palette's weights, each form resolved to the first one the library has */
+const conifCache = new Map<number, [string, number][]>();
+function conifForm(pi: number, u: number): string | null {
+  const defs = cfg.ftype?.palettes;
+  if (!defs || pi < 0 || !defs[pi]?.conifer) return null;
+  let list = conifCache.get(pi);
+  if (!list) {
+    const acc = new Map<string, number>();
+    for (const [f, w] of Object.entries(defs[pi].conifer!)) {
+      const r = [f, ...(cfg.ftype!.fallback?.[f] ?? [])].find((g) => byForm[g]?.length);
+      if (r) acc.set(r, (acc.get(r) ?? 0) + w);
+    }
+    const tot = [...acc.values()].reduce((a, b) => a + b, 0);
+    let c = 0;
+    list = [...acc.entries()].map(([f, w]) => [f, (c += w / tot)] as [string, number]);
+    conifCache.set(pi, list);
+  }
+  for (const [f, c] of list) if (u < c) return f;
+  return list.length ? list[list.length - 1][0] : null;
+}
+/** the western conifer (ponderosa / fir) the palette gives this conifer cell, or null (eastern palettes, no grid) */
+function westForm(x: number, y: number, u: number): string | null {
+  const f = conifForm(paletteAt(x, y), u);
+  return f === "ponderosa" || f === "fir" ? f : null;
+}
 /** LANDFIRE class at world (x, y): 0 none / outside, 1 conifer, 2 hardwood, 3 mixed */
 const forestType = (x: number, y: number) => {
   const f = ftGrid;
@@ -486,8 +640,17 @@ self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
     cfg = m; kindLum = null;
     ftReady = loadForestType(m);
     m.variants.forEach((v, i) => {
-      (byForm[v.form] ??= []).push(i);
-      if (v.open && !v.form.startsWith("replaced")) openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);
+      // western conifers: the stand list holds the forest-grown models only; open-grown ones come in by the edge rules
+      if (!(v.open && (v.form === "ponderosa" || v.form === "fir"))) (byForm[v.form] ??= []).push(i);
+      if (!v.open && !v.form.startsWith("replaced")) {
+        const f = byForm[v.form].filter((j) => !m.variants[j].open);
+        coverRatio[v.form] = f.reduce((a, j) => a + (m.variants[j].cover_radius_m ?? m.variants[j].crown_radius_m) / m.variants[j].height_m, 0) / f.length;
+      }
+      if (v.open && !v.form.startsWith("replaced")) {
+        // the western conifers stay out of the shared eastern list (a pax edge pine must not turn into a Douglas fir)
+        if (v.form === "ponderosa" || v.form === "fir") (openByForm[v.form] ??= []).push(i);
+        else openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);
+      }
     });
     return;
   }
