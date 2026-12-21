@@ -123,5 +123,5 @@
  "spray_scale": 2.2,
  "cross_cards": true,
  "crown_transmittance": 0.25,
- "canopy_scatter": 0.35
+ "canopy_scatter": 0.2
 }

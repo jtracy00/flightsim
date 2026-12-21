@@ -1,0 +1,94 @@
+{
+ "name": "creosote",
+ "latin": "Larrea tridentata",
+ "kind": "evergreen",
+ "atlas": "shrub_creosote",
+ "silvics": "USDA Forest Service Fire Effects Information System (Marshall 1995, public domain): evergreen shrub 0.6-3 m, usually 1-2 m in the Sonoran Desert; many slender, brittle stems rise from the root crown in an open, upright, V-shaped fan; foliage only on the upper, outer shoots, so the crown is see-through and its base is bare stems; small resinous bifoliate leaves, dark olive to yellow-green; bark grey with dark nodes. Plants evenly spaced on bare soil (root competition). Checked against the PD/CC0 photos in reference/trees/photos/creosote_bush (ledger.json).",
+ "leaves": {
+  "source": "LeafSet016",
+  "kind": "leaf",
+  "size_m": [
+   0.03,
+   0.045
+  ],
+  "target_srgb": [
+   74,
+   82,
+   44
+  ],
+  "recolour_srgb": [
+   74,
+   82,
+   44
+  ]
+ },
+ "bark": {
+  "source": "Bark007",
+  "grey": 0.7,
+  "gain": 0.45
+ },
+ "spray": {
+  "kind": "oak",
+  "length_m": 0.32
+ },
+ "spray_scale": 2.0,
+ "tip_sprays": [
+  3,
+  5
+ ],
+ "flare": 0.0,
+ "crown_transmittance": 0.45,
+ "canopy_scatter": 0.3,
+ "forms": {
+  "shrub": {
+   "sim_forms": [
+    "creosote"
+   ],
+   "kind": "shrub",
+   "height_m": [
+    1.1,
+    1.6
+   ],
+   "crown_base": 0.08,
+   "radius_m": [
+    0.8,
+    1.1
+   ],
+   "widest_at": 0.6,
+   "blunt": 0.45,
+   "dbh_m": 0.022,
+   "lean_deg": 2,
+   "sweep": 0.1,
+   "fork": {
+    "at": 0.02,
+    "limbs": [
+     6,
+     9
+    ],
+    "angle_deg": [
+     10,
+     32
+    ]
+   },
+   "l1": {
+    "count": 26,
+    "angle_deg": [
+     55,
+     35
+    ],
+    "curve_up": 0.4,
+    "wobble": 0.35,
+    "radius_frac": 0.5
+   },
+   "l2": {
+    "per_m": 5.0,
+    "angle_deg": 45,
+    "len_frac": 0.5,
+    "wobble": 0.35
+   },
+   "l3": null,
+   "spray_every_m": 0.09,
+   "spray_from": 0.25
+  }
+ }
+}

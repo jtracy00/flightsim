@@ -91,6 +91,11 @@ export class Scatter implements Drawable {
     if (!v) throw new Error("region has no vegetation layer (run tools/veg_tiles.py)");
     this.veg = v as unknown as Veg;
     this.have = new Set(this.veg.tiles);
+    // dry land has lidar shrubs and trees but no forest in the photo's material mask (6B.3): their tiles count too
+    for (const lay of ["trees", "understory"]) {
+      const t = (this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>)[lay]?.tiles ?? {};
+      for (const k of Object.keys(t)) { const [i, j] = k.split("_").map(Number); for (let d = 0; d < 4; d++) this.have.add(`${2 * i + (d & 1)}_${2 * j + (d >> 1)}`); }
+    }
     const meta = { trees: { count: 0, stride_floats: 12, fields: [], variants } } as unknown as Meta;
     if (share && share.vars.map((v) => v.name).join() !== variants.map((v) => v.name).join()) throw new Error("scatter: variant lists differ");
     this.trees = new Trees(this.device, meta, { capacity: NEAR_SLOTS * NEAR_CAP + FAR_SLOTS * FAR_CAP, share });

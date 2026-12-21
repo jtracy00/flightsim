@@ -4,7 +4,8 @@
   "rules: first match wins, tested against the EVT group name (EVT_GP_N), then the EVT name (EVT_NAME); 'phys' limits a rule to an EVT_PHYS class. Case-insensitive regular expressions.",
   "palettes: weights per sim form for the cell's needle-leaf trees ('conifer'); 'note' says what is a stand-in until its species is modelled.",
   "fallback: a form the tree library doesn't have yet is drawn as the first form in its chain that it does have (sim, src/scatter_worker.ts).",
-  "Source: LANDFIRE LF2024 EVT attribute table (public domain, USGS / USDA Forest Service)."
+  "Source: LANDFIRE LF2024 EVT attribute table (public domain, USGS / USDA Forest Service).",
+  "shrub / tree (6B.3): dry-land palettes draw the lidar's low growth as the 'shrub' forms and its trees as the 'tree' forms (sim form names, weights); forms the library lacks fall back to the eastern rules. Only desert_scrub has them so far (Sonoran species; Mojave, Great Basin, Chihuahuan, sagebrush and chaparral need their own)"
  ],
  "fallback": {
   "ponderosa": ["pine"],
@@ -31,7 +32,7 @@
   "pinyon_juniper": {"conifer": {"juniper": 0.6, "pinyon": 0.4}, "note": "pinyon-juniper woodland: small round crowns, wide spacing (stand-ins: cedar cone, ponderosa)"},
   "north_conifer": {"conifer": {"spruce": 0.5, "fir": 0.2, "pine": 0.3}, "note": "boreal / northern: spruce, balsam fir, red and white pine, hemlock"},
   "cypress": {"conifer": {"cypress": 1.0}, "note": "bald cypress and tupelo swamp (stand-in: Douglas fir cone)"},
-  "desert_scrub": {"conifer": {"juniper": 1.0}, "note": "creosote, saltbush, blackbrush; shrubs only (6B.3)"},
+  "desert_scrub": {"conifer": {"juniper": 1.0}, "note": "creosote, bursage, saltbush on the flats; palo verde and mesquite in washes and on bajadas (6B.3). Shrubs and trees from the lidar (tools/tree_detect.py DRY_PALETTES)", "shrub": {"creosote": 1.0}, "tree": {"paloverde": 0.6, "mesquite": 0.4}},
   "sagebrush": {"conifer": {"juniper": 1.0}, "note": "big and low sagebrush steppe; shrubs only (6B.3)"},
   "chaparral": {"conifer": {"juniper": 1.0}, "note": "chaparral, scrub oak, mountain mahogany (6B.3)"},
   "grassland": {"conifer": {"juniper": 1.0}, "note": "prairie and meadow"},

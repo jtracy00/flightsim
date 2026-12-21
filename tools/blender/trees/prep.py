@@ -97,6 +97,11 @@ def bark(sp: dict, out: Path) -> None:
         lc = srgb_to_lin(np.asarray(c))
         lum = lc @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         c = Image.fromarray(lin_to_srgb(lc * (1 - g) + lum[..., None] * g).astype(np.uint8))
+    tint = sp["bark"].get("tint_srgb")                          # palo verde: green photosynthetic bark
+    if tint:
+        lc = srgb_to_lin(np.asarray(c))
+        lum = lc @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        c = Image.fromarray(lin_to_srgb(srgb_to_lin(tint)[None, None, :] * np.clip(lum / np.median(lum), 0.3, 2.0)[..., None]).astype(np.uint8))
     gain = sp["bark"].get("gain", 1.0)                          # scans are lit brighter than a trunk in a stand
     if gain != 1.0:
         c = Image.fromarray(lin_to_srgb(srgb_to_lin(np.asarray(c)) * gain).astype(np.uint8))

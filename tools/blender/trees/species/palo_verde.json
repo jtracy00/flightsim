@@ -1,0 +1,103 @@
+{
+ "name": "palo_verde",
+ "latin": "Parkinsonia microphylla (foothill palo verde)",
+ "kind": "deciduous",
+ "atlas": "tree_paloverde",
+ "silvics": "USDA Forest Service FEIS (Uchytil 1990, public domain): shrubby tree 3-6 m (to 8), a short trunk or several, dividing low into many stiff, spreading, intricately branched limbs ending in spine-tipped twigs; crown broad and rounded, about as wide as tall; leafless most of the year, the bark of limbs and twigs yellow-green and photosynthetic, so the whole crown reads pale yellow-green and see-through. On bajadas and in washes among creosote. Checked against the PD/CC0 photos in reference/trees/photos (ledger.json).",
+ "leaves": {
+  "source": "PineNeedles001",
+  "kind": "needles",
+  "size_m": [
+   0.05,
+   0.08
+  ],
+  "target_srgb": [
+   112,
+   124,
+   66
+  ],
+  "recolour_srgb": [
+   112,
+   124,
+   66
+  ]
+ },
+ "bark": {
+  "source": "Bark007",
+  "grey": 0.0,
+  "gain": 0.6,
+  "tint_srgb": [
+   118,
+   128,
+   70
+  ]
+ },
+ "spray": {
+  "kind": "pine",
+  "length_m": 0.35
+ },
+ "spray_scale": 1.2,
+ "tip_sprays": [
+  2,
+  3
+ ],
+ "flare": 0.3,
+ "crown_transmittance": 0.55,
+ "canopy_scatter": 0.3,
+ "forms": {
+  "open": {
+   "sim_forms": [
+    "paloverde"
+   ],
+   "kind": "deciduous_open",
+   "height_m": [
+    3.8,
+    5.5
+   ],
+   "crown_base": 0.12,
+   "radius_m": [
+    2.6,
+    3.4
+   ],
+   "widest_at": 0.55,
+   "blunt": 0.55,
+   "dbh_m": 0.3,
+   "lean_deg": 5,
+   "sweep": 0.08,
+   "fork": {
+    "at": 0.07,
+    "limbs": [
+     3,
+     5
+    ],
+    "angle_deg": [
+     34,
+     62
+    ]
+   },
+   "l1": {
+    "count": 22,
+    "angle_deg": [
+     70,
+     40
+    ],
+    "curve_up": 0.3,
+    "wobble": 0.35,
+    "radius_frac": 0.45
+   },
+   "l2": {
+    "per_m": 3.0,
+    "angle_deg": 50,
+    "len_frac": 0.5,
+    "wobble": 0.35
+   },
+   "l3": {
+    "per_m": 2.5,
+    "angle_deg": 55,
+    "len_frac": 0.45
+   },
+   "spray_every_m": 0.3,
+   "spray_from": 0.3
+  }
+ }
+}

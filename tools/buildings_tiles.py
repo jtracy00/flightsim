@@ -129,7 +129,33 @@ class Naip:
         return np.stack([ndimage.map_coordinates(blk[..., k], [R, C], order=1, mode="nearest") for k in range(4)], -1)
 
 
-def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bool = False):
+# Dry land (6B.3; desert scrub, sagebrush, chaparral, sparse: LANDFIRE palettes, tools/tree_detect.py DRY_PALETTES):
+# dormant desert trees (mesquite, palo verde) are neither green in NAIP nor rough at 3 m, and passed as roofs
+# (luke_dev: 200-600 "buildings" a lidar tile in open desert, none in the photo). There a roof must be clearly
+# unvegetated and smooth, and the bright rough-roof path is off.
+DRY_NDVI, DRY_ROUGH = 0.08, 0.35
+
+
+def dry_mask(w, x0: float, y1: float, n: int, res: float) -> np.ndarray | None:
+    """Dry-land palette cells on an n x n grid of res-metre pixels, NW corner (x0, y1); None if the region has none."""
+    from PIL import Image
+    import region as reg
+    from tree_detect import DRY_PALETTES
+    meta = reg.load(w["name"])
+    ft = meta.get("forest_type")
+    if not ft or not (reg.region_dir(w["name"]) / ft["file"]).exists():
+        return None
+    dry = [k for k, nm in enumerate(ft.get("palettes", [])) if nm in DRY_PALETTES]
+    if not dry:
+        return None
+    g = np.asarray(Image.open(reg.region_dir(w["name"]) / ft["file"]).convert("RGB"))[..., 1]
+    c = np.clip(((x0 + (np.arange(n) + 0.5) * res + ft["half_m"]) / ft["px_m"]).astype(int), 0, g.shape[1] - 1)
+    r = np.clip(((ft["half_m"] - (y1 - (np.arange(n) + 0.5) * res)) / ft["px_m"]).astype(int), 0, g.shape[0] - 1)
+    out = np.isin(g[np.ix_(r, c)], dry)
+    return out if out.any() else None
+
+
+def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bool = False, dry: np.ndarray | None = None):
     """Footprints (world-frame polygons) from an nDSM window and NAIP on the same grid."""
     nd = nd.copy()
     nd[(nd < -1) | (nd > MAX_HAG)] = 0
@@ -143,7 +169,9 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bo
     # clearly non-vegetated, unshadowed pixels may be rougher (measured on the Staten Island courts: roof
     # candidates 0.18 -> 0.31 of the window, crowns added 0.0002)
     bright = rgbn[..., :3].astype(np.float32).mean(-1)
-    cand |= (nd >= MIN_H) & (ndvi < ROOF_NDVI) & (rough < ROOF_ROUGH) & (bright > ROOF_BRIGHT)
+    cand |= (nd >= MIN_H) & (ndvi < ROOF_NDVI) & (rough < ROOF_ROUGH) & (bright > ROOF_BRIGHT) & (True if dry is None else ~dry)
+    if dry is not None:
+        cand &= ~dry | ((ndvi < DRY_NDVI) & (rough < DRY_ROUGH))
     cand = ndimage.binary_opening(cand, iterations=2)
     cand = ndimage.binary_closing(cand, iterations=2)
     holes = ndimage.binary_fill_holes(cand) & ~cand
@@ -203,7 +231,7 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         return None
     x0, y1 = tx0 - MARGIN, ty0 + S + MARGIN
     rgbn = naip.grid(x0, y1, nd.shape[0], RES)
-    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True)
+    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True, dry=dry_mask(w, x0, y1, nd.shape[0], RES))
     D = roof_surface(lid, i, j, nd)
     r5 = bldg.RES
     cand = np.repeat(np.repeat(cand1, 2, 0), 2, 1) & (D >= MIN_H - 0.5)

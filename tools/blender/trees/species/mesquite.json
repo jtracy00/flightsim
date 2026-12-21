@@ -1,0 +1,41 @@
+{
+ "name": "mesquite",
+ "latin": "Prosopis velutina (velvet mesquite)",
+ "kind": "deciduous",
+ "atlas": "tree_mesquite",
+ "silvics": "USDA Forest Service FEIS (Steinberg 2001, public domain) and Silvics of North America vol. 2 (Prosopis, public domain): small tree 3-9 m, often several crooked trunks from the base; broad, open, spreading crown wider than tall, branchlets drooping at the tips; bipinnate feathery leaves of many small leaflets, dull grey-green (velvety); bark dark brown-grey, shreddy. Along washes and on the desert floor, larger and denser near water. Checked against the PD/CC0 photos in reference/trees/photos (ledger.json).",
+ "leaves": {
+  "source": "PineNeedles001",
+  "kind": "needles",
+  "size_m": [0.06, 0.09],
+  "target_srgb": [78, 90, 58],
+  "recolour_srgb": [78, 90, 58]
+ },
+ "bark": {"source": "Bark012", "grey": 0.4, "gain": 0.5},
+ "spray": {"kind": "pine", "length_m": 0.4},
+ "spray_scale": 1.4,
+ "tip_sprays": [3, 5],
+ "flare": 0.4,
+ "crown_transmittance": 0.4,
+ "canopy_scatter": 0.3,
+ "forms": {
+  "open": {
+   "sim_forms": ["mesquite"],
+   "kind": "deciduous_open",
+   "height_m": [5.0, 7.5],
+   "crown_base": 0.18,
+   "radius_m": [3.5, 4.8],
+   "widest_at": 0.5,
+   "blunt": 0.5,
+   "dbh_m": 0.3,
+   "lean_deg": 7,
+   "sweep": 0.1,
+   "fork": {"at": 0.12, "limbs": [3, 5], "angle_deg": [32, 62]},
+   "l1": {"count": 24, "angle_deg": [80, 50], "curve_up": 0.15, "wobble": 0.4, "radius_frac": 0.45},
+   "l2": {"per_m": 2.2, "angle_deg": 50, "len_frac": 0.5, "wobble": 0.35},
+   "l3": {"per_m": 2.0, "angle_deg": 60, "len_frac": 0.45},
+   "spray_every_m": 0.32,
+   "spray_from": 0.35
+  }
+ }
+}

@@ -1310,5 +1310,191 @@
     ],
     "crown_transmittance": 0.25,
     "canopy_scatter": 0.2
+  },
+  "creosote_shrub_0": {
+    "species": "creosote",
+    "kind": "shrub",
+    "form": "creosote",
+    "height_m": 2.559015989303589,
+    "crown_radius_m": 1.5311247110366821,
+    "atlas": "shrub_creosote",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      132.62073755399086
+    ],
+    "crown_radii_cm": [
+      153.1124711036682,
+      153.1124711036682,
+      123.28086137636802
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      5608,
+      1258
+    ],
+    "lods": [
+      "creosote_shrub_0_lod1.glb",
+      "creosote_shrub_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 374
+  },
+  "creosote_shrub_1": {
+    "species": "creosote",
+    "kind": "shrub",
+    "form": "creosote",
+    "height_m": 2.4023420810699463,
+    "crown_radius_m": 1.335105538368225,
+    "atlas": "shrub_creosote",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      125.01032561583074
+    ],
+    "crown_radii_cm": [
+      133.5105538368225,
+      133.5105538368225,
+      115.22388249116389
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      5510,
+      1244
+    ],
+    "lods": [
+      "creosote_shrub_1_lod1.glb",
+      "creosote_shrub_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 271
+  },
+  "mesquite_open_0": {
+    "species": "mesquite",
+    "kind": "deciduous_open",
+    "form": "mesquite",
+    "height_m": 7.104068756103516,
+    "crown_radius_m": 4.727639675140381,
+    "atlas": "tree_mesquite",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      402.83033280100386
+    ],
+    "crown_radii_cm": [
+      472.7639675140381,
+      472.7639675140381,
+      307.5765428093477
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      7022,
+      1410
+    ],
+    "lods": [
+      "mesquite_open_0_lod1.glb",
+      "mesquite_open_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.3,
+    "leaves": 1297
+  },
+  "mesquite_open_1": {
+    "species": "mesquite",
+    "kind": "deciduous_open",
+    "form": "mesquite",
+    "height_m": 8.702261924743652,
+    "crown_radius_m": 4.803147315979004,
+    "atlas": "tree_mesquite",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      494.12648056067195
+    ],
+    "crown_radii_cm": [
+      480.3147315979004,
+      480.3147315979004,
+      376.0997119136932
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      9342,
+      1822
+    ],
+    "lods": [
+      "mesquite_open_1_lod1.glb",
+      "mesquite_open_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.3,
+    "leaves": 2250
+  },
+  "palo_verde_open_0": {
+    "species": "palo_verde",
+    "kind": "deciduous_open",
+    "form": "paloverde",
+    "height_m": 6.786507606506348,
+    "crown_radius_m": 3.3517472743988037,
+    "atlas": "tree_paloverde",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      369.1773137422938
+    ],
+    "crown_radii_cm": [
+      335.17472743988037,
+      335.17472743988037,
+      309.473446908341
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      6922,
+      1344
+    ],
+    "lods": [
+      "palo_verde_open_0_lod1.glb",
+      "palo_verde_open_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.55,
+    "canopy_scatter": 0.3,
+    "leaves": 1292
+  },
+  "palo_verde_open_1": {
+    "species": "palo_verde",
+    "kind": "deciduous_open",
+    "form": "paloverde",
+    "height_m": 4.718085765838623,
+    "crown_radius_m": 3.294811248779297,
+    "atlas": "tree_paloverde",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      267.6612992129925
+    ],
+    "crown_radii_cm": [
+      329.4811248779297,
+      329.4811248779297,
+      204.14727737086977
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      4580,
+      1024
+    ],
+    "lods": [
+      "palo_verde_open_1_lod1.glb",
+      "palo_verde_open_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.55,
+    "canopy_scatter": 0.3,
+    "leaves": 427
   }
 }

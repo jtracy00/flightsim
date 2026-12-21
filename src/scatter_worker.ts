@@ -12,7 +12,7 @@ export interface ScatterInit {
   edges?: boolean;        // forest-edge treatment on (default)
   // forest_type.png (tools/rb/forest_type.py, LANDFIRE EVT): R 1 conifer 2 hardwood 3 mixed; G the national palette
   // index (tools/rb/veg_palettes.json): which needle-leaf forms the cell's conifers are drawn as
-  ftype?: { half: number; px: number; conif?: string; palettes?: { conifer?: Record<string, number> }[]; fallback?: Record<string, string[]> };
+  ftype?: { half: number; px: number; conif?: string; palettes?: { conifer?: Record<string, number>; shrub?: Record<string, number>; tree?: Record<string, number> }[]; fallback?: Record<string, string[]> };
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
 export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
@@ -36,7 +36,10 @@ function speciesGain(V: ScatterVariant): number[] {
   const kindOf = (v: ScatterVariant) => (v.kind === "shrub" ? "shrub" : "tree");
   if (!kindLum) {
     const by: Record<string, Map<string, number[]>> = {};
-    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_")) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
+    // dry-land forms (palette shrub / tree mixes) take their colour from the photo (dryTint): they stay out of the mean,
+    // so adding desert species doesn't move the forest trees' colour elsewhere
+    const dryForms = new Set((cfg.ftype?.palettes ?? []).flatMap((p) => [...Object.keys(p?.shrub ?? {}), ...Object.keys(p?.tree ?? {})]));
+    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_") && !dryForms.has(v.form)) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
     kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => {
       const l = [...s.values()];
       return [k, [0, 1, 2].map((c) => l.reduce((a, b) => a + b[c], 0) / l.length)];
@@ -86,6 +89,26 @@ async function pixels(url: string): Promise<Uint8ClampedArray> {
   g.drawImage(bmp, 0, 0);
   bmp.close();
   return g.getImageData(0, 0, c.width, c.height).data;
+}
+/** RGBA of an image as stored, not premultiplied: the colour tiles' alpha is water (0 on land), which a 2D canvas
+ *  multiplies into RGB (black land). WebGL with premultiplication off returns the bytes. Row 0 = top. */
+let rawGL: WebGL2RenderingContext | null = null;
+async function pixelsRaw(url: string): Promise<Uint8Array> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  const bm = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const gl = rawGL ??= new OffscreenCanvas(1, 1).getContext("webgl2", { premultipliedAlpha: false })!;
+  const t = gl.createTexture(), fb = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  const d = new Uint8Array(bm.width * bm.height * 4);
+  gl.readPixels(0, 0, bm.width, bm.height, gl.RGBA, gl.UNSIGNED_BYTE, d);
+  gl.deleteFramebuffer(fb); gl.deleteTexture(t); bm.close();
+  return d;
 }
 async function heights(i: number, j: number): Promise<Uint16Array | null> {
   const r = await fetch(`${cfg.base}/h/${L}/${i}_${j}.h16z`);
@@ -217,7 +240,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
   treeSet ??= new Set(cfg.treeTiles ?? []);
   const lidar = treeSet.has(`${job.i >> 1}_${job.j >> 1}`);
-  const [veg, hts, blds, found, rds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`), heights(job.i, job.j),
+  const [veg, hts, blds, found, rds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`).catch(() => new Uint8ClampedArray(cfg.vegPx * cfg.vegPx * 4)), heights(job.i, job.j),
     footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([]), roads(job.i >> 1, job.j >> 1)]);
   // canopy occupancy (crown discs at 2 m) over this tile plus a 30 m margin, from this and the neighbouring
   // lidar tiles: a tree with open ground beside it stands on a forest edge (4.4)
@@ -273,6 +296,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     return false;
   };
   const N = cfg.vegPx, px = S / N, hs = S / cfg.cells;
+  let photo: ((x: number, y: number) => number[]) | null | undefined;   // dry-land plants' photo colour, loaded on first use
   const out_ = new Float32Array(job.cap * 12);
   let n = 0;
   const dens = (x: number, y: number) => {   // bilinear forest density
@@ -442,10 +466,13 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // conifer; the eastern edge rules (open-grown hardwoods, cedars, tall poplars) don't apply there
     const west = ft === 1 ? westForm(x, y, hash(gx, gy, 31)) : null;
     if (west && form !== "sapling") form = west;
+    // dry land (desert scrub, chaparral): the lidar's trees are the palette's (palo verde, mesquite), open-grown as built
+    const dry = lt && ft !== 1 ? dryForm(paletteAt(x, y), "tree", hash(gx, gy, 32)) : null;
+    if (dry) form = dry;
     const needle = form === "pine" || form === "ponderosa" || form === "fir";
     let list = byForm[form] ?? byForm.round;
     // a forest-edge tree gets the open-grown form of its kind: branches low on the lit side, no bare bole
-    if (out && lt!.h >= 7 && !west) {
+    if (out && lt!.h >= 7 && !west && !dry) {
       const ol = openByForm[form]?.length ? openByForm[form] : openVars[needle ? "evergreen" : "deciduous"];
       if (ol.length) list = ol;
     }
@@ -463,7 +490,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     if (job.far) R *= lt ? 1.4 : 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
     // a crown wide for its height (yards, field trees, gaps) is open-grown: forest models (crown radius ~0.19 x height)
     // squeezed to 2.2 x would draw it a third too narrow (4.2 canopy check), the open forms are 0.35-0.6 x
-    if (lt && R > 0.32 * H && form !== "sapling" && form !== "cedar") {
+    if (lt && R > 0.32 * H && form !== "sapling" && form !== "cedar" && !dry) {
       const ol = openByForm[form]?.length ? openByForm[form] : openVars[needle ? "evergreen" : "deciduous"];
       if (ol.length) list = ol;
     }
@@ -484,18 +511,22 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // tint: the calibrated species tint, scaled by this canopy's colour relative to the region's dense forest
     const kind = V.kind === "deciduous_open" || V.kind === "shrub" ? "deciduous" : V.kind;
     const base = cfg.tints[kind] ?? cfg.tints.deciduous;
-    const mixc = (k: number) => Math.min(1.5, Math.max(0.6, (0.6 * t[k] + 0.4 * ref[k]) / ref[k]));
+    // dry land: the plant takes the photo's colour under it, not the region's forest +-40 % (6B.3: from above, desert
+    // shrubs in NAIP are pale grey-olive, R/G 1.17, close to the soil; the forest-relative clamp drew them dark green)
+    const pc = dry ? (photo === undefined ? (photo = await photoTile(job.i, job.j)) : photo)?.(x, y) ?? t : t;
+    const mixc = dry ? (k: number) => Math.min(DRY_MAX, Math.max(0.6, DRY_GAIN * pc[k] / ref[k]))
+      : (k: number) => Math.min(1.5, Math.max(0.6, (0.6 * t[k] + 0.4 * ref[k]) / ref[k]));
     const g = mixc(1);
     // the photo sets the tree's brightness, but its hue moves R/G and B/G by at most 6 %: under an edge tree the
     // photo is often field or marsh, and a free hue put yellow-orange crowns in a July canopy (4.8; from above the
     // photo's crowns differ in R/G by only 0.02)
-    const hue = (k: number) => Math.min(1.06, Math.max(0.94, mixc(k) / g));
+    const hue = (k: number) => Math.min(dry ? DRY_HUE : 1.06, Math.max(dry ? 1 / DRY_HUE : 0.94, mixc(k) / g));
     // species evened out (4.8): each variant's leaves pulled most of the way to the trees' mean brightness, so a
     // bright atlas (tulip poplar, +40 %) doesn't put pale discs on the canopy the photo doesn't show; a fifth of the
     // difference is kept
     const sg = speciesGain(V);
     const fh = FORM_HUE[V.form] ?? FORM_HUE[form] ?? [1, 1, 1];
-    const tint = [base[0] * g * hue(0) * sg[0] * fh[0], base[1] * g * sg[1], base[2] * g * hue(2) * sg[2] * fh[2]];
+    const tint = dry && pc !== t ? dryTint(V, pc) : [base[0] * g * hue(0) * sg[0] * fh[0], base[1] * g * sg[1], base[2] * g * hue(2) * sg[2] * fh[2]];
     const k = n * 12;
     out_[k] = x; out_[k + 1] = y; out_[k + 2] = ground(x, y) - 0.3; out_[k + 3] = hash(gx, gy, 12) * Math.PI * 2;
     out_[k + 4] = sxy; out_[k + 5] = sz; out_[k + 6] = vi; out_[k + 7] = hash(gx, gy, 13);
@@ -551,28 +582,32 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     for (const t of us) {
       if (n >= job.cap) break;
       const gx = Math.round(t.x * 50), gy = Math.round(t.y * 50);
-      const sap = t.h > 2.6;
+      const dsh = dryForm(paletteAt(t.x, t.y), "shrub", hash(gx, gy, 121));   // desert: every low plant is the palette's shrub
+      const sap = !dsh && t.h > 2.6;
       // under ponderosa / Douglas fir (Front Range, photos): young conifers, grass and a few low shrubs, not the
       // eastern red-maple saplings; two in three low lidar returns are grass and down wood there
       const wu = forestType(t.x, t.y) === 1 ? westForm(t.x, t.y, hash(gx, gy, 119)) : null;
       if (wu && !sap && hash(gx, gy, 120) < 0.67) continue;
-      const sl = wu && sap && openByForm[wu]?.length ? openByForm[wu] : sap ? byForm.sapling : byForm.shrub;
+      const sl = dsh ? byForm[dsh] : wu && sap && openByForm[wu]?.length ? openByForm[wu] : sap ? byForm.sapling : byForm.shrub;
       const si = sl[Math.floor(hash(gx, gy, 116) * sl.length) % sl.length];
       const SV = cfg.variants[si];
       const ssz = Math.max(0.3, t.h) / SV.height_m;
       // canopy colour under the shrub, as for the trees
       const c = Math.min(N - 1, Math.max(0, Math.floor((t.x - x0) / px))), r = Math.min(N - 1, Math.max(0, Math.floor((y1 - t.y) / px)));
       const o = (r * N + c) * 4;
-      const mixc = (k: number) => Math.min(1.4, Math.max(0.7, (0.6 * lin(veg[o + k]) + 0.4 * ref[k]) / ref[k]));
+      const pc = dsh ? (photo === undefined ? (photo = await photoTile(job.i, job.j)) : photo)?.(t.x, t.y) : null;
+      const mixc = pc ? (k: number) => Math.min(DRY_MAX, Math.max(0.6, DRY_GAIN * pc[k] / ref[k]))
+        : (k: number) => Math.min(1.4, Math.max(0.7, (0.6 * lin(veg[o + k]) + 0.4 * ref[k]) / ref[k]));
       const g = mixc(1);
       const q = n * 12;
       out_[q] = t.x; out_[q + 1] = t.y; out_[q + 2] = ground(t.x, t.y) - 0.15; out_[q + 3] = hash(gx, gy, 117) * Math.PI * 2;
       out_[q + 4] = Math.max(0.6 * ssz, Math.min(1.8 * ssz, t.r / (SV.cover_radius_m ?? SV.crown_radius_m))); out_[q + 5] = ssz; out_[q + 6] = si;
       out_[q + 7] = hash(gx, gy, 118);
       // hue within +-6 % of the green channel, as for the trees (it took the photo's hue up to +10 %)
-      const hue = (k: number) => Math.min(1.06, Math.max(0.94, mixc(k) / g));
+      const hue = (k: number) => Math.min(pc ? DRY_HUE : 1.06, Math.max(pc ? 1 / DRY_HUE : 0.94, mixc(k) / g));
       const tb = wu && sap ? cfg.tints.evergreen : sb;
-      out_[q + 8] = tb[0] * g * hue(0); out_[q + 9] = tb[1] * g; out_[q + 10] = tb[2] * g * hue(2);
+      if (pc) { const dt = dryTint(SV, pc); out_[q + 8] = dt[0]; out_[q + 9] = dt[1]; out_[q + 10] = dt[2]; }
+      else { out_[q + 8] = tb[0] * g * hue(0); out_[q + 9] = tb[1] * g; out_[q + 10] = tb[2] * g * hue(2); }
       n++;
     }
   }
@@ -617,6 +652,54 @@ function conifForm(pi: number, u: number): string | null {
     let c = 0;
     list = [...acc.entries()].map(([f, w]) => [f, (c += w / tot)] as [string, number]);
     conifCache.set(pi, list);
+  }
+  for (const [f, c] of list) if (u < c) return f;
+  return list.length ? list[list.length - 1][0] : null;
+}
+// dry-land plant colour (6B.3): the photo under the plant sets both brightness and hue (desert scrub in NAIP is
+// grey-olive to brown, nothing like a forest's green): tint = DRY_K x photo / the colour the shader makes of the
+// variant's leaf atlas (shown()). DRY_K covers the crown's self-shading; fitted so luke_dev's shrubs from 400 m match
+// NAIP at the lidar's shrub positions. DRY_GAIN / DRY_MAX / DRY_HUE only pick the form's fallback colour path.
+const DRY_GAIN = 2.5, DRY_MAX = 40.0, DRY_HUE = 3.0, DRY_K = 1.5, DRY_K_SHRUB = 1.9, DRY_ALB_MAX = 0.18;
+function dryTint(V: ScatterVariant, pc: number[]): number[] {
+  const sh = V.leaf_rgb ? shown(V.leaf_rgb) : [0.05, 0.08, 0.03];
+  const kk = V.kind === "shrub" ? DRY_K_SHRUB : DRY_K;          // shrubs: the measured centre pixel includes more soil and shadow
+  const t = [0, 1, 2].map((k) => Math.min(30, kk * pc[k] / Math.max(sh[k], 1e-3)));
+  // a NAIP pixel at a desert shrub is crown and bright soil mixed: leaves that colour are as bright as the soil
+  // (albedo ~0.5, cream-white from the side). Dry-season olive leaves reflect ~0.1-0.2 in the visible (USGS spectral
+  // library, Larrea / Ambrosia): cap the leaf albedo's luma, keep the photo's hue; the open crown shows the soil
+  const a = t.map((v, k) => v * sh[k]), y = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+  return y > DRY_ALB_MAX ? t.map((v) => v * DRY_ALB_MAX / y) : t;
+}
+/** The photo (dehazed colour imagery, level 11: 1.25 m) over a level-10 job tile, for dry-land plants, whose colour
+ *  is the photo's under them (the canopy-colour tiles are forest-weighted and empty in the desert). Linear RGB. */
+async function photoTile(i: number, j: number): Promise<((x: number, y: number) => number[]) | null> {
+  const S = cfg.root / 2 ** (L + 1), half = cfg.root / 2;
+  const parts = await Promise.all([0, 1, 2, 3].map((d) => pixelsRaw(`${cfg.base}/c/${L + 1}/${2 * i + (d & 1)}_${2 * j + (d >> 1)}.avif`).catch(() => null)));
+  if (parts.every((p) => !p)) return null;
+  const W = Math.round(Math.sqrt(parts.find((p) => p)!.length / 4)), I = W - 2;      // tiles carry a 1 px apron
+  return (x: number, y: number) => {
+    const ci = Math.floor((x + half) / S), cj = Math.floor((y + half) / S);
+    const p = parts[(ci - 2 * i) + 2 * (cj - 2 * j)];
+    if (!p || ci < 2 * i || ci > 2 * i + 1 || cj < 2 * j || cj > 2 * j + 1) return [0, 0, 0];
+    const c = 1 + Math.min(I - 1, Math.floor(((x + half) - ci * S) / S * I)), r = 1 + Math.min(I - 1, Math.floor(((cj + 1) * S - (y + half)) / S * I));
+    const o = (r * W + c) * 4;
+    return [lin(p[o]), lin(p[o + 1]), lin(p[o + 2])];
+  };
+}
+/** a dry-land palette's form for the lidar's trees ("tree") or low growth ("shrub"), by the palette's weights; null
+ *  when the palette has none or the library lacks all of them (6B.3: palo verde, mesquite, creosote) */
+const dryCache = new Map<string, [string, number][]>();
+function dryForm(pi: number, key: "shrub" | "tree", u: number): string | null {
+  const defs = cfg.ftype?.palettes;
+  if (!defs || pi < 0 || !defs[pi]?.[key]) return null;
+  let list = dryCache.get(`${pi}${key}`);
+  if (!list) {
+    const acc = Object.entries(defs[pi][key]!).filter(([f]) => byForm[f]?.length);
+    const tot = acc.reduce((a, [, w]) => a + w, 0);
+    let c = 0;
+    list = acc.map(([f, w]) => [f, (c += w / tot)] as [string, number]);
+    dryCache.set(`${pi}${key}`, list);
   }
   for (const [f, c] of list) if (u < c) return f;
   return list.length ? list[list.length - 1][0] : null;

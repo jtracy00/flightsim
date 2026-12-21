@@ -334,6 +334,85 @@ def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
     return ndimage.uniform_filter(np.nan_to_num(out, nan=1.0), 3)
 
 
+# Dry land (6B.3): desert scrub, sagebrush, chaparral, sparse (LANDFIRE palettes, tools/rb/veg_palettes.json). The
+# photo's material mask calls olive-brown desert shrubs bare ground, so there the lidar alone decides (luke_dev: the
+# CHM has ~200 shrubs a hectare, 0.9 m tall and ~4 m2 at the median; the mask kept 30 plants in 300 ha). Shrubs there
+# are discrete plants on bare soil, so each one is recorded (not one per 3 m cell of continuous low growth).
+DRY_PALETTES = ("desert_scrub", "sagebrush", "chaparral", "sparse")
+DRY_SHRUB_H = (0.4, 3.0)                         # m: below the tree detector's 3 m tops
+DRY_MIN_A = 1.0                                  # m2 after an opening that drops fences and kerbs (lines <= 1 m wide)
+DRY_ONE_A = 16.0                                 # m2: a larger blob is a thicket, one shrub per 3 m cell of it
+
+
+def dry_grid(slug: str, i: int, j: int) -> np.ndarray | None:
+    """Dry-land palette cells over lidar tile (i, j) at 1.25 m (forest_type.png, 30 m), row 0 north; None if none."""
+    from PIL import Image
+    import region as reg
+    meta = reg.load(slug)
+    ft = meta.get("forest_type")
+    if not ft or not (reg.region_dir(slug) / ft["file"]).exists():
+        return None
+    names = ft.get("palettes", [])
+    dry = [k for k, nm in enumerate(names) if nm in DRY_PALETTES]
+    if not dry:
+        return None
+    g = np.asarray(Image.open(reg.region_dir(slug) / ft["file"]).convert("RGB"))[..., 1]
+    n = 1024
+    x = -ROOT / 2 + i * S9 + (np.arange(n) + 0.5) * 1.25
+    y = -ROOT / 2 + (j + 1) * S9 - (np.arange(n) + 0.5) * 1.25
+    c = np.clip(((x + ft["half_m"]) / ft["px_m"]).astype(int), 0, g.shape[1] - 1)
+    r = np.clip(((ft["half_m"] - y) / ft["px_m"]).astype(int), 0, g.shape[0] - 1)
+    out = np.isin(g[np.ix_(r, c)], dry)
+    return out if out.any() else None
+
+
+def dry_shrubs(big: np.ndarray, B: int, n: int, bad: np.ndarray, dry: np.ndarray, key: str,
+               paved: np.ndarray | None = None) -> np.ndarray:
+    """6B.3: every shrub in dry-land cells, from the raw CHM (0.4-3 m blobs). Same record as the trees: h the
+    blob's top, r its equal-area radius; thickets (> DRY_ONE_A) one per 3 m cell, as shrubs() does."""
+    raw = big[B:B + n, B:B + n]
+    ix = np.clip((np.arange(n) * RES / 1.25).astype(int), 0, dry.shape[0] - 1)
+    m = (raw >= DRY_SHRUB_H[0]) & (raw < DRY_SHRUB_H[1]) & ~bad[B:B + n, B:B + n] & dry[np.ix_(ix, ix)]
+    m &= ~ndimage.binary_dilation(raw >= DRY_SHRUB_H[1], iterations=2)     # the tree detector's crowns
+    if paved is not None:
+        m &= ~paved[np.ix_(ix, ix)]
+    m = ndimage.binary_opening(m, iterations=1)
+    lab, nl = ndimage.label(m)
+    if not nl:
+        return np.zeros(0, REC)
+    idx = np.arange(1, nl + 1)
+    area = ndimage.sum(m, lab, idx) * RES * RES
+    top = ndimage.maximum(raw, lab, idx)
+    com = np.array(ndimage.center_of_mass(m, lab, idx)).reshape(-1, 2)
+    one = (area >= DRY_MIN_A) & (area <= DRY_ONE_A)
+    xs, ys = (com[one, 1] + 0.5) * RES, n * RES - (com[one, 0] + 0.5) * RES
+    hs, rs = top[one], np.sqrt(area[one] / np.pi)
+    # thickets: one shrub per 3 m cell that is >= 40 % thicket
+    thick = np.isin(lab, idx[area > DRY_ONE_A])
+    k = SHRUB_CELL
+    nc = n // k
+    mc = thick[:nc * k, :nc * k].reshape(nc, k, nc, k)
+    frac = mc.mean((1, 3))
+    rr, cc = np.nonzero(frac >= SHRUB_FILL)
+    if len(rr):
+        hc = np.where(mc, raw[:nc * k, :nc * k].reshape(nc, k, nc, k), np.nan)
+        th = np.nanmax(hc[rr, :, cc, :].reshape(len(rr), -1), axis=1)
+        import zlib
+        rng = np.random.default_rng(zlib.crc32(key.encode()) + 7)
+        jit = rng.uniform(-0.3, 0.3, (len(rr), 2)) * k * RES
+        xs = np.r_[xs, (cc + 0.5) * k * RES + jit[:, 0]]
+        ys = np.r_[ys, n * RES - (rr + 0.5) * k * RES + jit[:, 1]]
+        hs = np.r_[hs, th]
+        rs = np.r_[rs, np.clip(np.sqrt(frac[rr, cc] * (k * RES) ** 2 / np.pi) * 1.15, 0.8, 2.5)]
+    rec = np.zeros(len(xs), REC)
+    rec["x"], rec["y"] = np.round(np.clip(xs, 0, S9 - 0.01) * 50), np.round(np.clip(ys, 0, S9 - 0.01) * 50)
+    rec["h"] = np.clip(np.round(hs / 0.25), 1, 255)
+    rr_ = np.clip(np.round(rs / 0.1), 1, 255)
+    for f in ("r", "rn", "re", "rs", "rw"):
+        rec[f] = rr_
+    return rec
+
+
 SHRUB_H = (0.5, 4.0)                             # m: low growth the tree detector (MIN_H 3 m, crowns >= 1.2 m) leaves out
 SHRUB_CELL = 6                                   # cells of 0.5 m: one shrub per 3 m cell that is >= 40 % low growth
 SHRUB_FILL = 0.4
@@ -411,6 +490,9 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
     keep &= d["rough"] >= ROUGH_MIN
     keep &= cr[:, 0] >= MIN_R                     # slivers (roof edges, poles, wires) are not crowns
     veg = veg_grid(slug, i, j)
+    dry = dry_grid(slug, i, j) if variant == DEFAULT else None
+    if veg is not None and dry is not None:
+        veg = np.where(dry, np.maximum(veg, 1.0), veg)   # dry land: the lidar alone decides (see DRY_PALETTES)
     if veg is not None:
         vr = np.clip(((d["row"] - B) * RES / 1.25).astype(int), 0, veg.shape[0] - 1)
         vc = np.clip(((d["col"] - B) * RES / 1.25).astype(int), 0, veg.shape[1] - 1)
@@ -458,8 +540,16 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
         f.write(np.uint32(len(rec)).tobytes())
         f.write(rec.tobytes())
     if variant == DEFAULT:
-        sh = shrubs(big0, B, n, ex["water"] | ex["runway"] | ex["building"] | ex["road"], veg, key,
-                    paved_grid(slug, i, j))
+        bad = ex["water"] | ex["runway"] | ex["building"] | ex["road"]
+        pv = paved_grid(slug, i, j)
+        if dry is not None:
+            # dry cells: every shrub (dry_shrubs); the 3 m-cell understory only where the land isn't dry
+            dbig = np.zeros_like(bad)
+            dd = dry[np.clip((np.arange(n) * RES / 1.25).astype(int), 0, dry.shape[0] - 1)][:, np.clip((np.arange(n) * RES / 1.25).astype(int), 0, dry.shape[1] - 1)]
+            dbig[B:B + n, B:B + n] = dd
+            sh = np.concatenate([shrubs(big0, B, n, bad | dbig, veg, key, pv), dry_shrubs(big0, B, n, bad, dry, key, pv)])
+        else:
+            sh = shrubs(big0, B, n, bad, veg, key, pv)
         u = _fsp.REGIONS / slug / "u"
         u.mkdir(exist_ok=True)
         if len(sh):
