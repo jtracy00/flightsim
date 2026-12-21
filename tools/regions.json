@@ -57,6 +57,15 @@
    "snap_m": 10,
    "note": "WORKPLAN 5B.1: ~3 km radius, Jersey City and Brooklyn waterfronts in view. USGS lidar NY_CMPG_2013.",
    "dense_urban": true
+  },
+  "luke_dev": {
+   "id": "D2",
+   "title": "Luke west look-dev site (desert scrub, washes, farm edge, subdivision)",
+   "lat": 33.545,
+   "lon": -112.47,
+   "radius_mi": 0.8,
+   "snap_m": 10,
+   "note": "WORKPLAN 6B desert class: Sonoran desert scrub meeting irrigated fields at the White Tank foothills' east edge"
   }
  }
 }

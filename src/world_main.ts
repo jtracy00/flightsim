@@ -85,7 +85,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // sun: ?sunaz= (deg from north, clockwise) and ?sunel= (deg above the horizon); the sun panel moves it live
   const sunAz = Number(params.get("sunaz") ?? 205) * Math.PI / 180, sunEl = Number(params.get("sunel") ?? 34) * Math.PI / 180;
   const settings: Settings = {
-    // no auto-exposure yet: 6 suits altitude, the ground-level look checks used 10
+    // base exposure: 6 suits altitude, the ground-level look checks used 10; bright scenes are metered down (composite.wgsl meter)
     exposure: Number(params.get("exposure") ?? 6),
     haze: Number(params.get("haze") ?? 8),
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
@@ -397,8 +397,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     // instance order (hence draw order between overlapping leaves) follows the slots. Regrow from the final
     // camera so slots fill in pure distance order: the capture no longer depends on timing or earlier shots.
     if (scatter) { scatter.reset(); complete = await settle(); }
+    const meter = await renderer.readMeter();
     return { complete, pos: [...cam.pos] as V3, yaw: cam.yaw, pitch: cam.pitch, hfov, exposure: settings.exposure,
-      groundAt: gz(q.at[0], q.at[1]), lookGround: gz(q.look[0], q.look[1]) };
+      meter_lum: +meter.lum.toFixed(4), meter_gain: +meter.gain.toFixed(3), groundAt: gz(q.at[0], q.at[1]), lookGround: gz(q.look[0], q.look[1]) };
   };
   /** Capture until two frames 0.5 s apart agree (< 0.2% of pixels differ by more than 8/255). Streaming stats can
    *  read "done" a few frames before everything is drawn (seen 2026-12-15: forest shadows without their trees),

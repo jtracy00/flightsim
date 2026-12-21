@@ -60,6 +60,10 @@ export class Renderer {
   private emisResolve?: GPUTexture;
   private compPipe: GPURenderPipeline;
   private compGroup?: GPUBindGroup;
+  private meterPipe: GPUComputePipeline;
+  private meterGroup?: GPUBindGroup;
+  /** metering state (composite.wgsl meter()): metered luminance, exposure gain, pixels metered, adapt rate */
+  readonly meterBuf: GPUBuffer;
   private size = [0, 0];
   private time = 0;
   /** when set, animation time (wind, water) stays at this value: repeatable captures */
@@ -114,6 +118,20 @@ export class Renderer {
       vertex: { module: mod, entryPoint: "vs" },
       fragment: { module: mod, entryPoint: "fs", targets: [{ format: gpu.canvasFormat }] },
     });
+    this.meterPipe = d.createComputePipeline({ layout: "auto", label: "meter", compute: { module: mod, entryPoint: "meter" } });
+    this.meterBuf = d.createBuffer({ label: "meter", size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  }
+
+  /** The metering state, for checks: { lum, gain, n }. */
+  async readMeter(): Promise<{ lum: number; gain: number; n: number }> {
+    const rb = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.meterBuf, 0, rb, 0, 16);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const a = new Float32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    return { lum: a[0], gain: a[1], n: a[2] };
   }
 
   private ensureTargets(w: number, h: number) {
@@ -138,6 +156,19 @@ export class Renderer {
         { binding: 6, resource: this.atmo.sampler },
         { binding: 7, resource: this.atmo.apT.createView() },
         { binding: 8, resource: this.emisResolve.createView() },
+        { binding: 9, resource: { buffer: this.meterBuf } },
+      ],
+    });
+    this.meterGroup = d.createBindGroup({
+      layout: this.meterPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.frameBuf } },
+        { binding: 1, resource: this.resolve.createView() },
+        { binding: 2, resource: this.depth.createView() },
+        { binding: 4, resource: this.atmo.ap.createView() },
+        { binding: 6, resource: this.atmo.sampler },
+        { binding: 7, resource: this.atmo.apT.createView() },
+        { binding: 9, resource: { buffer: this.meterBuf } },
       ],
     });
   }
@@ -347,6 +378,13 @@ export class Renderer {
     for (const dr of this.drawables) dr.drawEmissive?.(ep, this.mainGroup);
     ep.end();
 
+    // metering: eases over ~0.5 s in flight; a frozen clock (sheets, captures) takes the target at once
+    this.device.queue.writeBuffer(this.meterBuf, 12, new Float32Array([this.frozenTime != null ? 1 : 1 - Math.exp(-dt / 0.5)]));
+    const mp = enc.beginComputePass({ label: "meter" });
+    mp.setPipeline(this.meterPipe);
+    mp.setBindGroup(0, this.meterGroup!);
+    mp.dispatchWorkgroups(1);
+    mp.end();
     const cp = enc.beginRenderPass({
       label: "composite", timestampWrites: this.ts("composite"),
       colorAttachments: [{ view: this.gpu.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],

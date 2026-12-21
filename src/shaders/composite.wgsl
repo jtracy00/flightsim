@@ -10,6 +10,8 @@
 @group(0) @binding(6) var smp: sampler;
 @group(0) @binding(7) var apTLUT: texture_3d<f32>;
 @group(0) @binding(8) var emisTex: texture_2d<f32>;
+// metering (see meter() below): x = metered luminance, y = exposure gain in use, z = pixels metered, w = adapt rate
+@group(0) @binding(9) var<storage, read_write> meterBuf: array<f32, 4>;
 
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
@@ -24,6 +26,67 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 fn aces(x: vec3f) -> vec3f {
   return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
+// Aerial perspective over a geometry pixel at view distance dist_km (the composite and the meter share it).
+fn applyAP(c: vec3f, uv: vec2f, dist_km: f32) -> vec3f {
+  let w = sqrt(saturate(dist_km / F.apMaxKm));
+  let nz = f32(textureDimensions(apLUT).z);
+  var ap = textureSampleLevel(apLUT, smp, vec3f(uv, w), 0.0);
+  var apT = textureSampleLevel(apTLUT, smp, vec3f(uv, w), 0.0).rgb;
+  let first = 0.5 / nz;
+  if (w < first) { ap = mix(vec4f(0.0, 0.0, 0.0, 1.0), ap, w / first); apT = mix(vec3f(1.0), apT, w / first); }
+  return c * apT + ap.rgb;
+}
+
+// Metering: a camera (and the NAIP and photo references) sets exposure from the scene, so bright ground
+// (desert soil, playa, snow) comes out at its photo brightness instead of high on the tone curve's shoulder.
+// The hand-set exposure stays for everything else: the gain only turns down scenes brighter than METER_REF,
+// fully (a scene twice as bright gets half the exposure). Meters geometry beyond 30 m (not the sky, not the
+// jet or the cockpit) after aerial perspective, on a 64 x 40 grid; the gain eases toward its target.
+// METER_REF: the brightest scene of the forest/suburb/city sheets at their own exposures (2026-12-21), so
+// those keep gain 1; luke_dev's desert at exposure 6 meters 2x above it (exposure 3 matches its NAIP).
+const METER_REF = 0.21;
+var<workgroup> mSum: array<f32, 256>;
+var<workgroup> mW: array<f32, 256>;
+@compute @workgroup_size(256) fn meter(@builtin(local_invocation_index) li: u32) {
+  let dim = vec2f(textureDimensions(hdr));
+  var s = 0.0;
+  var wsum = 0.0;
+  for (var k = li; k < 2560u; k += 256u) {
+    let g = vec2f(f32(k % 64u) + 0.5, f32(k / 64u) + 0.5) / vec2f(64.0, 40.0);
+    let px = vec2i(g * dim);
+    let z = textureLoad(depthTex, px, 0);
+    if (z <= 0.0) { continue; }
+    let ndc = vec2f(g.x * 2.0 - 1.0, 1.0 - g.y * 2.0);
+    let pw = F.invViewProj * vec4f(ndc, z, 1.0);
+    let dist = length(pw.xyz / pw.w);
+    if (dist < 30.0) { continue; }
+    let c = applyAP(textureLoad(hdr, px, 0).rgb, g, dist / 1000.0) * F.exposure;
+    let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    s += log2(max(y, 1e-4));
+    wsum += 1.0;
+  }
+  mSum[li] = s;
+  mW[li] = wsum;
+  workgroupBarrier();
+  for (var st = 128u; st > 0u; st >>= 1u) {
+    if (li < st) { mSum[li] += mSum[li + st]; mW[li] += mW[li + st]; }
+    workgroupBarrier();
+  }
+  if (li == 0u) {
+    var tgt = 1.0;
+    var lm = 0.0;
+    if (mW[0] > 64.0) {
+      lm = exp2(mSum[0] / mW[0]);
+      tgt = clamp(METER_REF / lm, 0.25, 1.0);
+    }
+    let g0 = meterBuf[1];
+    let g = select(mix(g0, tgt, saturate(meterBuf[3])), tgt, g0 <= 0.0);
+    meterBuf[0] = lm;
+    meterBuf[1] = g;
+    meterBuf[2] = mW[0];
+  }
+}
+
 fn toSRGB(c: vec3f) -> vec3f {
   return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
@@ -67,18 +130,12 @@ fn toSRGB(c: vec3f) -> vec3f {
     c = c / (1.0 - fsky);   // un-mix the black clear: average of the geometry samples only
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
     let dist = length(pw.xyz / pw.w) / 1000.0;
-    let w = sqrt(saturate(dist / F.apMaxKm));
-    let nz = f32(textureDimensions(apLUT).z);
-    var ap = textureSampleLevel(apLUT, smp, vec3f(i.uv, w), 0.0);
-    var apT = textureSampleLevel(apTLUT, smp, vec3f(i.uv, w), 0.0).rgb;
-    let first = 0.5 / nz;
-    if (w < first) { ap = mix(vec4f(0.0, 0.0, 0.0, 1.0), ap, w / first); apT = mix(vec3f(1.0), apT, w / first); }
-    c = c * apT + ap.rgb;
+    c = applyAP(c, i.uv, dist);
     c = mix(c, sky, fsky);
   }
   // emissive light (afterburner plumes): already depth-tested; dimmed by the same haze as what is behind it
   c += textureLoad(emisTex, px, 0).rgb;
-  var t = aces(c * F.exposure);
+  var t = aces(c * F.exposure * max(meterBuf[1], 0.01));
   // dither against banding in the sky gradient
   let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
   t = toSRGB(t) + n / 255.0;
