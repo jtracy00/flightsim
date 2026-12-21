@@ -60,7 +60,7 @@ export async function treeVariants(): Promise<TreeVariant[]> {
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,
     crown_cover_radius_m: a[n].crown_cover_radius_m, leaf_lum_lin: a[n].leaf_lum_lin, leaf_rgb_lin: a[n].leaf_rgb_lin,
     crown_centre_m: a[n].crown_centre_cm.map((c: number) => c / 100), crown_radii_m: a[n].crown_radii_cm.map((c: number) => c / 100),
-    lods: a[n].lods, atlas: a[n].atlas, count: 0, crown_transmittance: a[n].crown_transmittance ?? 0,
+    lods: a[n].lods, atlas: a[n].atlas, count: 0, crown_transmittance: a[n].crown_transmittance ?? 0, canopy_scatter: a[n].canopy_scatter ?? 1,
   }));
 }
 

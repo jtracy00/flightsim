@@ -49,12 +49,13 @@ fn canopyShadow(world: vec3f, n: vec3f) -> f32 {
 const LEAF_HUE = vec3f(0.72, 1.146, 0.388);
 const CROWN_NORMAL: f32 = 0.55;
 const IMP_CROWN_FLOOR: f32 = 0.2;
+const IMP_SKY_OCC: f32 = 1.0;
 fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))) * LEAF_HUE, tc, 0.3); }
 // per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
 // over 3 m, pax); the wider swing this had (R/G +-5 %) read as olive and yellow crowns in a green canopy (4.8)
 fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.9, 0.93, 0.83), vec3f(1.04, 1.06, 0.9), rnd); }
 
-fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32) -> vec3f {
+fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter: f32, skyVis: f32) -> vec3f {
   let E = sunLight(world.z);
   let L = F.sunDir;
   var n = n0;
@@ -76,8 +77,11 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32) -> vec3f
   let direct = (base * diff + sss * trans) / PI + vec3f(spec);
   // Canopy multiple scattering: sunlight transmitted and reflected between leaves fills the crown's
   // shadowed interior with green light (real crowns' shadows are much lighter than a single bounce).
-  let bounce = base * vec3f(0.8, 1.0, 0.8) * E * 0.18;
-  return direct * E * shadow + base * ambientFor(n) * 1.1 + bounce + skySpec;
+  // scatter (per species, VarInfo info.w): broad thin leaves pass and reflect far more light between them than
+  // needles; with the broadleaf amount a ponderosa crown's shaded side stayed half as bright as its sunlit side, and
+  // from above touching crowns ran together where the photo shows each one's dark north side (6B.0, Boulder)
+  let bounce = base * vec3f(0.8, 1.0, 0.8) * E * 0.18 * scatter;
+  return direct * E * shadow + base * ambientFor(n) * 1.1 * skyVis + bounce + skySpec;
 }
 
 // ---------------------------------------------------------------- mesh LODs
@@ -162,7 +166,7 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
   let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
-  o.c = vec4f(foliage(base, nmap, V, i.world, sh), ac);
+  o.c = vec4f(foliage(base, nmap, V, i.world, sh, vars[D.variant].info.w, 1.0), ac);
   return o;
 }
 // Crown transmittance (6B.0): a needle crown lets a share of the sun through its clumps (ponderosa ~0.4, Douglas fir
@@ -293,7 +297,10 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   // full-depth shade; a floor of 0.5 overshot at 1500 m (4.8)
   let sh = IMP_SHADE_FLOOR + (1.0 - IMP_SHADE_FLOOR) * canopyShadow(mix(i.world, surf, 0.5), n) * mix(1.0, smoothstep(0.1, 0.75, depthT), leafy) * selfSun;
   var o: FOut;
-  o.c = vec4f(foliage(base, n, V, i.world, sh), a);
+  // sky the crown's surface sees: the half-space above its tangent plane, less on the sides and underneath (a
+  // shaded flank lit by the whole sky drew blue-black from above where the photo's shade is dark olive, 6B.0)
+  let skyVis = mix(1.0, 0.5 + 0.5 * sph.z, IMP_SKY_OCC);
+  o.c = vec4f(foliage(base, n, V, i.world, sh, vars[i.variant].info.w, skyVis), a);
   return o;
 }
 @fragment fn fsImpShadow(i: IVO) {

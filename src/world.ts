@@ -53,6 +53,22 @@ class PageCache {
 
 const key = (L: number, i: number, j: number) => `${L}/${i}_${j}`;
 
+/** The sun the region's imagery was most likely flown under (as tools/shots.py photo_sun: the middle flight date at
+ *  11:00 local solar time; NAIP flies around midday), world frame, w = 1; w = 0 when the manifest lists no dates. */
+export function captureSun(meta: WorldMeta): [number, number, number, number] {
+  const dates = (meta.sources ?? []).flatMap((s) => s.flown ?? []).sort();
+  if (!dates.length || !meta.lonlat) return [0, 0, 1, 0];
+  const d = dates[Math.floor(dates.length / 2)];
+  const t = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8));
+  const day = Math.round((t - Date.UTC(+d.slice(0, 4), 0, 1)) / 864e5) + 1;
+  const lat = (meta.lonlat[1] * Math.PI) / 180;
+  const dec = ((-23.44 * Math.PI) / 180) * Math.cos(((2 * Math.PI) / 365) * (day + 10));
+  const ha = ((15 * (11 - 12)) * Math.PI) / 180;
+  const el = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha));
+  const az = Math.atan2(-Math.sin(ha) * Math.cos(dec), Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * Math.cos(dec) * Math.cos(ha));
+  return [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el), 1];
+}
+
 export class World {
   meta!: WorldMeta;
   private index!: Index;
@@ -87,6 +103,22 @@ export class World {
   lines!: GroundLines;
   runways: Runway[] = [];
   lodDetail = 170;
+  /** LOD reach multiplier for a zoomed view (narrower than the 75 deg the ranges were set for): the ranges keep
+   *  a texel near one pixel at that field of view, so a 40 deg nadir shot from 1500 m drew the 0.6 m imagery at
+   *  1.2 m texels blended with the 2.4 m parent level, and the forest went to 3-4 m mush (6B.0, Boulder) */
+  private zoom = 1;
+  private setZoom(fovY: number) {
+    const z = Math.min(4, Math.max(1, Math.tan((75 * Math.PI) / 360) / Math.tan(fovY / 2)));
+    const zq = 2 ** (Math.round(Math.log2(z) * 4) / 4);   // quarter-octave steps: the morph uniforms rarely change
+    if (zq === this.zoom) return;
+    this.zoom = zq;
+    const m = new Float32Array(16 * 4);
+    for (let l = 0; l <= LMAX; l++) {
+      const r = this.ranges[l] * zq, prev = l < LMAX ? this.ranges[l + 1] * zq : 0;
+      m.set([prev + (r - prev) * 0.62, r * 0.96, 0, 0], l * 4);
+    }
+    this.device.queue.writeBuffer(this.params, 24 * 4, m);
+  }
   /** detail texture strength (0 off, 1 full) and runway paint gain */
   setDetail(k: number, paint = this.gU[22]) { this.gU[21] = k; this.gU[22] = paint; }
   /** 0 shaded, 1 raw colour, 2 water mask */
@@ -139,8 +171,9 @@ export class World {
       { binding: 4, resource: this.mTex.createView({ dimension: "2d-array", baseMipLevel: 0, mipLevelCount: 1 }) },
     ] });
     for (let l = 0; l <= LMAX; l++) this.ranges.push(this.lodDetail * 2 ** (LMAX - l));
-    const u = new Float32Array(8 + 16 + 16 * 4);
+    const u = new Float32Array(8 + 16 + 16 * 4 + 4);
     u.set([this.meta.height_scale, this.meta.height_offset, EARTH_R, GRID], 0);
+    u.set(captureSun(this.meta), 88);
     u.set(this.dbg, 4);
     for (let l = 0; l <= LMAX; l++) {
       const r = this.ranges[l], prev = l < LMAX ? this.ranges[l + 1] : 0;
@@ -477,6 +510,8 @@ export class World {
     const planes = frustumPlanes(ctx.viewProj);
     const R = this.meta.root, H = R / 2;
     let full: number[] = [], quad: number[] = [];
+    this.setZoom(ctx.cam.fovY);
+    const zr = this.zoom;
 
     const zRange = (L: number, x0: number, y0: number, s: number): [number, number] => {
       // conservative: min/max of the finest indexed height tile at or above the node's data level
@@ -517,8 +552,8 @@ export class World {
     const sel = (L: number, i: number, j: number): boolean => {
       const b = nodeBox(L, i, j);
       if (!visible(b)) return true;
-      if (!sphereHits(b, this.ranges[L])) return false;
-      if (L === LMAX || !finerData(L, b) || !sphereHits(b, this.ranges[L + 1])) { full.push(L, b.x0, b.y0, b.s); return true; }
+      if (!sphereHits(b, this.ranges[L] * zr)) return false;
+      if (L === LMAX || !finerData(L, b) || !sphereHits(b, this.ranges[L + 1] * zr)) { full.push(L, b.x0, b.y0, b.s); return true; }
       for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) {
         const ci = i * 2 + di, cj = j * 2 + dj;
         if (!sel(L + 1, ci, cj)) {
@@ -549,6 +584,24 @@ export class World {
       full = []; quad = []; eye = cam;
     }
     if (!sel(0, 0, 0)) { const b = nodeBox(0, 0, 0); full.push(0, b.x0, b.y0, b.s); }
+    // depth range of the selected ground along the view, for the shadow cascades: ground at the boxes' zmin
+    // bounds the far side; the near side allows CONTENT_UP above zmax for trees and towers
+    {
+      const f = ctx.cam.forward, CONTENT_UP = 500;
+      let dn = Infinity, df = -Infinity;
+      const add = (L: number, x0: number, y0: number, s: number) => {
+        const [z0, z1] = zRange(L, x0, y0, s);
+        for (const x of [x0, x0 + s]) for (const y of [y0, y0 + s]) {
+          const h = (x - cam[0]) * f[0] + (y - cam[1]) * f[1];
+          df = Math.max(df, h + (z0 - (Math.max(Math.abs(x - cam[0]), Math.abs(y - cam[1])) ** 2) / (2 * EARTH_R) - cam[2]) * f[2]);
+          df = Math.max(df, h + (z1 - cam[2]) * f[2]);
+          dn = Math.min(dn, h + (z1 + CONTENT_UP - cam[2]) * f[2], h + (z0 - cam[2]) * f[2]);
+        }
+      };
+      for (let k = 0; k < full.length; k += 4) add(full[k], full[k + 1], full[k + 2], full[k + 3]);
+      for (let k = 0; k < quad.length; k += 4) add(quad[k] + 1, quad[k + 1], quad[k + 2], quad[k + 3] / 2);
+      this.viewDepth = Number.isFinite(df) ? [dn, df] : undefined;
+    }
 
     // instance data: data pages resolved per node
     const out = new Float32Array((full.length + quad.length) / 4 * INST_FLOATS);
@@ -612,6 +665,7 @@ export class World {
   coarseFrames = 0;
   private vel = [0, 0, 0];
   private prevCam?: number[];
+  viewDepth?: [number, number];
   private prevT = 0;
 
   get stats() {

@@ -41,9 +41,14 @@ against photos like the trees.
 ## Open threads (read this first in a new session)
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
-**Where we are (2026-12-19)**
+**Where we are (2026-12-21)**
+- Phase 6B is organised by vegetation class (LANDFIRE EVT palettes), see its header. 6B.0 (western conifers) is
+  done except Boulder at 1500 m (crown +31 %: forest floor under drawn trees; see 6B.0 "Not done"). Next: the
+  forest-floor layer, then 6B.1-6B.4 by class, small dev areas first.
+- Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
+  the 6B.0 ones are PD/CC0 only. Decide whether to replace the older ones (PD/CC0-only rule).
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
-  its targets aren't met on this M1, and the gap is measured (see 11's Results). **Next: Phase 6B.** Build small areas first (`pax_dev`, 2 sq mi, cold in
+  its targets aren't met on this M1, and the gap is measured (see 11's Results). Build small areas first (`pax_dev`, 2 sq mi, cold in
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
 - Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
@@ -109,7 +114,7 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Detail reach is new: regions built before keep their old trees and buildings in the corner tiles outside the
   circle + skirt until rebuilt with `"detail_m": "square"` or cleaned.
 
-**Deferred to Phase 6B (mountain biome): western conifers**
+**Deferred to Phase 6B (mountain biome): western conifers** (taken up in 6B.0; results there)
 - 4.7 on Boulder, measured 2026-12-19 (forest at -1152, -108 after a shots.py CHM fix): gap fraction passes, crown
   radius fails (+63 % at 400 m, +80 % at 1500 m), R/G fails (-0.13). Cause: no conical conifer model. The library's
   pines are flat-topped loblolly, and Boulder's forest is 99.5 % conifer (ponderosa, Douglas fir) per LANDFIRE.
@@ -1760,10 +1765,65 @@ pax, nyc and boulder, except `features` (pax_dev only; see Open threads). Shot s
 (Front Range). Phase 7 then checks R3–R5 "with no code changes beyond species", but a downtown or a desert
 needs things that don't exist yet. This phase builds them, one biome at a time, the way Phases 4–6 did for
 forest: real data first, then assets checked against photos. Public domain / CC0 only, as everywhere.
+**Organised by vegetation class, not by region (decided 2026-12-20).** The goal is any area in the lower 48, so
+every look is keyed to a class read per 30 m cell from LANDFIRE EVT (national, public domain):
+`tools/rb/veg_palettes.json` maps EVT groups to palettes (west_dry_pine, west_fir, lodgepole, subalpine,
+pinyon_juniper, southern_pine, default broadleaf, ...), and `forest_type.png` stores class + palette per cell.
+Test regions are check sites for a class, never tuning targets: a fix must be generic (GOALS.md).
+
 ### 6B.0 Carried in: western conifers (from 4.7, 2026-12-19)
 - Boulder's foothills are 99.5 % conifer (LANDFIRE). Build a ponderosa pine and a Douglas fir in the Blender tree
   generator (conical, open, olive), then turn on the LANDFIRE forest type (`?ftype=1`, `tools/rb/forest_type.py`)
   by default and rerun 4.7's top-down check on Boulder (crown radius and R/G failed with the loblolly models).
+- **Status (2026-12-21): mostly done; Boulder at 1500 m still fails crown radius (+31 %).** Everything else passes,
+  and pax now passes at both heights (its 1500 m gap fraction had failed since Phase 5).
+
+  Done:
+  - Species: `ponderosa_pine` and `douglas_fir` (tools/blender/trees/species), checked against 8 PD/CC0 photos
+    each (reference/trees/photos, ledger.json; gitignored). Needle crowns pass part of the sun in the shadow pass
+    (`crown_transmittance` 0.4 / 0.25) and scatter less light inside the crown than broad leaves
+    (`canopy_scatter` 0.2; the broadleaf bounce made shaded sides half as bright as lit ones).
+  - National palettes: `veg_palettes.json` + `forest_type.py` (RGB png, palette share in the manifest). `ftype` on
+    by default. Rebaked boulder, pax, nyc.
+  - Scatter: lidar segments in western conifer stands split into crowns by sunflower placement, then relaxed apart
+    to touching; hash-ordered truncation at the tile cap (thins evenly); far tiles not split; lidar-void fill where
+    the density raster says forest and the lidar shows nothing for 6 m (steep slopes where ground follows crowns).
+  - Impostors: shaded where the view ray meets the crown ellipsoid (self-shading by the crown's own normal; the card
+    runs through the tree's middle), sky seen by that surface, transmittance in the shadow pass.
+  - Terrain: NAIP water only on flat ground (the water test fired on shaded slopes); forest floor shade at coarse
+    shadow texels (`FLOOR_VIS`) and canopy-transmitted fill where the map resolves crowns (`FLOOR_FILL`); the photo's
+    own slope shading divided out with the flight-date sun (`captureSun`, world.ts; `DL_SKY`).
+  - Renderer, all views: cascade 0 fitted to the depth actually in view (world node boxes + the jet's sphere;
+    1.1x ladder). From 1500 m AGL its texels went from ~2 m to ~0.8 m. Terrain LOD ranges scale with zoom
+    (narrower than 75 deg), as the tree scatter already did: the 40 deg nadir shots drew 0.6 m imagery at 1.2 m
+    texels blended with the 2.4 m parent, and the forest floor was 3-4 m mush.
+
+  Results (4.7 top-down, photo sun; tolerances gap ±0.05, crown ±20 %, R/G ±0.05):
+  | | before 6B.0 | after |
+  |---|---|---|
+  | Boulder 400 m: gap / crown / R/G | +0.038 / +0.659 / -0.113 | -0.007 / +0.159 / -0.037, **pass** |
+  | Boulder 1500 m | -0.045 / +0.889 / -0.105 | -0.065 / +0.310 / -0.052, fail |
+  | Boulder 1500 m without aerial perspective | | +0.011 / +0.317 / +0.004 |
+  | pax 400 m | pass | -0.031 / -0.048 / -0.025, pass |
+  | pax 1500 m | gap -0.069 fail | -0.049 / +0.007 / -0.015, **pass** |
+  Before/after sheet: photo, before, after at 60 / 150 / 400 / 1500 m (scratchpad of 2026-12-21; regenerate with
+  `sim.sheet` on the before commit 4a2a1be^ and now).
+
+  Not done / why:
+  - Boulder 1500 m crown +31 %. Drawn crown cover matches the lidar (60 % vs the segments' 65 %, 900 crowns/ha
+    from 118 segments/ha). The difference is the floor between crowns: the photo shows sunlit olive grass there,
+    the render shows the photo's own trees and shadows (the ground texture under a forest is a picture of that
+    forest). Next: a build-time forest-floor colour layer (the colour of the photo's open pixels near each forest
+    cell, `tools/veg_tiles.py` lit_crowns is a start) used as albedo under drawn trees.
+  - Boulder 1500 m gap and R/G fail only with aerial perspective: the render adds ~1.5 km of Rayleigh in-scatter
+    (blue shade pixels), the reference NAIP was haze-corrected at bake. Not a tree error; the 4.7 protocol could
+    compare surface reflectance (render without aerial perspective) at 1500 m. Your call.
+  - `CAN_C0..C2` not refitted. A 16-view probe on Boulder (4 heights x 4 sun-relative directions, 2.2 km slant,
+    trees on/off) gave trees/ground ratios from 0.4 to 2.5 per view: in mountains the view centre lands on ridges,
+    rock and occluding slopes. Needs a probe that averages forest-mask pixels only, over flat-ish forest.
+  - Oblique forest views (60 m, 150 m) came out darker than before; no oblique photo reference yet to judge them.
+  - Seen in the gallery, not investigated: a few lime-green trees among Boulder's conifers (default palette?),
+    white specks on the hills in Boulder's jet_side.
 
 ### 6B.1 More test regions
 - Keep R1–R5. Add, for later: R6 NAS Fallon, NV (high desert, sagebrush, playa, Navy ranges), R7 NAS Whidbey

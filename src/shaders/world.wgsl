@@ -17,6 +17,7 @@ struct WorldP {
   dbg: vec4f,                 // x: 0 shaded, 1 raw colour, 2 water mask; y: number of holes
   holes: array<vec4f, 4>,     // world rects (min x, min y, max x, max y) drawn by a detailed AOI instead
   morph: array<vec4f, 16>,    // per LOD level: morph start, morph end (m)
+  capSun: vec4f,              // xyz: the sun the imagery was flown under (world frame); w: 1 if known
 };
 
 @group(1) @binding(0) var<uniform> P: WorldP;
@@ -581,6 +582,9 @@ fn runways(pw: vec2f, fw: f32) -> RwyHit {
 
 struct FOut { @location(0) c: vec4f };
 
+const FLOOR_VIS: f32 = 0.2;
+const DL_SKY: f32 = 0.3;
+const FLOOR_FILL: f32 = 0.15;
 const CAN_C0 = vec3f(-0.19, 0.024, -0.185);
 const CAN_C1 = vec3f(0.376, 0.277, 0.159);
 const CAN_C2 = vec3f(0.251, 0.192, 0.058);
@@ -602,6 +606,15 @@ fn fs(i: VOut) -> FOut {
   let wi = winfo(i.world.xy);
   let wetKeep = max(select(0.0, 1.0, wi.t >= 1 && wi.t <= 6), saturate(wi.nhd * 3.0));
   var alb = deshadow(max(c.rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
+  // the photo already holds its own sun's slope shading, and the render lights the slope again: on mountain
+  // ground the light-dark across slopes came out squared (Boulder from above: brightness spread over 3 m twice the
+  // photo's, sunlit open slopes 20 % over it; 6B.0). Divide the capture sun's slope term out (sky share DL_SKY;
+  // canopy half as slope-bound as bare ground; capped where the photo's slope sat in its own shade)
+  if (P.capSun.w > 0.5) {
+    let ng = normalize(i.nrm);
+    let dl = clamp((P.capSun.z + DL_SKY) / (max(dot(ng, P.capSun.xyz), 0.0) + DL_SKY), 0.6, 1.8);
+    alb *= mix(dl, 1.0, 0.5 * saturate(mw.a * i.hasMat));
+  }
   let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
   let alb0 = alb;      // the photo before ground detail, crop rows and paint: the water's own colour (6.6)
   // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
@@ -685,17 +698,28 @@ fn fs(i: VOut) -> FOut {
   let wet = saturate(smoothstep(0.12, 0.45, wnear) * smoothstep(0.94, 0.975, normalize(i.nrm).z) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
-  let sh = shadowAt(i.world, n);
+  // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly
+  // in their shade, which texels of metres smear to grey (Boulder and pax from 1500 m: 6 points too few dark pixels
+  // in the forest, 6B.0). Same fade as the trees' CANOPY_VIS; FLOOR_VIS is the sun the floor keeps there
+  var tcx = 0u;
+  let dcs = dot(i.world - F.camPos, F.camFwd);
+  if (dcs > F.cascadeSplits.x) { tcx = 1u; }
+  let ftx = select(F.cascadeTexel[tcx], 100.0, dcs > F.cascadeSplits.y);
+  let sh = shadowAt(i.world, n) * mix(1.0, FLOOR_VIS, smoothstep(0.3, 2.0, ftx) * saturate(mw.a * i.hasMat));
   var land = shade(alb, n, V, i.world, rough, 0.03, sh);
   // shadowed ground also sees sunlit surroundings (facades across a street, crowns around a clearing), which
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
   // to the street photos (WORKPLAN 5B.4)
   land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
-  // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), half of it on the forest
-  // floor (under a canopy the surroundings are leaves, WORKPLAN 5B.6; but none at all left the ground between
-  // open ponderosa crowns at 0.12 of the stand's median brightness from above, the photo's at 0.4: 6B.0)
+  // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), off the forest floor
+  // (under a canopy the surroundings are leaves; WORKPLAN 5B.6)
   land += alb * (1.0 - sh) * dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5
-        * (1.0 - 0.5 * mw.a * i.hasMat);
+        * (1.0 - mw.a * i.hasMat);
+  // ... where the leaves pass and scatter sunlight down: shade under a canopy is lit green-yellow from above, not
+  // by blue sky alone (Boulder from above: the render's shade pixels B/G 1.2-1.5, the photo's 0.65-0.76; 6B.0)
+  // (only where the map resolves crowns: past that FLOOR_VIS stands for the floor's whole shade, fill included)
+  land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * FLOOR_FILL * saturate(mw.a * i.hasMat)
+        * (1.0 - smoothstep(0.3, 2.0, ftx)) * vec3f(0.95, 1.0, 0.7);
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one

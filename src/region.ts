@@ -30,7 +30,7 @@ export interface RegionManifest {
   height_offset: number;
   layers: { height: LayerSpec; colour: LayerSpec; mask?: LayerSpec; veg?: LayerSpec; buildings?: LayerSpec; roads?: LayerSpec };
   files_extra?: string[];
-  sources: { name: string; url?: string; licence?: string }[];
+  sources: { name: string; url?: string; licence?: string; flown?: string[] }[];
   sealed?: boolean;
 }
 

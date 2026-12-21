@@ -346,7 +346,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
         const c0 = Math.floor((t.x - x0) / CG), r0 = Math.floor((y1 - t.y) / CG);
         for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) for (const j of cells.get(c0 + dc + (r0 + dr) * cn) ?? []) {
           if (j === k) continue;
-          const o = found2[j], dx = t.x - o.x, dy = t.y - o.y, dd = Math.hypot(dx, dy), want = 0.85 * (t.r + o.r);
+          const o = found2[j], dx = t.x - o.x, dy = t.y - o.y, dd = Math.hypot(dx, dy), want = 1.0 * (t.r + o.r);
           if (dd >= want) continue;
           const push = (want - dd) * (o.split ? 0.5 : 1) * 0.5, ux = dd > 1e-3 ? dx / dd : Math.cos(k), uy = dd > 1e-3 ? dy / dd : Math.sin(k);
           mv[k][0] += ux * push; mv[k][1] += uy * push;

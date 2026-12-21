@@ -261,9 +261,17 @@ export class Aircraft implements Drawable {
     });
   }
 
+  viewDepth?: [number, number];
   prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
     const pose = this.pose;
+    this.viewDepth = undefined;
     if (!pose || !this.visible) return;
+    {
+      // the jet's bounding sphere (17 m long, 12 m span; vapour and the cockpit inside it) along the view
+      const c = ctx.cam.pos, f = ctx.cam.forward;
+      const d = (pose.pos[0] - c[0]) * f[0] + (pose.pos[1] - c[1]) * f[1] + (pose.pos[2] - c[2]) * f[2];
+      this.viewDepth = [d - 12, d + 12];
+    }
     this.time += 1 / 60;
     // body -> ENU (camera-relative)
     const [w, x, y, z] = pose.quat;

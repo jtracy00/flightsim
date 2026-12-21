@@ -8,6 +8,7 @@ export interface TreeVariant {
   leaf_lum_lin?: number; leaf_rgb_lin?: number[];
   crown_centre_m: number[]; crown_radii_m: number[]; lods: string[]; atlas: string; count: number;
   crown_transmittance?: number;   // share of sunlight through the foliage in the shadow pass (6B.0; needle crowns)
+  canopy_scatter?: number;        // multiple scattering inside the crown relative to the broadleaf default (1)
 }
 export interface Preset { pos: [number, number, number]; target: [number, number, number]; fov: number }
 export interface Meta {

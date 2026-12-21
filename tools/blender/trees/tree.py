@@ -406,6 +406,7 @@ def main():
                 "crown_centre_cm": [0.0, 0.0, cz * 100], "crown_radii_cm": [r * 100, r * 100, (h - t["cb"]) / 2 * 100],
                 "tris": 0, "lod_tris": [0, int(len(lods[0][3])), int(len(lods[1][3]))], "lods": files,
                 "crown_transmittance": SP.get("crown_transmittance", 0.0),
+                "canopy_scatter": SP.get("canopy_scatter", 1.0),
                 "leaves": len(t["sprays"])}
             print(f"{name}: {h:.1f} m, crown r {r:.1f} m, base {t['cb']:.1f} m, {len(t['sprays'])} sprays, "
                   f"tris LOD1 {len(lods[0][3])}, LOD2 {len(lods[1][3])}")

@@ -1042,7 +1042,8 @@
       0.0721,
       0.0227
     ],
-    "crown_transmittance": 0.4
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.2
   },
   "ponderosa_pine_forest_1": {
     "species": "ponderosa_pine",
@@ -1079,7 +1080,8 @@
       0.0721,
       0.0227
     ],
-    "crown_transmittance": 0.4
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.2
   },
   "ponderosa_pine_open_0": {
     "species": "ponderosa_pine",
@@ -1116,7 +1118,8 @@
       0.0721,
       0.0227
     ],
-    "crown_transmittance": 0.4
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.2
   },
   "ponderosa_pine_open_1": {
     "species": "ponderosa_pine",
@@ -1153,7 +1156,8 @@
       0.0721,
       0.0227
     ],
-    "crown_transmittance": 0.4
+    "crown_transmittance": 0.4,
+    "canopy_scatter": 0.2
   },
   "douglas_fir_forest_0": {
     "species": "douglas_fir",
@@ -1190,7 +1194,8 @@
       0.0459,
       0.0261
     ],
-    "crown_transmittance": 0.25
+    "crown_transmittance": 0.25,
+    "canopy_scatter": 0.2
   },
   "douglas_fir_forest_1": {
     "species": "douglas_fir",
@@ -1227,7 +1232,8 @@
       0.0459,
       0.0261
     ],
-    "crown_transmittance": 0.25
+    "crown_transmittance": 0.25,
+    "canopy_scatter": 0.2
   },
   "douglas_fir_open_0": {
     "species": "douglas_fir",
@@ -1264,7 +1270,8 @@
       0.0459,
       0.0261
     ],
-    "crown_transmittance": 0.25
+    "crown_transmittance": 0.25,
+    "canopy_scatter": 0.2
   },
   "douglas_fir_open_1": {
     "species": "douglas_fir",
@@ -1301,6 +1308,7 @@
       0.0459,
       0.0261
     ],
-    "crown_transmittance": 0.25
+    "crown_transmittance": 0.25,
+    "canopy_scatter": 0.2
   }
 }
