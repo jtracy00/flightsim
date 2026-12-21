@@ -44,9 +44,10 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 **Where we are (2026-12-21)**
 - Phase 6B is organised by vegetation class (LANDFIRE EVT palettes), see its header. 6B.0 (western conifers) is
   done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without aerial
-  perspective, since NAIP has none?). 6B.3 (desert) is in progress: the Sonoran dev site luke_dev passes; next are
-  R6 Fallon (Great Basin: dev site, sagebrush species), desert ground materials at eye level, then the full R4 and
-  R6 builds to confirm. 6B.2 urban and 6B.4 mountain / wetland not started. Nothing from 6B is pushed yet.
+  perspective, since NAIP has none?). 6B.3 (desert) is in progress: the Sonoran dev site luke_dev passes (dry_*
+  top-down + colour at 400 / 1500 m); Great Basin species and palette are built; fallon_dev is half built, blocked
+  on the USGS TNM API (see 6B.3 "Not done"). Then desert ground materials at eye level, then the full R4 and R6
+  builds to confirm. 6B.2 urban and 6B.4 mountain / wetland not started. Nothing from 6B is pushed yet.
 - Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
   the 6B.0 ones are PD/CC0 only. Decide whether to replace the older ones (PD/CC0-only rule).
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
@@ -1882,8 +1883,10 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
     mesquite passed as roofs (200-600 per lidar tile in open desert, now 5-36).
   - Species (Blender, USFS FEIS forms, PD photos in reference/trees/photos): creosote, foothill palo verde (green
     bark), velvet mesquite. `desert_scrub` draws low growth as creosote and lidar trees as palo verde / mesquite.
-    Other dry palettes still use the eastern shrub rules (Mojave, Great Basin sagebrush, Chihuahuan, chaparral need
-    their own species: next).
+    Great Basin: `sagebrush` (big sagebrush, junipers as its trees) and a new `salt_desert` palette (LANDFIRE salt
+    desert, greasewood flats, shadscale; greasewood), appended last so stored palette indices hold. Mojave,
+    Chihuahuan and chaparral still use the eastern shrub rules. tree.py: forked limbs end at min(3 cm, 0.4 x base);
+    shrub limbs had widened upward to a fixed 3 cm tip (creosote rebuilt; luke_dev scores unchanged).
   - Colour: dry plants take the photo's colour under them (1.25 m tiles, decoded unpremultiplied: the alpha is the
     water mask) through the shader's leaf model, leaf albedo capped at 0.18 (dry-season creosote / bursage, USGS
     spectral library range 0.1-0.2); uncapped they were cream-white from the side.
@@ -1907,7 +1910,12 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
     3/4 of the subdivision). Next idea: roof planarity at 0.5 m (a plane fit's residual), for every class.
   - Reference photos for the Great Basin (reference/trees/photos, PD/CC0, ledger): big sagebrush 12, greasewood 8,
     Carson Sink aerials 8; none yet for shadscale or rabbitbrush. Specs added: `fallon_dev` (D3, 39.395 N
-    118.655 W, Lahontan playas ecoregion; NAIP 0.6 m, 2020 lidar 5.2 pts/m2) and `fallon` (R6). Neither built.
+    118.655 W, Lahontan playas ecoregion; NAIP 0.6 m, 2020 lidar 5.2 pts/m2) and `fallon` (R6).
+  - fallon_dev is half built (imagery and terrain; 2026-12-21 the USGS TNM products API returned 504 for every
+    lidar and 1 m DEM query, so the plan recorded no lidar and the build was stopped). Redo from the plan when
+    tnmaccess.nationalmap.gov answers: `region.py build fallon_dev --stages plan,fetch_elevation,...,finalize
+    --force plan` with every stage but `features` (cache/fallon_dev, 752 MB, is reused), then
+    `FEATURES_ONLY=shrubs` features, then the dry_* sheet. Check LANDFIRE shares (salt_desert vs sagebrush) first.
 ### 6B.4 Mountain, snow and wetland
 - **Do**: talus, cliffs and alpine meadow by slope and elevation; a snow line (season-aware, with 7.2);
   marsh grass, cypress and tidal flats for R8.
