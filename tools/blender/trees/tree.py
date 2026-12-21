@@ -92,7 +92,9 @@ def grow(form, rng):
             ang = math.radians(rng.uniform(*fork["angle_deg"]))
             d = np.array([math.sin(ang) * math.cos(phi), math.sin(ang) * math.sin(phi), math.cos(ang)])
             ln = min((H - hf) * rng.uniform(0.6, 0.8) / max(math.cos(ang), 0.35), 0.6 * R / max(math.sin(ang), 0.2))
-            scaff.append(Branch(grow_path(rng, top, d, ln, 10, 0.35, 0.12), rt * rng.uniform(0.5, 0.65), 0.03, 0))
+            r0 = rt * rng.uniform(0.5, 0.65)
+            # tip 3 cm for trees; on shrubs (cm-thick stems) a fixed 3 cm tip made the limbs widen upward
+            scaff.append(Branch(grow_path(rng, top, d, ln, 10, 0.35, 0.12), r0, min(0.03, 0.4 * r0), 0))
         trunks = scaff
     else:
         trunk = Branch(grow_path(rng, np.zeros(3), d0, H * 0.98, 16, 0.0, F["sweep"]), rt * 1.25, 0.02, 0)

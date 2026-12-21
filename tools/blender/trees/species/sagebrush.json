@@ -1,0 +1,94 @@
+{
+ "name": "sagebrush",
+ "latin": "Artemisia tridentata",
+ "kind": "evergreen",
+ "atlas": "shrub_sagebrush",
+ "silvics": "USDA Forest Service Fire Effects Information System (Tirmenstein 1999, public domain): evergreen aromatic shrub, Wyoming big sagebrush 0.4-1 m and basin big sagebrush to 2 m on deep valley soils; one short, gnarled main stem with shreddy grey bark forks near the ground into several crooked branches; crown dense, rounded to irregular, foliage on the outer half; small wedge-shaped, three-toothed leaves with silvery hairs, grey-green. Stands 5-30 % cover, plants 1-3 m apart. Checked against the PD/CC0 photos in reference/trees/photos/big_sagebrush (ledger.json).",
+ "leaves": {
+  "source": "LeafSet016",
+  "kind": "leaf",
+  "size_m": [
+   0.018,
+   0.028
+  ],
+  "target_srgb": [
+   128,
+   138,
+   116
+  ],
+  "recolour_srgb": [
+   128,
+   138,
+   116
+  ]
+ },
+ "bark": {
+  "source": "Bark007",
+  "grey": 0.85,
+  "gain": 0.5
+ },
+ "spray": {
+  "kind": "oak",
+  "length_m": 0.22
+ },
+ "spray_scale": 2.0,
+ "tip_sprays": [
+  3,
+  5
+ ],
+ "flare": 0.0,
+ "crown_transmittance": 0.3,
+ "canopy_scatter": 0.3,
+ "forms": {
+  "shrub": {
+   "sim_forms": [
+    "sagebrush"
+   ],
+   "kind": "shrub",
+   "height_m": [
+    0.8,
+    1.2
+   ],
+   "crown_base": 0.06,
+   "radius_m": [
+    0.6,
+    0.9
+   ],
+   "widest_at": 0.45,
+   "blunt": 0.65,
+   "dbh_m": 0.045,
+   "lean_deg": 6,
+   "sweep": 0.2,
+   "fork": {
+    "at": 0.06,
+    "limbs": [
+     4,
+     7
+    ],
+    "angle_deg": [
+     25,
+     55
+    ]
+   },
+   "l1": {
+    "count": 34,
+    "angle_deg": [
+     60,
+     40
+    ],
+    "curve_up": 0.35,
+    "wobble": 0.55,
+    "radius_frac": 0.55
+   },
+   "l2": {
+    "per_m": 8.0,
+    "angle_deg": 50,
+    "len_frac": 0.45,
+    "wobble": 0.5
+   },
+   "l3": null,
+   "spray_every_m": 0.06,
+   "spray_from": 0.1
+  }
+ }
+}

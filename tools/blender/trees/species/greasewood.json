@@ -1,0 +1,94 @@
+{
+ "name": "greasewood",
+ "latin": "Sarcobatus vermiculatus",
+ "kind": "evergreen",
+ "atlas": "shrub_greasewood",
+ "silvics": "USDA Forest Service Fire Effects Information System (Anderson 2004, public domain): deciduous shrub 0.5-2.5 m of alkaline flats and playa edges with shallow groundwater, often in near-pure stands; erect, rigid, much-branched and spiny, the stems white-grey; fleshy linear leaves 1-4 cm, bright yellow-green, on the upper, outer twigs; crowns rounded to upright, often on low mounds of wind-blown soil. Checked against the PD/CC0 photos in reference/trees/photos/greasewood (ledger.json).",
+ "leaves": {
+  "source": "LeafSet016",
+  "kind": "leaf",
+  "size_m": [
+   0.02,
+   0.035
+  ],
+  "target_srgb": [
+   104,
+   128,
+   58
+  ],
+  "recolour_srgb": [
+   104,
+   128,
+   58
+  ]
+ },
+ "bark": {
+  "source": "Bark007",
+  "grey": 0.95,
+  "gain": 0.62
+ },
+ "spray": {
+  "kind": "oak",
+  "length_m": 0.26
+ },
+ "spray_scale": 2.0,
+ "tip_sprays": [
+  3,
+  5
+ ],
+ "flare": 0.0,
+ "crown_transmittance": 0.45,
+ "canopy_scatter": 0.3,
+ "forms": {
+  "shrub": {
+   "sim_forms": [
+    "greasewood"
+   ],
+   "kind": "shrub",
+   "height_m": [
+    1.0,
+    1.7
+   ],
+   "crown_base": 0.05,
+   "radius_m": [
+    0.6,
+    0.95
+   ],
+   "widest_at": 0.55,
+   "blunt": 0.55,
+   "dbh_m": 0.03,
+   "lean_deg": 3,
+   "sweep": 0.1,
+   "fork": {
+    "at": 0.03,
+    "limbs": [
+     6,
+     10
+    ],
+    "angle_deg": [
+     8,
+     28
+    ]
+   },
+   "l1": {
+    "count": 30,
+    "angle_deg": [
+     50,
+     30
+    ],
+    "curve_up": 0.45,
+    "wobble": 0.3,
+    "radius_frac": 0.5
+   },
+   "l2": {
+    "per_m": 7.0,
+    "angle_deg": 45,
+    "len_frac": 0.4,
+    "wobble": 0.3
+   },
+   "l3": null,
+   "spray_every_m": 0.08,
+   "spray_from": 0.08
+  }
+ }
+}

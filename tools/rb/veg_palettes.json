@@ -5,7 +5,7 @@
   "palettes: weights per sim form for the cell's needle-leaf trees ('conifer'); 'note' says what is a stand-in until its species is modelled.",
   "fallback: a form the tree library doesn't have yet is drawn as the first form in its chain that it does have (sim, src/scatter_worker.ts).",
   "Source: LANDFIRE LF2024 EVT attribute table (public domain, USGS / USDA Forest Service).",
-  "shrub / tree (6B.3): dry-land palettes draw the lidar's low growth as the 'shrub' forms and its trees as the 'tree' forms (sim form names, weights); forms the library lacks fall back to the eastern rules. Only desert_scrub has them so far (Sonoran species; Mojave, Great Basin, Chihuahuan, sagebrush and chaparral need their own)"
+  "shrub / tree (6B.3): dry-land palettes draw the lidar's low growth as the 'shrub' forms and its trees as the 'tree' forms (sim form names, weights); forms the library lacks fall back to the eastern rules. desert_scrub (Sonoran: creosote, palo verde, mesquite), sagebrush and salt_desert (Great Basin) have them; Mojave, Chihuahuan and chaparral need their own"
  ],
  "fallback": {
   "ponderosa": ["pine"],
@@ -33,13 +33,14 @@
   "north_conifer": {"conifer": {"spruce": 0.5, "fir": 0.2, "pine": 0.3}, "note": "boreal / northern: spruce, balsam fir, red and white pine, hemlock"},
   "cypress": {"conifer": {"cypress": 1.0}, "note": "bald cypress and tupelo swamp (stand-in: Douglas fir cone)"},
   "desert_scrub": {"conifer": {"juniper": 1.0}, "note": "creosote, bursage, saltbush on the flats; palo verde and mesquite in washes and on bajadas (6B.3). Shrubs and trees from the lidar (tools/tree_detect.py DRY_PALETTES)", "shrub": {"creosote": 1.0}, "tree": {"paloverde": 0.6, "mesquite": 0.4}},
-  "sagebrush": {"conifer": {"juniper": 1.0}, "note": "big and low sagebrush steppe; shrubs only (6B.3)"},
+  "sagebrush": {"conifer": {"juniper": 1.0}, "note": "big, low and black sagebrush steppe (6B.3): mounded grey shrubs 0.5-1.5 m", "shrub": {"sagebrush": 1.0}, "tree": {"juniper": 1.0}},
   "chaparral": {"conifer": {"juniper": 1.0}, "note": "chaparral, scrub oak, mountain mahogany (6B.3)"},
   "grassland": {"conifer": {"juniper": 1.0}, "note": "prairie and meadow"},
   "alpine": {"conifer": {"spruce": 1.0}, "note": "alpine tundra, fell-field, barrens (6B.4)"},
   "marsh": {"conifer": {"cypress": 1.0}, "note": "tidal and freshwater marsh, wet meadow (6B.4)"},
   "sparse": {"conifer": {"juniper": 1.0}, "note": "sparse vegetation, rock, sand (6B.3 / 6B.4)"},
-  "snow": {"conifer": {"spruce": 1.0}, "note": "snow and ice"}
+  "snow": {"conifer": {"spruce": 1.0}, "note": "snow and ice"},
+  "salt_desert": {"conifer": {"juniper": 1.0}, "note": "Great Basin and Mojave salt desert (6B.3): greasewood flats, shadscale and saltbush on alkaline basins and playa edges", "shrub": {"greasewood": 1.0}}
  },
  "rules": [
   {"match": "^Snow-Ice$", "palette": "snow"},
@@ -56,7 +57,8 @@
   {"match": "Cypress|Atlantic Swamp|Mangrove|Pocosin", "palette": "cypress"},
   {"match": "Tidal Marsh|Freshwater Marsh|Atlantic Coastal Marsh|Inland Marshes|Wet Meadow|Depressional Wetland|Shrub and Herbaceous", "palette": "marsh"},
   {"match": "Alpine|Tundra|Fell-field", "palette": "alpine"},
-  {"match": "Creosote|Desert Scrub|Salt Desert|Blackbrush|Greasewood|Succulent|Mesquite", "palette": "desert_scrub"},
+  {"match": "Salt Desert|Greasewood|Shadscale|Saltbush|Winterfat", "palette": "salt_desert"},
+  {"match": "Creosote|Desert Scrub|Blackbrush|Succulent|Mesquite", "palette": "desert_scrub"},
   {"match": "Sagebrush", "palette": "sagebrush"},
   {"match": "Chaparral|Mountain Mahogany|Juniper-Oak|Pacific Coastal Scrub|Bigtooth Maple|Western Oak", "palette": "chaparral"},
   {"match": "Prairie|Grassland|Steppe|Meadow|Glades and Barrens|Dunes", "palette": "grassland"},

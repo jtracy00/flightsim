@@ -338,7 +338,7 @@ def veg_grid(slug: str, i: int, j: int) -> np.ndarray | None:
 # photo's material mask calls olive-brown desert shrubs bare ground, so there the lidar alone decides (luke_dev: the
 # CHM has ~200 shrubs a hectare, 0.9 m tall and ~4 m2 at the median; the mask kept 30 plants in 300 ha). Shrubs there
 # are discrete plants on bare soil, so each one is recorded (not one per 3 m cell of continuous low growth).
-DRY_PALETTES = ("desert_scrub", "sagebrush", "chaparral", "sparse")
+DRY_PALETTES = ("desert_scrub", "sagebrush", "chaparral", "sparse", "salt_desert")
 DRY_SHRUB_H = (0.4, 3.0)                         # m: below the tree detector's 3 m tops
 DRY_MIN_A = 1.0                                  # m2 after an opening that drops fences and kerbs (lines <= 1 m wide)
 DRY_ONE_A = 16.0                                 # m2: a larger blob is a thicket, one shrub per 3 m cell of it

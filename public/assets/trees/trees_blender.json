@@ -1311,68 +1311,6 @@
     "crown_transmittance": 0.25,
     "canopy_scatter": 0.2
   },
-  "creosote_shrub_0": {
-    "species": "creosote",
-    "kind": "shrub",
-    "form": "creosote",
-    "height_m": 2.559015989303589,
-    "crown_radius_m": 1.5311247110366821,
-    "atlas": "shrub_creosote",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      132.62073755399086
-    ],
-    "crown_radii_cm": [
-      153.1124711036682,
-      153.1124711036682,
-      123.28086137636802
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      5608,
-      1258
-    ],
-    "lods": [
-      "creosote_shrub_0_lod1.glb",
-      "creosote_shrub_0_lod2.glb"
-    ],
-    "crown_transmittance": 0.45,
-    "canopy_scatter": 0.3,
-    "leaves": 374
-  },
-  "creosote_shrub_1": {
-    "species": "creosote",
-    "kind": "shrub",
-    "form": "creosote",
-    "height_m": 2.4023420810699463,
-    "crown_radius_m": 1.335105538368225,
-    "atlas": "shrub_creosote",
-    "crown_centre_cm": [
-      0.0,
-      0.0,
-      125.01032561583074
-    ],
-    "crown_radii_cm": [
-      133.5105538368225,
-      133.5105538368225,
-      115.22388249116389
-    ],
-    "tris": 0,
-    "lod_tris": [
-      0,
-      5510,
-      1244
-    ],
-    "lods": [
-      "creosote_shrub_1_lod1.glb",
-      "creosote_shrub_1_lod2.glb"
-    ],
-    "crown_transmittance": 0.45,
-    "canopy_scatter": 0.3,
-    "leaves": 271
-  },
   "mesquite_open_0": {
     "species": "mesquite",
     "kind": "deciduous_open",
@@ -1496,5 +1434,191 @@
     "crown_transmittance": 0.55,
     "canopy_scatter": 0.3,
     "leaves": 427
+  },
+  "greasewood_shrub_0": {
+    "species": "greasewood",
+    "kind": "shrub",
+    "form": "greasewood",
+    "height_m": 2.3340983390808105,
+    "crown_radius_m": 1.046523094177246,
+    "atlas": "shrub_greasewood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      119.99100162297978
+    ],
+    "crown_radii_cm": [
+      104.65230941772461,
+      104.65230941772461,
+      113.41883228510127
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      4780,
+      1022
+    ],
+    "lods": [
+      "greasewood_shrub_0_lod1.glb",
+      "greasewood_shrub_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 185
+  },
+  "greasewood_shrub_1": {
+    "species": "greasewood",
+    "kind": "shrub",
+    "form": "greasewood",
+    "height_m": 2.873690366744995,
+    "crown_radius_m": 1.187221646308899,
+    "atlas": "shrub_greasewood",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      147.26294813008468
+    ],
+    "crown_radii_cm": [
+      118.72216463088989,
+      118.72216463088989,
+      140.10608854441483
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      7394,
+      1552
+    ],
+    "lods": [
+      "greasewood_shrub_1_lod1.glb",
+      "greasewood_shrub_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 502
+  },
+  "sagebrush_shrub_0": {
+    "species": "sagebrush",
+    "kind": "shrub",
+    "form": "sagebrush",
+    "height_m": 1.5288238525390625,
+    "crown_radius_m": 1.1147475242614746,
+    "atlas": "shrub_sagebrush",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      79.49444516146414
+    ],
+    "crown_radii_cm": [
+      111.47475242614746,
+      111.47475242614746,
+      73.38794009244211
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      4598,
+      984
+    ],
+    "lods": [
+      "sagebrush_shrub_0_lod1.glb",
+      "sagebrush_shrub_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.3,
+    "canopy_scatter": 0.3,
+    "leaves": 166
+  },
+  "sagebrush_shrub_1": {
+    "species": "sagebrush",
+    "kind": "shrub",
+    "form": "sagebrush",
+    "height_m": 1.868595004081726,
+    "crown_radius_m": 1.1604890823364258,
+    "atlas": "shrub_sagebrush",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      95.95025928574489
+    ],
+    "crown_radii_cm": [
+      116.04890823364258,
+      116.04890823364258,
+      90.90924112242772
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      7368,
+      1528
+    ],
+    "lods": [
+      "sagebrush_shrub_1_lod1.glb",
+      "sagebrush_shrub_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.3,
+    "canopy_scatter": 0.3,
+    "leaves": 741
+  },
+  "creosote_shrub_0": {
+    "species": "creosote",
+    "kind": "shrub",
+    "form": "creosote",
+    "height_m": 2.612900972366333,
+    "crown_radius_m": 1.4283866882324219,
+    "atlas": "shrub_creosote",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      135.31498670712807
+    ],
+    "crown_radii_cm": [
+      142.8386688232422,
+      142.8386688232422,
+      125.97511052950523
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      5758,
+      1268
+    ],
+    "lods": [
+      "creosote_shrub_0_lod1.glb",
+      "creosote_shrub_0_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 404
+  },
+  "creosote_shrub_1": {
+    "species": "creosote",
+    "kind": "shrub",
+    "form": "creosote",
+    "height_m": 2.2830288410186768,
+    "crown_radius_m": 1.3414421081542969,
+    "atlas": "shrub_creosote",
+    "crown_centre_cm": [
+      0.0,
+      0.0,
+      119.04466361326726
+    ],
+    "crown_radii_cm": [
+      134.1442108154297,
+      134.1442108154297,
+      109.25822048860041
+    ],
+    "tris": 0,
+    "lod_tris": [
+      0,
+      5332,
+      1176
+    ],
+    "lods": [
+      "creosote_shrub_1_lod1.glb",
+      "creosote_shrub_1_lod2.glb"
+    ],
+    "crown_transmittance": 0.45,
+    "canopy_scatter": 0.3,
+    "leaves": 263
   }
 }
