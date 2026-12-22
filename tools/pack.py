@@ -188,19 +188,45 @@ def water_types(d: Path, half_unit: tuple, n: int) -> np.ndarray | None:
     return np.where(ok, t[np.clip(r, 0, len(t) - 1)][:, np.clip(c, 0, len(t) - 1)], 1)     # outside the square: as the photo says
 
 
+_WN: dict = {}
+
+
+def open_water(d: Path, x0: float, y1: float, p: float, n: int) -> np.ndarray | None:
+    """0..1 on an n px unit: mapped open water (NHD), one raster pixel in from its shore. The runtime draws water
+    there whatever the photo shows (world.wgsl wmask), so sun glint and waves in the photo are never seen: on pax a
+    strip of glint over the bay took a third of the photo's bytes."""
+    from scipy import ndimage
+    if d not in _WN:
+        m = json.loads((d / "manifest.json").read_text()).get("water_info") or {}
+        f = d / (m.get("nhd_file") or "-")
+        _WN[d] = (ndimage.minimum_filter(np.asarray(Image.open(f).convert("L")), 5), m["half_m"], m["nhd_px_m"]) if f.exists() else None
+    if _WN[d] is None:
+        return None
+    t, half, px = _WN[d]
+    at = (np.arange(n) - A + 0.5) * p
+    c, r = (x0 + at + half) / px - 0.5, (half - (y1 - at)) / px - 0.5
+    if r[-1] < 0 or c[-1] < 0 or r[0] > len(t) or c[0] > len(t):
+        return None
+    w = ndimage.map_coordinates(t, np.meshgrid(r, c, indexing="ij"), order=1, mode="constant", output=np.float32) / 255
+    return np.clip((w - 0.9) * 10, 0, 1)
+
+
 def job_colour(a) -> tuple[str, bytes]:
     d, L, I, J, keys, q, root = a
     d = Path(d)
     x = unit(d, "c", L, I, J, keys)
     S = root / 2 ** (L - 2)
     roof = roof_weight(d, root, L, I, J) if L >= 11 else None
-    if x[..., 3].max() > 0:
+    ow = open_water(d, -root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024, U) if L >= 9 else None
+    if x[..., 3].max() > 0 or ow is not None and ow.max() > 0:
         al = x[..., 3].astype(np.float32)
         t = water_types(d, (-root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024), U) if L >= 9 else None
         if t is not None:
             al[t == 7] = 0                                 # dark pavement and shade the photo took for water
         if roof is not None:
             al *= 1 - roof
+        if ow is not None:
+            al = np.maximum(al, ow * 255)                  # glint speckles the photo's own water mask: solid there
         x = x.copy()
         x[..., 3] = al.astype(np.uint8)
         # the runtime shades water itself and takes only a tint from the photo: no bits for waves and glint there. The
@@ -208,6 +234,8 @@ def job_colour(a) -> tuple[str, bytes]:
         w = np.clip((al / 255 - 0.5) * 4, 0, 1)
         if t is not None:
             w *= (t > 0) & (t < 7)
+        if ow is not None:
+            w = np.maximum(w, ow)
         x = smooth_hidden(x, w, 12)
     if L >= 12:
         w = canopy_weight(d, I, J, U) if L == 13 else None
@@ -223,8 +251,14 @@ def job_colour(a) -> tuple[str, bytes]:
 
 
 def job_mask(a) -> tuple[str, bytes]:
-    d, L, I, J, keys = a
-    return f"m{L}/{I}_{J}", avif(unit(Path(d), "m", L, I, J, keys), Q_MASK, "4:4:4")
+    d, L, I, J, keys, root = a
+    d = Path(d)
+    x = unit(d, "m", L, I, J, keys)
+    S = root / 2 ** (L - 2)
+    ow = open_water(d, -root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024, U) if L >= 9 else None
+    if ow is not None:                                     # glint on the bay read as asphalt and a quarter forest
+        x = (x * (1 - ow[..., None]) + 0.5).astype(np.uint8)
+    return f"m{L}/{I}_{J}", avif(x, Q_MASK, "4:4:4")
 
 
 def units(tiles) -> dict:
@@ -291,7 +325,7 @@ def pack(slug: str, q13: int | None = None, jobs: int = 6, out: Path | None = No
                 keep = tiles[L] - drop.get(L, set())
                 for (I, J), ks in sorted(units(keep).items()):
                     ks = {k for k in tiles[L] if k in ks} if L not in drop else ks
-                    todo.append((str(d), L, I, J, frozenset(ks), qs.get(L, Q_FAR), root) if folder == "c" else (str(d), L, I, J, frozenset(ks)))
+                    todo.append((str(d), L, I, J, frozenset(ks), qs.get(L, Q_FAR), root) if folder == "c" else (str(d), L, I, J, frozenset(ks), root))
                 done_paths |= {f"{folder}/{L}/{k}{lay[name]['ext']}" for k in tiles[L]}
             for key, data in ex.map(job, todo, chunksize=2):
                 add(key, data)
