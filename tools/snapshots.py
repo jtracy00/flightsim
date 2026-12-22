@@ -1,10 +1,12 @@
 """Snapshot gallery: a small, current set of pictures of every region, alone and with the jet.
 
     tools/.venv/bin/python -I tools/snapshots.py clean     # wipe renders/snapshots/ before a fresh round
-    (then in the sim, per region: sim.snapshots() on the plain page, and again on ?fly=approach for the jet)
+    (then in the sim, per region: sim.snapshots() on the plain page, and again on ?fly=approach for the jet;
+     add &cpages=896 so the imagery cache holds the whole view, and &shots=buildings for the nyc terrain.
+     Each result says loaded: true/false; retake any false)
     tools/.venv/bin/python -I tools/snapshots.py index     # renders/snapshots/index.html + one contact sheet per region
 
-renders/ is git-ignored: the gallery lives on this machine only. It is regenerated every work round, so it
+renders/ is git-ignored except this gallery, which is committed. It is regenerated every work round, so it
 always shows the current state, never a mix of old and new.
 """
 from __future__ import annotations

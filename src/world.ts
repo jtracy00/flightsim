@@ -27,7 +27,11 @@ const MAX_INST = 6000;
 const INST_FLOATS = 24;
 const FADE_S = 0.6;
 const H_LAYERS = 320;
-const C_LAYERS = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
+const C_LAYERS_DEFAULT = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
+/** ?cpages=N: a bigger colour cache. Views narrower than 75 deg (the snapshots' 50-55) need more than 512 pages at full
+ *  detail; past the cache the detail distance shrinks to what fits (World.fitCache). The gallery is taken with 896
+ *  (~630 MB). Not the default: 1600 pages drove an 8 GB Mac into swap (about 1 frame a second). */
+const C_LAYERS = Math.min(2048, Math.max(256, Number(new URLSearchParams((globalThis as { location?: Location }).location?.search ?? "").get("cpages")) || C_LAYERS_DEFAULT));
 const HN = 259, CN = 258;
 const PIN_LEVELS = 2;         // levels 0..2 are loaded up front and never evicted
 const EARTH_R = 6371000;
@@ -48,6 +52,12 @@ class PageCache {
     const l = this.pages.get(victim)!.layer;
     this.pages.delete(victim);
     return l;
+  }
+  /** pages a new tile could go into now: free, or not used by the last frame */
+  room(frame: number) {
+    let n = this.free.length;
+    for (const p of this.pages.values()) if (!p.pinned && p.used < frame - 1) n++;
+    return n - this.pending.size;
   }
 }
 
@@ -107,9 +117,20 @@ export class World {
    *  a texel near one pixel at that field of view, so a 40 deg nadir shot from 1500 m drew the 0.6 m imagery at
    *  1.2 m texels blended with the 2.4 m parent level, and the forest went to 3-4 m mush (6B.0, Boulder) */
   private zoom = 1;
+  /** colour pages the drawn patches want at full detail this frame (their own and their parents') */
+  private demand = new Set<string>();
+  /** detail-distance factor (quarter-octave steps, <= 1) that keeps `demand` inside the colour cache. Without it a view
+   *  that wanted more pages than there are fetched the same tiles over and over, and random patches stayed coarse */
+  private fit = 1;
+  private fitCache() {
+    const cap = C_LAYERS - 24;                           // the pinned levels and a little slack for tiles on their way
+    if (this.demand.size > cap && this.fit > 0.36) this.fit *= 2 ** -0.25;
+    else if (this.fit < 1 && this.demand.size * 1.55 < cap) this.fit = Math.min(1, this.fit * 2 ** 0.25);   // a step back up costs at most x1.41
+    this.demand.clear();
+  }
   private setZoom(fovY: number) {
     const z = Math.min(4, Math.max(1, Math.tan((75 * Math.PI) / 360) / Math.tan(fovY / 2)));
-    const zq = 2 ** (Math.round(Math.log2(z) * 4) / 4);   // quarter-octave steps: the morph uniforms rarely change
+    const zq = 2 ** (Math.round(Math.log2(z) * 4) / 4) * this.fit;   // quarter-octave steps: the morph uniforms rarely change
     if (zq === this.zoom) return;
     this.zoom = zq;
     const m = new Float32Array(16 * 4);
@@ -428,9 +449,11 @@ export class World {
   private pump() {
     if (this.inflight >= MAX_INFLIGHT || !this.wants.size) return;
     const list = [...this.wants].sort((a, b) => a[1] - b[1]);
+    const room = { h: this.h.room(this.frame), c: this.c.room(this.frame) };
     for (const [w] of list) {
       if (this.inflight >= MAX_INFLIGHT) break;
       const kind = w[0] as "h" | "c";
+      if (room[kind]-- <= 0) continue;                   // nowhere to put it: fetching would only throw it away
       void this.fetchTile(kind, w.slice(2));
     }
   }
@@ -522,6 +545,7 @@ export class World {
     const planes = frustumPlanes(ctx.viewProj);
     const R = this.meta.root, H = R / 2;
     let full: number[] = [], quad: number[] = [];
+    this.fitCache();
     this.setZoom(ctx.cam.fovY);
     const zr = this.zoom;
 
@@ -635,6 +659,12 @@ export class World {
       // imagery at the patch's own level (a level-L colour tile covers exactly a level-L node): with the CDLOD
       // ranges that keeps a texel near one pixel (WORKPLAN 3.1); one level coarser drew 2.5 m texels at 400 m
       const cA = this.resolve("c", Math.min(L, CMAX), cx, cy, dist) ?? this.fallbackC;
+      {
+        let l = Math.min(L, CMAX);
+        while (l > 0 && !this.available("colour", l, ...this.tileOf(l, cx, cy))) l--;
+        this.demand.add(key(l, ...this.tileOf(l, cx, cy)));
+        if (l === L && l > 0) this.demand.add(key(l - 1, ...this.tileOf(l - 1, cx, cy)));
+      }
       // texels per pixel at the patch's nearest point (WORKPLAN 3.1 debug stat): want and resident
       const dx = Math.max(x0 - cam[0], 0, cam[0] - x0 - area), dy = Math.max(y0 - cam[1], 0, cam[1] - y0 - area);
       const dn = Math.max(1, Math.hypot(dx, dy, cam[2] - (this.heightAt(cx, cy) || 0)));
@@ -682,7 +712,7 @@ export class World {
 
   get stats() {
     return { nodes: this.nFull + this.nQuad, tris: (this.nFull * GRID * GRID + this.nQuad * GRID * GRID / 4) * 2,
-      hPages: this.h.pages.size, cPages: this.c.pages.size, inflight: this.inflight, queued: this.wants.size, loaded: this.loaded, stalls: this.stalls, texelsPerPx: this.texelsPerPx };
+      hPages: this.h.pages.size, cPages: this.c.pages.size, cDemand: this.demand.size, detailFit: +this.fit.toFixed(2), inflight: this.inflight, queued: this.wants.size, loaded: this.loaded, stalls: this.stalls, texelsPerPx: this.texelsPerPx };
   }
 
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {

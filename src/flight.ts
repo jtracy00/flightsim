@@ -294,6 +294,8 @@ export async function setupFlight(renderer: Renderer, cam: Camera, canvas: HTMLC
     jet, ac, hud, pit, audio,
     /** condensation knob 0..1 (vapor effects) */
     get humidity() { return humidity; }, set humidity(v: number) { humidity = v; },
+    /** hold the jet where it is (P key); captures pause it while the scenery streams in */
+    get paused() { return paused; }, set paused(v: boolean) { paused = v; },
     /** look-dev: surface positions forced over the simulated ones (e.g. { gear: 0.5, hook: 1 }) */
     override: undefined as Partial<typeof jet.surf> | undefined,
     /** cockpit head look (radians), e.g. setLook(0, -0.5) to look down at the panel */

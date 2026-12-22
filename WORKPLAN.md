@@ -31,6 +31,7 @@ against photos like the trees.
 11. Fast builds: a region in minutes (closed 2026-12-19 with deferrals; numbered 11 to keep 6-10 as they are)
 6. Cultural features up close (roads, buildings, water, fields, power lines, towers, fences, cars)
 6B. More biomes: urban, desert, mountain, wetland (added 2026-12-18)
+12. Review of everything so far: frame rate, storage, build speed (added 2026-12-21; next up)
 7. Acceptance across biomes and conditions
 8. Packaging and machine-to-machine
 9. Visuals/physics split (design now, build later)
@@ -45,8 +46,8 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Phase 6B is organised by vegetation class (LANDFIRE EVT palettes), see its header. 6B.0 (western conifers) is
   done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without aerial
   perspective, since NAIP has none?). 6B.3 (desert) is in progress: the Sonoran dev site luke_dev passes (dry_*
-  top-down + colour at 400 / 1500 m); Great Basin species and palette are built; fallon_dev is half built, blocked
-  on the USGS TNM API (see 6B.3 "Not done"). Then desert ground materials at eye level, then the full R4 and R6
+  top-down + colour at 400 / 1500 m); Great Basin species and palette are built; fallon_dev is built but fails (almost
+  no shrubs from its sparse lidar; see 6B.3 "Not done"). Then desert ground materials at eye level, then the full R4 and R6
   builds to confirm. 6B.2 urban and 6B.4 mountain / wetland not started. Nothing from 6B is pushed yet.
 - Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
   the 6B.0 ones are PD/CC0 only. Decide whether to replace the older ones (PD/CC0-only rule).
@@ -55,8 +56,15 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
 - Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
-  and again with `&fly=approach`, then `tools/snapshots.py index`. Keep `renders/` to the gallery and pending A/B
-  folders; test renders go to the scratchpad.
+  and again with `&fly=approach`, both with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
+  (rest of `renders/` ignored). Captures now hold the jet still and wait until everything has loaded.
+- Imagery cache (fixed 2026-12-21): a view that wants more colour pages than the cache holds (512) used to fetch and
+  drop the same tiles for ever. The detail distance now shrinks to what fits (`World.fitCache`, `stats.detailFit`) and
+  nothing is fetched without a page to put it in. At the normal 75 deg view everything fits at full detail (375-440
+  pages at pax and Boulder); the 50-55 deg orbit views want more and settle at 0.84x. Don't raise the default: 1600
+  pages, with a build running beside it, swapped the 8 GB Mac to ~1 frame a second.
+- Keep `renders/` to the gallery and pending A/B folders; test renders go to the scratchpad.
+- **Next session: Phase 12 (review everything done so far; frame rate, storage, build speed).**
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`,
   `reference/labels/pax/ab_t47_base.json`.
@@ -1911,15 +1919,88 @@ Test regions are check sites for a class, never tuning targets: a fix must be ge
   - Reference photos for the Great Basin (reference/trees/photos, PD/CC0, ledger): big sagebrush 12, greasewood 8,
     Carson Sink aerials 8; none yet for shadscale or rabbitbrush. Specs added: `fallon_dev` (D3, 39.395 N
     118.655 W, Lahontan playas ecoregion; NAIP 0.6 m, 2020 lidar 5.2 pts/m2) and `fallon` (R6).
-  - fallon_dev is half built (imagery and terrain; 2026-12-21 the USGS TNM products API returned 504 for every
-    lidar and 1 m DEM query, so the plan recorded no lidar and the build was stopped). Redo from the plan when
-    tnmaccess.nationalmap.gov answers: `region.py build fallon_dev --stages plan,fetch_elevation,...,finalize
-    --force plan` with every stage but `features` (cache/fallon_dev, 752 MB, is reused), then
-    `FEATURES_ONLY=shrubs` features, then the dry_* sheet. Check LANDFIRE shares (salt_desert vs sagebrush) first.
+  - fallon_dev is built and sealed (2026-12-21, every stage but `features`), and **does not pass**. LANDFIRE: 57 % salt
+    desert, 28 % sparse, 5 % desert scrub. Only 2,951 shrubs came out of the lidar (luke_dev: 543k): 5.2 pts/m2 against
+    18, plants ~1 m wide, and the 0.4 m floor plus the opening removes them; the photo plainly shows thousands. The
+    400 / 1500 m scores (cover +0.067 fail / +0.030, radius +10 / +8 %, R/G +0.04 / +0.03) mean little: the render is the
+    photo's own painted shrubs. Next: place shrubs from the photo's dark spots (0.6 m, darker than 0.8x their 15 m
+    median) in dry cells where the lidar is under ~8 pts/m2, heights from the nDSM; then `FEATURES_ONLY=shrubs`.
+    A top-down score should also be taken with the plants hidden, to catch this case. Shots:
+    `reference/regions/shots/fallon_dev/dry.json`. At 8 m the ground is a blur (0.6 m photo), as at luke_dev.
+  - Fixed 2026-12-21: the dry species had leaked into the shared open-grown list, so lone trees everywhere drew as
+    mesquite and palo verde (12k in one Boulder view; pax and nyc too). They are now drawn only by palettes that name
+    them. Lone trees near western conifer stands follow those stands (`westNear`), the old cedar model has conifer
+    shading, and treeless palettes (salt desert) drop tall lidar blobs (poles). Boulder and pax top-down scores
+    unchanged (Boulder 400 m pass, 1500 m gap -0.094 / crown +22 %; pax 400 m pass, 1500 m gap -0.051 against 0.05).
+
 ### 6B.4 Mountain, snow and wetland
 - **Do**: talus, cliffs and alpine meadow by slope and elevation; a snow line (season-aware, with 7.2);
   marsh grass, cypress and tidal flats for R8.
 - **Done when**: R2 above treeline and R8 pass the 0.2 metrics vs NAIP; 8 m and 150 m sheets vs photos.
+
+---
+
+## Phase 12: Review of everything built so far: frame rate, storage, build speed (added 2026-12-21)
+Goal (user, 2026-12-21): go back over all completed phases, fix and improve what can be, with special emphasis on
+frame rate and storage. Yardstick: a full East Coast build smaller than 350 GB (another product's size) at this
+terrain quality.
+
+### 12.0 Where storage stands (measured 2026-12-21, region folders, 419 km2 each)
+| MB per km2 | pax (~40 % water) | boulder (all land) |
+|---|---|---|
+| colour L13 (0.31 m) | 1.25 | 2.04 |
+| colour L12 (0.62 m) | 0.32 | 0.57 |
+| colour L11 + L10 | 0.09 | 0.18 |
+| material masks | 0.32 | 0.59 |
+| heights (L9-L11) | 0.22 | 0.39 |
+| trees, understory, veg | 0.07 | 0.11 |
+| buildings | 0.01 | 0.02 |
+| **total** | **2.28** | **3.88** |
+
+- East Coast = the 14 Atlantic states' land (ME to FL, without PA, VT, WV), ~903,000 km2: **~2.1 TB at pax's rate,
+  ~3.5 TB at Boulder's**. 350 GB is **0.39 MB per km2**: 6-9x smaller. Estimate only: two regions, and neither is
+  Appalachia, Florida or farmland.
+- L13 off: ~0.9-1.7 TB. L13 and L12 off: ~0.64-1.15 TB. So dropping resolution alone doesn't get there: masks and
+  heights by themselves (0.54 MB/km2 at pax) are over the whole budget. Every layer has to shrink.
+- Conflict to settle with the user first: Phase 3.0's rule is "0.3 m everywhere, no 0.6 m option". 350 GB can't hold
+  that with any known codec. Likely answer: full detail near airfields, cities and chosen areas; a compact base plus
+  synthesised detail elsewhere. Show renders of both before asking.
+- Download floor: lidar is 100-180 MB per 1.28 km tile, i.e. ~60-110 MB/km2, 55-100 TB for the coast; not possible on
+  one 11.8 MB/s line. A coast build needs coarser lidar reads, USGS 1 m DEMs for heights, or trees from imagery +
+  LANDFIRE away from detail areas. Work out bytes and hours for each before promising anything.
+
+### 12.1 Levers to measure (small areas first: pax_dev, luke_dev; keep what wins at equal quality)
+1. Many tiny files: 65,536 L13 tiles average 8 kB, each a 256 px AVIF with its own header, and disk blocks round up.
+   Try 512-1024 px coding units and one packed archive per region with an index (also fixes slow copies).
+2. Pyramid redundancy: L10-L12 repeat what L13 holds (~25 % of colour). Residual coding, or build them on load.
+3. Quality curve: AVIF q60 4:4:4 today. Plot bytes against SSIMULACRA2 for lower q, 4:2:0, denoise + grain put back
+   in the shader, JPEG XL. Judge by renders at 150 / 400 / 1500 m, not only by the number.
+4. Imagery under drawn trees: the forest floor layer replaces the photo there, so L13/L12 under closed canopy is
+   mostly unseen near the camera. Drop or heavily compress it (large share of the East). Same for open water.
+5. Masks: derive in the shader or at load from colour + height, or a 1-byte class map (3.2 % of the old mask bytes).
+6. Heights: u16 row-delta + gzip at 3 cm steps today. Try a better predictor, a coarser step where lidar noise is
+   larger, error-bounded coding, zstd or brotli.
+7. Tiered detail with detail synthesis (ground materials, learned super-resolution trained on public-domain NAIP).
+
+### 12.2 Frame rate (reference machine: 8 GB M1 Air; window in front, no build running)
+- Last numbers (1280 x 800): forest_150m 24.7 ms, forest_canopy_60m 25.4 ms, region_1500m 17.9 ms; target 22 ms at
+  60-300 m. They predate the western conifers, desert shrubs and 6.x: run `sim.perf()` first and record a baseline.
+- Suspects: trees and their shadow passes, 4x MSAA alpha-to-coverage overdraw, 583 MB of uncompressed terrain pages
+  (GPU-compressed ASTC/BC7 pages: 4-8x less memory, room for more detail), `room()`/sort work per frame while loading.
+
+### 12.3 Review of finished phases (0-6, 11, 6B.0, 6B.3)
+- Per phase: rerun its Done-when checks, list what fails or was waived, fix what is worth it, note the rest.
+- The 2026-12-21 finds show the kind of thing to look for: desert trees had leaked into every region's lone trees,
+  the cedar drew lime green, snapshots were taken half loaded. None was caught by a metric: look at pictures.
+
+### 12.4 Build speed
+- Phase 11's results and untried levers are in Open threads. Priorities: imagery encode, lidar bytes, resumability,
+  stages that wait on memory (a build beside an open sim page swaps: fallon_dev buildings took 11 min for 16 tiles).
+
+### Done when
+- A before/after table (MB/km2 per layer, fps per shot, build minutes) for pax_dev and one full region, with
+  photo-anchored renders showing no visible loss; an East Coast size and build-time estimate with its method; a
+  recommendation on 350 GB that says plainly what quality it buys.
 
 ---
 

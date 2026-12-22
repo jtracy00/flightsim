@@ -55,6 +55,9 @@ export async function treeVariants(): Promise<TreeVariant[]> {
     const forms = new Set(Object.values(b).map((v) => (v as { form: string }).form));
     for (const n of Object.keys(a)) if (forms.has(a[n].form)) a[n] = { ...a[n], form: `replaced_${a[n].form}` };
     Object.assign(a, b);
+    // the cedar is still the old library's model, without the species shading the Blender trees carry: lit through like
+    // a broadleaf, its dense cone drew lime green. Scale-leaf foliage: Douglas fir's dense-needle values
+    if (a.tree_cedar_a) Object.assign(a.tree_cedar_a, { crown_transmittance: b.douglas_fir_forest_0?.crown_transmittance ?? 0.15, canopy_scatter: b.douglas_fir_forest_0?.canopy_scatter ?? 0.3 });
   }
   return Object.keys(a).sort().map((n) => ({
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,

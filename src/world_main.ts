@@ -351,16 +351,19 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   else await useShots("region").catch(() => {});
 
   /** Everything streamed for the current camera is resident: world tiles, forest and building tiles.
-   *  Returns false if it timed out (the capture still happens, but is flagged). */
-  const settle = async (maxMs = 20000) => {
+   *  Returns false if it timed out (the capture still happens, but is flagged). Calm means nothing loading over
+   *  `calmFrames` drawn frames: the counters are only refreshed by a frame, so on a slow or throttled page elapsed
+   *  time alone can read an old zero. */
+  let drawn = 0;
+  const settle = async (maxMs = 20000, calmFrames = 5, calmMs = 500) => {
     const t0 = performance.now();
-    let calm = 0;
+    let calm0 = drawn, calmT = t0;
     while (performance.now() - t0 < maxMs) {
       await new Promise((r) => setTimeout(r, 100));
       const busy = world.stats.inflight + world.stats.queued + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
         (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0) + (cars ? cars.stats.pending : 0);
-      calm = busy === 0 ? calm + 1 : 0;
-      if (calm >= 5) { await new Promise((r) => setTimeout(r, 300)); return true; }
+      if (busy !== 0) { calm0 = drawn; calmT = performance.now(); }
+      if (drawn - calm0 >= calmFrames && performance.now() - calmT >= calmMs) { await new Promise((r) => setTimeout(r, 300)); return true; }
     }
     return false;
   };
@@ -377,7 +380,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; hfov = keep.hfov; renderer.frozenTime = keep.time; };
   };
   /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
-  const placeShot = async (q: Shot) => {
+  const placeShot = async (q: Shot, wait = settle) => {
     const gz = (x: number, y: number) => groundAt(x, y);
     const place = () => cam.lookAt([q.at[0], q.at[1], gz(q.at[0], q.at[1]) + q.at[2]], [q.look[0], q.look[1], gz(q.look[0], q.look[1]) + q.look[2]]);
     hfov = q.fov ?? 75;
@@ -388,7 +391,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     // ground height comes from the finest resident tile: re-place until it stops changing (finer tiles arrive)
     let complete = false;
     for (let k = 0, z0 = NaN; k < 6; k++) {
-      place(); complete = await settle();
+      place(); complete = await wait();
       const z = gz(q.at[0], q.at[1]);
       if (Math.abs(z - z0) < 0.05) break;
       z0 = z;
@@ -396,7 +399,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     // Forest tiles take slots in arrival order while the camera is still moving onto finer ground, and tree
     // instance order (hence draw order between overlapping leaves) follows the slots. Regrow from the final
     // camera so slots fill in pure distance order: the capture no longer depends on timing or earlier shots.
-    if (scatter) { scatter.reset(); complete = await settle(); }
+    if (scatter) { scatter.reset(); complete = await wait(); }
     const meter = await renderer.readMeter();
     return { complete, pos: [...cam.pos] as V3, yaw: cam.yaw, pitch: cam.pitch, hfov, exposure: settings.exposure,
       meter_lum: +meter.lum.toFixed(4), meter_gain: +meter.gain.toFixed(3), groundAt: gz(q.at[0], q.at[1]), lookGround: gz(q.look[0], q.look[1]) };
@@ -531,7 +534,16 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   };
   const snapshots = async (names?: string[]) => {
     const dir = `snapshots/${name}`;
-    const done: string[] = [];
+    const done: { file: string; loaded: boolean; wait_s: number }[] = [];
+    // gallery pictures are worth waiting for: up to 3 min for nothing to load over 2 s, then until frames agree
+    const settleFull = () => settle(180000, 20, 2000);
+    const shoot = async (file: string, loaded: boolean, t0: number) => {
+      await post(`${dir}/${file}.png`, await pngBlob(await stableCapture()));
+      const rec = { file, loaded, wait_s: Math.round((performance.now() - t0) / 1000) };
+      if (!loaded) console.warn(`snapshots: ${file} captured before streaming finished`);
+      console.log("snapshot", JSON.stringify(rec));
+      done.push(rec);
+    };
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const split = (n: string) => { const [base, tag] = n.split("@"); return { base, sunset: tag === "sunset", file: tag ? `${base}_${tag}` : base }; };
     if (flight) {
@@ -549,28 +561,36 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         jet_vapor_quarter: { yaw: 2.6, pitch: 0.12, dist: 40, fov: 55 },
       };
       const list = names ?? SNAP_DEFAULT[name]?.jet ?? ["jet_chase", "jet_side", "jet_vapor_rear", "jet_cockpit"];
-      const keep = { sun: settings.sunDir, hum: flight.humidity, hfov, exp: settings.exposure };
+      const keep = { sun: settings.sunDir, hum: flight.humidity, hfov, exp: settings.exposure, paused: flight.paused, time: renderer.frozenTime, size: settings.size };
+      settings.size = shots.size ?? [1280, 800];
       try {
         for (const n of list) {
+          const t0 = performance.now();
           const { base, sunset, file } = split(n);
+          if (base !== "jet_cockpit" && !views[base]) continue;
           const vapor = base.startsWith("jet_vapor");
           settings.sunDir = sunset ? sunDirOf(SUNSET) : keep.sun;
           settings.exposure = keep.exp * (sunset ? SUNSET_EXPOSURE : 1);
           flight.humidity = vapor ? 1 : keep.hum;
           // the approach flies open-loop: restart from 3 nm out for every frame; vapour trails need a few seconds to stream out
+          // load the start of the approach with the jet held, fly the few seconds, then hold it again and load the rest
+          renderer.frozenTime = keep.time;
           flight.restart();
+          flight.paused = true;
+          await settleFull();
+          flight.paused = false;
           await wait(vapor ? 5000 : 1000);
+          flight.paused = true;
           if (base === "jet_cockpit") { flight.setCamera("cockpit"); flight.setLook(0, -0.12); flight.setHead(0, 0, 0); hfov = 75; }
           else {
             const v = views[base];
-            if (!v) continue;
             flight.setCamera("orbit", { yaw: v.yaw, pitch: v.pitch, dist: v.dist, fwd: 0, up: 0, right: 0 });
             hfov = v.fov;
           }
-          await wait(1500);
-          await save(`${dir}/${file}`); done.push(file);
+          renderer.frozenTime = 0;                      // still water, so frames can be compared
+          await shoot(file, await settleFull(), t0);
         }
-      } finally { settings.sunDir = keep.sun; settings.exposure = keep.exp; flight.humidity = keep.hum; hfov = keep.hfov; flight.setCamera("chase"); }
+      } finally { settings.sunDir = keep.sun; settings.exposure = keep.exp; flight.humidity = keep.hum; hfov = keep.hfov; flight.paused = keep.paused; renderer.frozenTime = keep.time; settings.size = keep.size; flight.setCamera("chase"); }
       return done;
     }
     const list = names ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
@@ -581,8 +601,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         const q = SHOTS()[base];
         if (!q) continue;
         const exp = q.exposure ?? (shots.exposure ? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air) : settings.exposure);
-        await placeShot(sunset ? { ...q, sun: SUNSET, exposure: exp * SUNSET_EXPOSURE } : q);
-        await save(`${dir}/${file}`); done.push(file);
+        const t0 = performance.now();
+        const c = await placeShot(sunset ? { ...q, sun: SUNSET, exposure: exp * SUNSET_EXPOSURE } : q, settleFull);
+        await shoot(file, c.complete, t0);
       }
     } finally { restore(); }
     return done;
@@ -748,6 +769,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     const gz = groundAt(cam.pos[0], cam.pos[1]);
     const c0 = performance.now();
     renderer.render(cam, settings, gz, dt);
+    drawn++;
     cpuMs.push(performance.now() - c0);
     if (cpuMs.length > 4000) cpuMs.splice(0, 2000);
     frames++; fpsT += dt;

@@ -32,14 +32,16 @@ let kindLum: Record<string, number[]> | null = null;
 // the shader mostly drops, so its crowns drew greener than the eastern trees; 6B.0)
 const LEAF_HUE = [0.72, 1.146, 0.388];
 const shown = (c: number[]) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map((v, k) => 0.7 * y * LEAF_HUE[k] + 0.3 * v); };
+/** the dry-land plants, by form (tools/blender/trees desert species): never drawn outside a palette that names them */
+const DRY_FORMS = ["creosote", "sagebrush", "greasewood", "paloverde", "mesquite"];
+const dryForms = () => new Set([...DRY_FORMS, ...(cfg.ftype?.palettes ?? []).flatMap((p) => [...Object.keys(p?.shrub ?? {}), ...Object.keys(p?.tree ?? {})])]);
 function speciesGain(V: ScatterVariant): number[] {
   const kindOf = (v: ScatterVariant) => (v.kind === "shrub" ? "shrub" : "tree");
   if (!kindLum) {
     const by: Record<string, Map<string, number[]>> = {};
     // dry-land forms (palette shrub / tree mixes) take their colour from the photo (dryTint): they stay out of the mean,
     // so adding desert species doesn't move the forest trees' colour elsewhere
-    const dryForms = new Set((cfg.ftype?.palettes ?? []).flatMap((p) => [...Object.keys(p?.shrub ?? {}), ...Object.keys(p?.tree ?? {})]));
-    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_") && !dryForms.has(v.form)) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
+    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_") && !dryForms().has(v.form)) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
     kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => {
       const l = [...s.values()];
       return [k, [0, 1, 2].map((c) => l.reduce((a, b) => a + b[c], 0) / l.length)];
@@ -61,7 +63,8 @@ const SPLIT_COVER = 1.6;
 // sunlit needles drew yellow-green where the Front Range photo's ponderosa crowns are grey-olive (lit crowns from
 // straight above, linear: render R/G 0.71 B/G 0.29 against the photo's 0.78 / 0.54, Boulder 400 m; 6B.0). Region
 // hue (regionTints) still comes on top, so a wetter region's fir stays greener.
-const FORM_HUE: Record<string, number[]> = { ponderosa: [1.08, 1, 1.6], fir: [1.04, 1, 1.5] };
+const FORM_HUE: Record<string, number[]> = { ponderosa: [1.08, 1, 1.6], fir: [1.04, 1, 1.5],
+  cedar: [0.86, 0.7, 1.15] };   // red cedar / juniper: dark, dull grey-green (it has no measured atlas; by eye against the pines)
 // crown cover radius / height of the forest-grown models of each form (the species' own allometry, 6B.0)
 const coverRatio: Record<string, number> = {};
 // 8 directions for the edge test
@@ -464,11 +467,15 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else if (form === "pine" && (ft === 1 || ft === 3)) form = conifForm(paletteAt(x, y), hash(gx, gy, 31)) ?? form;
     // a western conifer stand (LANDFIRE conifer, palette ponderosa / Douglas fir): every canopy tree is the palette's
     // conifer; the eastern edge rules (open-grown hardwoods, cedars, tall poplars) don't apply there
-    const west = ft === 1 ? westForm(x, y, hash(gx, gy, 31)) : null;
+    // outside the stand (grassland, shrub or town cells) a lone tree is that conifer as often as the treed cells around
+    // are conifer; there the eastern rules put red cedars and maples on the Front Range's ponderosa slopes
+    const west = ft === 1 ? westForm(x, y, hash(gx, gy, 31)) : ft !== 2 ? westNear(x, y, hash(gx, gy, 33), hash(gx, gy, 31)) : null;
     if (west && form !== "sapling") form = west;
     // dry land (desert scrub, chaparral): the lidar's trees are the palette's (palo verde, mesquite), open-grown as built
     const dry = lt && ft !== 1 ? dryForm(paletteAt(x, y), "tree", hash(gx, gy, 32)) : null;
     if (dry) form = dry;
+    // shrubland whose palette has no trees (salt desert): a tall lidar blob is a pole, a sign or a rig, not a red maple
+    else if (lt && ft === 0 && dryForm(paletteAt(x, y), "shrub", 0)) continue;
     const needle = form === "pine" || form === "ponderosa" || form === "fir";
     let list = byForm[form] ?? byForm.round;
     // a forest-edge tree gets the open-grown form of its kind: branches low on the lit side, no bare bole
@@ -709,6 +716,18 @@ function westForm(x: number, y: number, u: number): string | null {
   const f = conifForm(paletteAt(x, y), u);
   return f === "ponderosa" || f === "fir" ? f : null;
 }
+/** a tree outside the conifer stands of the West: the conifer of the stands within 300 m, with probability their share
+ *  of the treed cells there; null in the East, and where hardwoods win the draw */
+function westNear(x: number, y: number, u: number, pick: number): string | null {
+  let con = 0, treed = 0, form: string | null = null;
+  for (const d of [60, 150, 300]) for (const [cx, sy] of DIRS) {
+    const t = forestType(x + cx * d, y + sy * d);
+    if (!t) continue;
+    treed++;
+    if (t === 1) { const f = westForm(x + cx * d, y + sy * d, pick); if (f) { con++; form ??= f; } }
+  }
+  return form && u < con / treed ? form : null;
+}
 /** LANDFIRE class at world (x, y): 0 none / outside, 1 conifer, 2 hardwood, 3 mixed */
 const forestType = (x: number, y: number) => {
   const f = ftGrid;
@@ -731,7 +750,9 @@ self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
       }
       if (v.open && !v.form.startsWith("replaced")) {
         // the western conifers stay out of the shared eastern list (a pax edge pine must not turn into a Douglas fir)
-        if (v.form === "ponderosa" || v.form === "fir") (openByForm[v.form] ??= []).push(i);
+        // and so do the dry-land forms (every one is modelled open-grown): with them in the list a third of the lone trees
+        // of Boulder, pax and New York were mesquite and palo verde in a forest's green
+        if (v.form === "ponderosa" || v.form === "fir" || dryForms().has(v.form)) (openByForm[v.form] ??= []).push(i);
         else openVars[v.kind === "evergreen" ? "evergreen" : "deciduous"]?.push(i);
       }
     });

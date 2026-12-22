@@ -2,7 +2,9 @@ node_modules/
 dist/
 public/data/
 .DS_Store
-renders/
+# test renders stay local; the snapshot gallery is committed
+renders/*
+!renders/snapshots/
 cache
 public/world
 cache_fetch.log
