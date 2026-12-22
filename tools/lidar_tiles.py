@@ -437,15 +437,26 @@ def _link(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def chm_ok(f: Path, chm_res: float) -> bool:
+    """is this canopy tile really at chm_res? (a run by hand once filled a region with the default resolution)"""
+    import rasterio
+    try:
+        with rasterio.open(f) as r:
+            return abs(r.res[0] - chm_res) < 0.01 * chm_res
+    except rasterio.errors.RasterioIOError:
+        return False
+
+
 def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None, hag: str = "nn") -> None:
     """Publish a finished region tile to the shared cache (hard links: no extra disk)."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
-    if not (out / f"{k}_ndsm.tif").exists():
+    if not (out / f"{k}_ndsm.tif").exists() or not chm_ok(out / f"{k}_chm.tif", chm_res):
         return
     if (sd / f"{sk}_ndsm.tif").exists():
         old = json.loads((sd / f"{sk}.json").read_text()).get("dataset") if (sd / f"{sk}.json").exists() else None
         newer = bool(dataset and old and ds_year(dataset) > ds_year(old))
-        if not newer and (not dataset or not old or not (set(dataset.split("+")) > set(old.split("+")))):
+        fuller = (out / f"{k}_veg.tif").exists() and not (sd / f"{sk}_veg.tif").exists()
+        if not newer and not fuller and (not dataset or not old or not (set(dataset.split("+")) > set(old.split("+")))):
             return
         aside = sd / "replaced"                            # a fuller tile replaces it; keep the old one aside
         aside.mkdir(exist_ok=True)
@@ -461,16 +472,18 @@ def share_out(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None,
 
 
 def share_in(w: dict, out: Path, k: str, chm_res: float, ept_res: float | None, dataset: str | None = None,
-             hag: str = "nn") -> dict | None:
+             hag: str = "nn", veg: bool = True) -> dict | None:
     """Take a tile from the shared cache if one at least as dense, from every wanted project, exists."""
     sd, sk = shared_dir(w), _skey(w, k, chm_res)
-    if not (sd / f"{sk}_ndsm.tif").exists():
+    if not (sd / f"{sk}_ndsm.tif").exists() or not chm_ok(sd / f"{sk}_chm.tif", chm_res):
         return None
     meta = json.loads((sd / f"{sk}.json").read_text()) if (sd / f"{sk}.json").exists() else {}
     if dataset and meta.get("dataset") and set(dataset.split("+")) - set(meta["dataset"].split("+")):
         return None                                       # cached tile lacks a project this tile needs
     if dataset and ds_year(meta.get("dataset") or "") < ds_year(dataset):
         return None                                       # cached tile is from older lidar
+    if veg and not (sd / f"{sk}_veg.tif").exists():
+        return None
     have = meta.get("ept_res")
     if have and (ept_res is None or have > ept_res):       # cached tile is sparser than wanted
         return None
@@ -497,7 +510,8 @@ def main():
     ap.add_argument("--full-radius", type=float, default=0.0, help="no cap for tiles centred within this many metres of the centre")
     ap.add_argument("--cheap-beyond", type=float, default=0.0, help="tiles centred farther than this many metres from "
                     "the centre take their height above ground from the 3DEP DEM (filters.hag_dem; WORKPLAN 11.2)")
-    ap.add_argument("--veg", action="store_true", help="also write <tile>_veg.tif (vegetation return statistics; unused)")
+    ap.add_argument("--veg", action=argparse.BooleanOptionalAction, default=True, help="write <tile>_veg.tif (vegetation return "
+                    "statistics: how tools/buildings_tiles.py tells a roof from a crown); --no-veg to leave it out")
     ap.add_argument("--share-only", action="store_true", help="publish this region's finished tiles to the shared cache")
     ap.add_argument("--laz", action="store_true", help="also use newer LAZ-only projects (slow: rockyweb serves ~100 KB/s per "
                     "connection, hours for a full region; off by default, WORKPLAN 5B.2)")
@@ -543,6 +557,10 @@ def main():
     else:
         # nearest the world centre first: the area around the airfield is usable early
         keys.sort(key=lambda k: np.hypot(*(np.array(list(map(int, k.split("_")))) * S + S / 2 - ROOT / 2)))
+    for k in keys:                                # tiles left at another resolution: made (or taken) again
+        if (out / f"{k}_ndsm.tif").exists() and (not chm_ok(out / f"{k}_chm.tif", a.chm_res) or a.veg and not (out / f"{k}_veg.tif").exists()):
+            for q in PRODUCTS:
+                (out / f"{k}_{q}.tif").unlink(missing_ok=True)
     todo = [k for k in keys if not (out / f"{k}_ndsm.tif").exists()]
     if a.limit:
         todo = todo[: a.limit]
@@ -588,7 +606,7 @@ def main():
             cap = None if near else (a.ept_res or None)
             hag = "dem" if a.cheap_beyond and dist >= a.cheap_beyond else "nn"
             hags[k] = hag
-            if share_in(w, out, k, a.chm_res, cap, ds, hag) is not None:
+            if share_in(w, out, k, a.chm_res, cap, ds, hag, a.veg) is not None:
                 return k, ds, 0.0, None
             dens = min(a.density, 1.33 / cap ** 2) if cap else a.density
             need = mem.need(dens)

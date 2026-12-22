@@ -1982,6 +1982,20 @@ terrain quality.
    larger, error-bounded coding, zstd or brotli.
 7. Tiered detail with detail synthesis (ground materials, learned super-resolution trained on public-domain NAIP).
 
+#### 12.1 results (2026-12-22): one packed file per region, 0.3 m kept everywhere (user rule)
+Own data (levels 9-13, nothing of the shared surroundings), pax_dev, 26.2 km2, MB per km2:
+| layer | before | after | how |
+|---|---|---|---|
+| colour | 1.37 | 0.51 | 1024 px AVIF units (4x4 tiles), 4:2:0, q55; L12 and L10 made at load from L13 and L11; the photo smoothed where nothing shows it (closed canopy, under roofs, under open water) |
+| material masks | 0.35 | 0.12 | AVIF q50 units, L10 made at load |
+| heights | 0.40 | 0.06 | 9/7 wavelet + adaptive range coder (`src/codec.ts`), 0.10 m steps at L11, worst error 0.125 m, rms 2.3 cm |
+| trees, shrubs, veg | 0.14 | 0.09 | trees and shrubs lossless, sorted by 10 m cell |
+| **total** | **2.27** | **0.78** | |
+- `pack.bin` + `pack.json` per region (`tools/pack.py`, stage `pack`), read with HTTP ranges (`src/pack.ts`). The working tiles
+  move to `cache/<region>/tiles/` (links stay in the region): needed for rebuilds, not for flying.
+- Working tiles are AVIF q82: packing from the old q60 tiles cost ~6 SSIMULACRA2 points, from q82 ~2.
+- Renders packed against single files: mean difference 1.5-2.3 of 255, no bias, same sharpness, not told apart at 2x.
+
 ### 12.2 Frame rate (reference machine: 8 GB M1 Air; window in front, no build running)
 - Last numbers (1280 x 800): forest_150m 24.7 ms, forest_canopy_60m 25.4 ms, region_1500m 17.9 ms; target 22 ms at
   60-300 m. They predate the western conifers, desert shrubs and 6.x: run `sim.perf()` first and record a baseline.
@@ -2044,6 +2058,31 @@ Work per frame in ms / median fps, 1280 x 800, `sim.perf` (baselines/2026-12-21_
 - Per phase: rerun its Done-when checks, list what fails or was waived, fix what is worth it, note the rest.
 - The 2026-12-21 finds show the kind of thing to look for: desert trees had leaked into every region's lone trees,
   the cedar drew lime green, snapshots were taken half loaded. None was caught by a metric: look at pictures.
+
+#### 12.3 results: buildings, trees and photos (2026-12-22)
+User: "many buildings have very funky shapes", "trees and buildings overlapping in ways I would not at all expect".
+| nyc | before | after | limit |
+|---|---|---|---|
+| houses with more than 12 corners | 8.2 % | 1.0 % | 2 % |
+| buildings with walls off their own two directions | 27.8 % | 3.1 % | 12 % |
+| crowns through a wall | 6.4 % | 0.05 % | 0.5 % |
+| footprint over open ground or crowns | - (pax: 14 %) | 0.7 % | 1 % |
+- `tools/shape_check.py` measures these in `finalize`; a region over a limit fails its build.
+- Footprints come from the lidar's own evidence (`roof_share`: pulses agree on a roof and scatter in a crown), outlines from the
+  cheapest regular shape (`tools/footprint.py`), courtyards stay open. Trees: none on roofs, none through walls as high as
+  themselves; a tall tree may reach over a low roof by a third of its crown.
+- **Roofs take their picture from where the photo shows them** (`tools/lean.py`, after `buildings`). An orthophoto is laid flat on
+  the ground, so a roof h metres up is drawn off its footprint: nyc up to 0.5 m per metre of height (14 m on a six-storey row,
+  which wore the trees and yard beside it). The lean is measured per 640 m cell by sliding all outlines over the photo's edges; it
+  came out purely east-west, growing 0.17 per km across a flight strip, with a jump where strips meet: the camera's own geometry.
+  Every building then takes the strip that fits it (roofs are not green) and its own metre or two. Edge match of 17,621 tall
+  roofs 0.37 -> 0.50, green roofs halved, 55 s for the region, `"l": [dx, dy]` in `b/*.json`, carried in the roof vertex's unused
+  canyon bits. Left: the leaned roof's print on the street beside it (one photo cannot show what it hid).
+- Lidar tiles check their own resolution and always carry the return statistics (`_veg`); a hand run once left 36 pax tiles coarse.
+- Packing a packed region again gave a doubled pack (the build's verify caught it); it now gives the same one.
+- Found by looking, not by a number (each now a rule in the build): tiles past the reach never rebuilt; nyc on 2015 photos though
+  0.3 m from 2023 existed; 0.6 m photos of 2025 mixed into luke_dev; a cloudy flight over Brooklyn; surroundings from another year;
+  black roofs and shaded yards smoothed over as water; cars "found" on roofs.
 
 ### 12.4 Build speed
 - Phase 11's results and untried levers are in Open threads. Priorities: imagery encode, lidar bytes, resumability,
