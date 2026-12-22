@@ -376,7 +376,48 @@ def road_paint(cm: Mosaic, mm: Mosaic, pts: np.ndarray, width: float, cls: int, 
 
 
 # ---------------------------------------------------------------- parking stalls
-def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, x1: float, y1: float, stats: dict) -> list:
+def is_lot(slug: str, L_: np.ndarray, cm: "Mosaic", segs: list) -> np.ndarray:
+    """Which stall lines belong to a real car park: at least 3 within 20 m, running one way (or square to it), and, off
+    the land-cover map's developed cells, on ground as smooth as asphalt. Desert scrub is as grey as asphalt and full
+    of short bright lines: one luke_dev tile had 4,800 stalls painted on it (WORKPLAN 12.5)."""
+    import csv
+    from scipy.spatial import cKDTree
+    from .spec import fspaths as _fsp
+    if not segs:
+        return np.zeros(0, bool)
+    A, B = np.array([q[0] for q in segs]), np.array([q[1] for q in segs])
+    mid, d = (A + B) / 2, B - A
+    ln = np.maximum(np.hypot(*d.T), 1e-3)
+    u = d / ln[:, None]
+    z = np.exp(4j * np.arctan2(u[:, 1], u[:, 0])) * ln
+    near = cKDTree(mid).query_ball_point(mid, 20)
+    ok = np.array([len(q) >= 3 and abs(z[q].sum()) > 0.8 * ln[q].sum() for q in near])
+    nr = np.stack([-u[:, 1], u[:, 0]], 1)
+    v = []
+    for side in (-1.25, -0.9, 0.9, 1.25):
+        for t in (-1, -0.5, 0, 0.5, 1):
+            p = mid + nr * side + u * t
+            c = np.clip(((p[:, 0] - cm.ox) / cm.px).astype(int), 0, L_.shape[1] - 1)
+            r = np.clip(((cm.oy - p[:, 1]) / cm.px).astype(int), 0, L_.shape[0] - 1)
+            v.append(L_[r, c])
+    v = np.array(v)
+    rough = np.median(np.abs(v - np.median(v, 0)), 0)
+    smooth = np.array([np.median(rough[q]) < 3.5 for q in near])
+    built = np.zeros(len(segs), bool)
+    f = _fsp.CACHE / slug / "landfire"
+    if (f / "evt.tif").exists():
+        import rasterio
+        with open(f / "LF2024_EVT.csv", encoding="utf-8-sig") as h:
+            dev = [int(q["VALUE"]) for q in csv.DictReader(h) if q["EVT_PHYS"].startswith("Developed")]
+        with rasterio.open(f / "evt.tif") as src:
+            e, px, half = src.read(1), src.res[0], (src.bounds.right - src.bounds.left) / 2
+        r = np.clip(((half - mid[:, 1]) / px).astype(int), 0, e.shape[0] - 1)
+        c = np.clip(((mid[:, 0] + half) / px).astype(int), 0, e.shape[1] - 1)
+        built = np.isin(e[r, c], dev)
+    return ok & (built | smooth)
+
+
+def stalls(slug: str, cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, x1: float, y1: float, stats: dict) -> list:
     """Stall lines in the tile's lots: [[style, width, u0, ax, ay, bx, by], ...] (white solid)."""
     from scipy import ndimage as ndi
     L_ = lum(cm.a.astype(np.float32))
@@ -498,6 +539,7 @@ def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, 
                 segs_out.append((a + nrm * sp * q, b + nrm * sp * q))
                 filled += 1
     segs = [segs[i] for i in keep]
+    segs_out = [q for q, ok in zip(segs_out, is_lot(slug, L_, cm, segs_out)) if ok]
     for a, b in segs_out:
         out.append([0, 0.1, 0.0, round(float(a[0]), 2), round(float(a[1]), 2), round(float(b[0]), 2), round(float(b[1]), 2)])
     stats["stall_lines"] = stats.get("stall_lines", 0) + len(segs)
@@ -886,7 +928,7 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
         dr.line(c, fill=255, width=max(1, int((float(r[1]) + 3.0) / cm.px)))
     corr = np.asarray(corr) > 0
     roof = roofs_on(slug, cm)
-    paint += stalls(cm, mm, corr | roof, x0, y0, x1, y1, stats)
+    paint += stalls(slug, cm, mm, corr | roof, x0, y0, x1, y1, stats)
     car_recs = []
     keep = fillc = None
     if cars_on and ONLY != "shrubs":
