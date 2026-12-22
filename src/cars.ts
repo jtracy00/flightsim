@@ -157,7 +157,7 @@ export class Cars implements Drawable {
     }
     for (const k of want) if (!this.tiles.has(k) && !this.pending.has(k)) {
       this.pending.add(k);
-      fetch(`${this.world.base}/f/${k}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+      this.world.files.json(`f/${k}.json`).catch(() => null).then((j) => {
         this.pending.delete(k);
         this.tiles.set(k, { key: k, cars: (j?.cars ?? []) as number[][], zAt: -1 });
         this.dirty = true;

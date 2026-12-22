@@ -149,7 +149,7 @@ export class Scatter implements Drawable {
     const ftypeOn = !!ftMeta && new URLSearchParams(location.search).get("ftype") !== "0";
     const rec = (v: TreeVariant) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, leaf_lum: v.leaf_lum_lin, leaf_rgb: v.leaf_rgb_lin, open: /_open(_|$)/.test(v.name) });
     const init: ScatterInit = {
-      type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
+      type: "init", base: this.base, packed: !!this.world.meta.pack, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
       vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: ftypeOn ? regionTints(this.veg.forest_ref_lin, (this.world.meta as unknown as { forest_type?: { treed?: number } }).forest_type?.treed) : TINTS, holes,
       // ?treeset=t_a draws a detector variant (tools/tree_detect.py --variant a)
       treeDir: new URLSearchParams(location.search).get("treeset") ?? "t",

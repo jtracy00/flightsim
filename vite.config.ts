@@ -25,8 +25,17 @@ function staticDir(prefix: string, dir: string) {
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.statusCode = 404; res.end(`not found: ${prefix}${rel}`); return; }
       res.setHeader("Content-Type", TYPES[path.extname(file)] ?? "application/octet-stream");
-      res.setHeader("Content-Length", st.size);
       res.setHeader("Cache-Control", "no-cache");
+      // packed regions are read a tile at a time (WORKPLAN 12.1)
+      const g = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+      if (g && +g[1] <= +g[2] && +g[2] < st.size) {
+        res.statusCode = 206;
+        res.setHeader("Content-Range", `bytes ${g[1]}-${g[2]}/${st.size}`);
+        res.setHeader("Content-Length", +g[2] - +g[1] + 1);
+        fs.createReadStream(file, { start: +g[1], end: +g[2] }).pipe(res);
+        return;
+      }
+      res.setHeader("Content-Length", st.size);
       if (req.method === "HEAD") { res.end(); return; }
       fs.createReadStream(file).pipe(res);
     });

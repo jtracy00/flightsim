@@ -3,6 +3,7 @@
 // features.py) and streams narrower than the photo resolves (regions/<r>/hydro/, tools/rb/water.py).
 // Segments within WINDOW_M of the camera are binned into a CELLS x CELLS grid; the fragment shader looks up its
 // cell and tests only the segments listed there. Layout must match `Seg` / `groundLines` in world.wgsl.
+import type { Files } from "./pack.ts";
 import type { RegionManifest } from "./region";
 
 export const LINE_CELLS = 128, LINE_CELL_M = 8;          // 1024 m window
@@ -28,7 +29,7 @@ export class GroundLines {
   private dirty = false;
   count = 0;
 
-  constructor(private device: GPUDevice, private base: string, private meta: RegionManifest) {
+  constructor(private device: GPUDevice, private files: Files, private meta: RegionManifest) {
     const u = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
     this.segBuf = device.createBuffer({ size: MAX_SEGS * 32, usage: u, label: "ground line segments" });
     this.cellBuf = device.createBuffer({ size: LINE_CELLS * LINE_CELLS * 8, usage: u, label: "ground line cells" });
@@ -43,11 +44,11 @@ export class GroundLines {
   private fetchTile(key: string): Promise<Rec[]> {
     const out: Rec[] = [];
     const jobs: Promise<void>[] = [];
-    const get = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (this.haveHydro.has(key)) jobs.push(get(`${this.base}/hydro/${key}.json`).then((j) => {
+    const get = (path: string) => this.files.json(path).catch(() => null);
+    if (this.haveHydro.has(key)) jobs.push(get(`hydro/${key}.json`).then((j) => {
       for (const r of (j?.h ?? []) as number[][]) out.push({ k: r[0], hw: r[1] / 2, style: 0, u0: 0, pts: r.slice(2) });
     }));
-    if (this.haveFeat.has(key)) jobs.push(get(`${this.base}/f/${key}.json`).then((j) => {
+    if (this.haveFeat.has(key)) jobs.push(get(`f/${key}.json`).then((j) => {
       // paint: [style, width_m, u0 (dash phase), x0, y0, x1, y1, ...]
       for (const r of (j?.paint ?? []) as number[][]) out.push({ k: 11, hw: r[1] / 2, style: r[0], u0: r[2], pts: r.slice(3) });
     }));

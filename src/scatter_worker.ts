@@ -1,10 +1,11 @@
 // Forest scatter worker: turns one 640 m vegetation tile (tools/veg_tiles.py: canopy colour + forest density)
 // and its height tile into tree instances (the trees.bin layout, 12 floats). Deterministic per tile, so a
 // tile that leaves and comes back regrows the same trees; the thinned "far" set is a subset of the "near" one.
+import { Files } from "./pack.ts";
 
 export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; leaf_lum?: number; leaf_rgb?: number[]; open?: boolean }
 export interface ScatterInit {
-  type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
+  type: "init"; base: string; packed: boolean; root: number; cells: number; heightScale: number; heightOffset: number;
   vegPx: number; ref: number[]; species?: ScatterVariant[];   // the whole library (variants may be only what this region draws): the species mean
   variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
   treeTiles?: string[];   // level-9 tiles with lidar trees (tools/tree_detect.py, WORKPLAN 4.1)
@@ -22,6 +23,7 @@ const L = 10;
 const HN = 259;
 const GRID = 92;   // near grid per tile side: 640 / 92 = 6.96 m, about one canopy tree per crown in closed forest
 
+let files: Promise<Files>;
 let cfg: ScatterInit;
 let kindLum: Record<string, number[]> | null = null;
 /** per-channel gain that pulls a variant's leaf atlas colour 80 % of the way to the trees' mean colour (over
@@ -86,8 +88,10 @@ function vnoise(x: number, y: number, scale: number, seed: number) {
 const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lin = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 
-async function pixels(url: string): Promise<Uint8ClampedArray> {
-  const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+async function pixels(path: string): Promise<Uint8ClampedArray> {
+  const b = await (await files).bytes(path);
+  if (!b) throw new Error(`no ${path}`);
+  const bmp = await createImageBitmap(new Blob([b]), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const c = new OffscreenCanvas(bmp.width, bmp.height);
   const g = c.getContext("2d", { willReadFrequently: true })!;
   g.drawImage(bmp, 0, 0);
@@ -97,10 +101,9 @@ async function pixels(url: string): Promise<Uint8ClampedArray> {
 /** RGBA of an image as stored, not premultiplied: the colour tiles' alpha is water (0 on land), which a 2D canvas
  *  multiplies into RGB (black land). WebGL with premultiplication off returns the bytes. Row 0 = top. */
 let rawGL: WebGL2RenderingContext | null = null;
-async function pixelsRaw(url: string): Promise<Uint8Array> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  const bm = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+async function pixelsRaw(L: number, i: number, j: number): Promise<Uint8Array> {
+  const bm = await (await files).bitmap("c", L, i, j);
+  if (!bm) throw new Error(`no colour tile ${L}/${i}_${j}`);
   const gl = rawGL ??= new OffscreenCanvas(1, 1).getContext("webgl2", { premultipliedAlpha: false })!;
   const t = gl.createTexture(), fb = gl.createFramebuffer();
   gl.bindTexture(gl.TEXTURE_2D, t);
@@ -115,14 +118,7 @@ async function pixelsRaw(url: string): Promise<Uint8Array> {
   return d;
 }
 async function heights(i: number, j: number): Promise<Uint16Array | null> {
-  const r = await fetch(`${cfg.base}/h/${L}/${i}_${j}.h16z`);
-  if (!r.ok) return null;
-  const h = new Uint16Array(await new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-  for (let row = 0; row < HN; row++) {
-    let acc = 0;
-    for (let c = row * HN, e = c + HN; c < e; c++) { acc = (acc + h[c]) & 0xffff; h[c] = acc; }
-  }
-  return h;
+  return (await (await files).heights(L, i, j))?.heights ?? null;
 }
 
 interface Foot { minx: number; miny: number; maxx: number; maxy: number; rect?: number[]; ring?: number[] }
@@ -132,7 +128,7 @@ function footprints(i: number, j: number): Promise<Foot[]> {
   const k = `${i}_${j}`;
   if (!footCache.has(k)) {
     if (footCache.size > 64) footCache.delete(footCache.keys().next().value!);
-    footCache.set(k, fetch(`${cfg.base}/b/${k}.json`).then((r) => (r.ok ? r.json() : { b: [] })).catch(() => ({ b: [] })).then((d) =>
+    footCache.set(k, files.then((f) => f.json(`b/${k}.json`)).catch(() => null).then((d) => d ?? { b: [] }).then((d) =>
       (d.b as (number[] | { o: number[] })[]).map((r) => {
         if (!Array.isArray(r)) {     // record format v2 (tools/buildings_tiles.py): outer ring in "o"
           const q = r.o, xs = q.filter((_, n) => n % 2 === 0), ys = q.filter((_, n) => n % 2 === 1);
@@ -157,7 +153,7 @@ function roads(i: number, j: number): Promise<Roads> {
   const k = `${i}_${j}`;
   if (!roadCache.has(k)) {
     if (roadCache.size > 64) roadCache.delete(roadCache.keys().next().value!);
-    roadCache.set(k, fetch(`${cfg.base}/r/${k}.json`).then((r) => (r.ok ? r.json() : { r: [] })).catch(() => ({ r: [] })).then((d) => {
+    roadCache.set(k, files.then((f) => f.json(`r/${k}.json`)).catch(() => null).then((d) => d ?? { r: [] }).then((d) => {
       const out: Roads = { seg: [], grid: new Map() };
       for (const rr of d.r as number[][]) {
         const hw = rr[1] / 2;
@@ -211,7 +207,7 @@ function lidarTrees(i9: number, j9: number, dir = cfg.treeDir ?? "t"): Promise<L
   if (!treeCache.has(k)) {
     if (treeCache.size > 24) treeCache.delete(treeCache.keys().next().value!);
     const S9 = cfg.root / 512, ox = -cfg.root / 2 + i9 * S9, oy = -cfg.root / 2 + j9 * S9;
-    treeCache.set(k, fetch(`${cfg.base}/${dir}/${i9}_${j9}.bin`).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(4))).then((b) => {
+    treeCache.set(k, files.then((f) => f.bytes(`${dir}/${i9}_${j9}.bin`)).then((b) => b ?? new ArrayBuffer(4)).then((b) => {
       const v = new DataView(b), n = v.getUint32(0, true), out: LidarTree[] = new Array(n);
       // crown radius: the mean of the segment's N/E/S/W extents x 1.15, not its equal-area radius. Discs of equal
       // area centred on the tops left a third of the lidar's canopy open (4.2, tools/canopy_check.py); real crowns
@@ -244,7 +240,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
   treeSet ??= new Set(cfg.treeTiles ?? []);
   const lidar = treeSet.has(`${job.i >> 1}_${job.j >> 1}`);
-  const [veg, hts, blds, found, rds] = await Promise.all([pixels(`${cfg.base}/v/${L}/${job.key}.webp`).catch(() => new Uint8ClampedArray(cfg.vegPx * cfg.vegPx * 4)), heights(job.i, job.j),
+  const [veg, hts, blds, found, rds] = await Promise.all([pixels(`v/${L}/${job.key}.webp`).catch(() => new Uint8ClampedArray(cfg.vegPx * cfg.vegPx * 4)), heights(job.i, job.j),
     footprints(job.i >> 1, job.j >> 1), lidar ? lidarTrees(job.i >> 1, job.j >> 1) : Promise.resolve([]), roads(job.i >> 1, job.j >> 1)]);
   // canopy occupancy (crown discs at 2 m) over this tile plus a 30 m margin, from this and the neighbouring
   // lidar tiles: a tree with open ground beside it stands on a forest edge (4.4)
@@ -683,7 +679,7 @@ function dryTint(V: ScatterVariant, pc: number[]): number[] {
  *  is the photo's under them (the canopy-colour tiles are forest-weighted and empty in the desert). Linear RGB. */
 async function photoTile(i: number, j: number): Promise<((x: number, y: number) => number[]) | null> {
   const S = cfg.root / 2 ** (L + 1), half = cfg.root / 2;
-  const parts = await Promise.all([0, 1, 2, 3].map((d) => pixelsRaw(`${cfg.base}/c/${L + 1}/${2 * i + (d & 1)}_${2 * j + (d >> 1)}.avif`).catch(() => null)));
+  const parts = await Promise.all([0, 1, 2, 3].map((d) => pixelsRaw(L + 1, 2 * i + (d & 1), 2 * j + (d >> 1)).catch(() => null)));
   if (parts.every((p) => !p)) return null;
   const W = Math.round(Math.sqrt(parts.find((p) => p)!.length / 4)), I = W - 2;      // tiles carry a 1 px apron
   return (x: number, y: number) => {
@@ -741,6 +737,7 @@ self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
   const m = e.data;
   if (m.type === "init") {
     cfg = m; kindLum = null;
+    files = Files.open(m.base, m.packed);
     ftReady = loadForestType(m);
     m.variants.forEach((v, i) => {
       // western conifers: the stand list holds the forest-grown models only; open-grown ones come in by the edge rules

@@ -650,7 +650,7 @@ def _bake_block(job):
                 index["colour"].setdefault(str(L), {})[f"{i}_{j}"] = 1
                 if mask is not None:
                     Image.fromarray(np.ascontiguousarray(mask[r0:r0 + 258, c0:c0 + 258]), "RGBA").save(
-                        out / "m" / str(L) / f"{i}_{j}.webp", "WEBP", quality=85, method=WEBP_METHOD, exact=True)
+                        out / "m" / str(L) / f"{i}_{j}.webp", "WEBP", quality=95, method=WEBP_METHOD, exact=True)
                     index["mask"].setdefault(str(L), {})[f"{i}_{j}"] = 1
         if L > BLOCK_L:
             f = a.astype(np.uint16)

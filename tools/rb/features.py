@@ -582,7 +582,6 @@ def inpaint(slug: str, cm: Mosaic, keep: np.ndarray, fillc: np.ndarray, x0: floa
     from webtiles import save_colour
     from .spec import fspaths as _fsp
     orig = _fsp.CACHE / slug / "c_orig"
-    book_p = orig / "edited.json"
     book = _book(slug)
     wdir = reg.region_dir(slug)
     a = cm.a.copy()
@@ -634,9 +633,19 @@ def inpaint(slug: str, cm: Mosaic, keep: np.ndarray, fillc: np.ndarray, x0: floa
             p2 = save_colour(pp.with_suffix(""), par)
             book[f"12/{pk}"] = hashlib.sha256(p2.read_bytes()).hexdigest()[:16]
             edited_now.add(f"12/{pk}")
-    orig.mkdir(parents=True, exist_ok=True)
-    book_p.write_text(json.dumps(book))
+    _EDITED.update({k: book[k] for k in [f"{LC}/{q}" for q in cm.keys] + list(edited_now) if k in book})
     return n
+
+
+_EDITED: dict = {}             # tiles this process edited: the stage merges them into the book (bake)
+
+
+def _job(a) -> tuple[str, dict, dict]:
+    """One tile in a worker process; a batch's tiles never touch (bake), so files and the book are safe."""
+    slug, i, j, roads, book = a
+    _BOOK[slug] = book
+    _EDITED.clear()
+    return f"{i}_{j}", bake_tile(slug, i, j, roads), dict(_EDITED)
 
 
 # ---------------------------------------------------------------- dry-land shrubs (6B.3)
@@ -803,20 +812,32 @@ def bake(r: Region) -> dict:
     tot = {"lines": 0, "length_m": 0.0, "stall_lines": 0, "stall_filled": 0, "cars": 0, "tiles_inpainted": 0}
     resid = []
     t0 = time.time()
-    for i, j in tiles:
-        k = f"{i}_{j}"
+    # Side by side (WORKPLAN 12.4: one tile at a time took 13 of pax_dev's 19 build minutes). A tile reads 40 m of
+    # its neighbours' photo and edits its own, so each batch takes every other row and column: no two of them touch.
+    from concurrent.futures import ProcessPoolExecutor
+    from .spec import fspaths as _fsp
+    book = _book(r.slug)
+    bp = _fsp.CACHE / r.slug / "c_orig" / "edited.json"
+    bp.parent.mkdir(parents=True, exist_ok=True)
+
+    def roads_of(k):
         p = rd / f"{k}.json"
-        roads = json.loads(p.read_text())["r"] if p.exists() else []
-        res = bake_tile(r.slug, i, j, roads)
-        if not res:
-            continue
-        (out / f"{k}.json").write_text(json.dumps(res, separators=(",", ":")))
-        index[k] = len(res["paint"])
-        for q in tot:
-            tot[q] += res["stats"].get(q, 0)
-        if "resid_m" in res["stats"]:
-            resid.append(res["stats"]["resid_m"])
-        print(f"    {k}: {len(res['paint'])} paint records ({time.time() - t0:.0f} s)", flush=True)
+        return json.loads(p.read_text())["r"] if p.exists() else []
+    with ProcessPoolExecutor(int(os.environ.get("FEATURES_JOBS", "5"))) as ex:
+        for ph in range(4):
+            batch = [(i, j) for i, j in tiles if (i % 2) + 2 * (j % 2) == ph]
+            for k, res, ed in ex.map(_job, [(r.slug, i, j, roads_of(f"{i}_{j}"), book) for i, j in batch]):
+                book.update(ed)
+                if not res:
+                    continue
+                (out / f"{k}.json").write_text(json.dumps(res, separators=(",", ":")))
+                index[k] = len(res["paint"])
+                for q in tot:
+                    tot[q] += res["stats"].get(q, 0)
+                if "resid_m" in res["stats"]:
+                    resid.append(res["stats"]["resid_m"])
+                print(f"    {k}: {len(res['paint'])} paint records ({time.time() - t0:.0f} s)", flush=True)
+            bp.write_text(json.dumps(book))
     reg.update_layer(r.slug, "features", level=L9, tiles=dict(sorted(index.items())))
     tot["length_m"] = round(tot["length_m"])
     if resid:

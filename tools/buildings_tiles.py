@@ -37,6 +37,7 @@ from shapely.geometry import shape
 
 sys.path.insert(0, str(Path(__file__).parent))
 import bldg  # noqa: E402
+import footprint  # noqa: E402
 from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, world  # noqa: E402
 
 L = 9
@@ -155,7 +156,7 @@ def dry_mask(w, x0: float, y1: float, n: int, res: float) -> np.ndarray | None:
     return out if out.any() else None
 
 
-def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bool = False, dry: np.ndarray | None = None):
+def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bool = False, dry: np.ndarray | None = None, share: np.ndarray | None = None):
     """Footprints (world-frame polygons) from an nDSM window and NAIP on the same grid."""
     nd = nd.copy()
     nd[(nd < -1) | (nd > MAX_HAG)] = 0
@@ -172,15 +173,14 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bo
     cand |= (nd >= MIN_H) & (ndvi < ROOF_NDVI) & (rough < ROOF_ROUGH) & (bright > ROOF_BRIGHT) & (True if dry is None else ~dry)
     if dry is not None:
         cand &= ~dry | ((ndvi < DRY_NDVI) & (rough < DRY_ROUGH))
+    if share is not None:
+        # the returns' own evidence (roof_share): roofs the photo shows dark or green, crowns it shows bare
+        s = np.nan_to_num(share, nan=0.0)
+        cand |= (nd >= MIN_H) & (s > 0.7) & (plane_rms(nd) < 0.4) & (ndvi < 0.5) & (True if dry is None else ~dry)
+        cand &= (s > 0.15) | (rough < 0.4)
     cand = ndimage.binary_opening(cand, iterations=2)
     cand = ndimage.binary_closing(cand, iterations=2)
-    holes = ndimage.binary_fill_holes(cand) & ~cand
-    hl, hn = ndimage.label(holes)
-    if hn:
-        hs = ndimage.sum(holes, hl, np.arange(1, hn + 1)) * RES * RES
-        hm = np.asarray(ndimage.median(nd, hl, np.arange(1, hn + 1)))
-        # courtyards (ground level, 25 m2+) stay open; pinholes and gaps up on the roof fill
-        cand |= np.isin(hl, np.nonzero((hs < bldg.MIN_HOLE_M2) | (hm >= MIN_H))[0] + 1)
+    cand = fill_roof_holes(cand, nd, share)     # courtyards stay open; pinholes and plant up on the roof fill
     lab, n = ndimage.label(cand)
     if not n:
         return (np.zeros(nd.shape, bool) if mask_only else []), nd
@@ -210,6 +210,97 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bo
     return out, nd
 
 
+def plane_rms(a: np.ndarray, k: int = 5) -> np.ndarray:
+    """Residual (m) of the best plane through each k x k window: roofs are planes, crowns aren't."""
+    a = a.astype(np.float64)
+    r = np.arange(k) - (k - 1) / 2
+    X = np.tile(r, (k, 1)) / (k * k)
+    v = (r ** 2).mean()
+    u = lambda z: ndimage.uniform_filter(z, k)
+    m = u(a)
+    gx, gy = ndimage.correlate(a, X) / v, ndimage.correlate(a, X.T) / v
+    return np.sqrt(np.maximum(u(a * a) - m * m - (gx ** 2 + gy ** 2) * v, 0))
+
+
+def roof_share(lid: Path, i: int, j: int, nd: np.ndarray) -> np.ndarray | None:
+    """0..1 per 1 m cell: how roof-like the lidar's returns are within 2.5 m, among the cells above MIN_H. Pulses
+    scatter down through a crown (returns of one cell spread over metres) and stop at a roof (they agree to
+    centimetres); lidar with a building class says it outright (a tall cell without a vegetation return).
+    NaN where nothing around is tall; None without the statistics."""
+    p = lid / f"{i}_{j}_veg.tif"
+    if not p.exists():
+        return None
+    out = np.zeros((2, *nd.shape), np.float32)
+    S, m = int(round(ROOT / 2 ** L)), int(MARGIN)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            p = lid / f"{i + di}_{j + dj}_veg.tif"
+            if not p.exists():
+                continue
+            r0, c0 = m - dj * S, m + di * S
+            rs, re, cs, ce = max(r0, 0), min(r0 + S, nd.shape[0]), max(c0, 0), min(c0 + S, nd.shape[1])
+            from rasterio.windows import Window
+            with rasterio.open(p) as src:
+                if (src.height, src.width) == (S, S):
+                    out[:, rs:re, cs:ce] = src.read([1, 3], window=Window(cs - c0, rs - r0, ce - cs, re - rs))
+    cnt, sd = out
+    tall = (nd >= MIN_H) & (nd <= MAX_HAG)
+    known = tall & ((cnt >= 2) | (cnt < 1))
+    roof = known & ((cnt < 1) | (sd < 0.35))
+    u = lambda z: ndimage.uniform_filter(z.astype(np.float32), 5)
+    k = u(known)
+    return np.where(k > 0.06, u(roof) / np.maximum(k, 1e-3), np.nan)
+
+
+def fill_roof_holes(b: np.ndarray, nd: np.ndarray, share: np.ndarray | None) -> np.ndarray:
+    """Close the holes of a building mask that are roof: pinholes, and enclosed plant that stands up there everywhere.
+    A courtyard stays open, also one full of trees: its crowns are as high as the roof, but there is ground between
+    them and the pulses scatter (Brooklyn's garden blocks were roofed over from wall to wall, WORKPLAN 12.3)."""
+    holes = ndimage.binary_fill_holes(b) & ~b
+    hl, hn = ndimage.label(holes)
+    if not hn:
+        return b
+    ix = np.arange(1, hn + 1)
+    size = ndimage.sum(holes, hl, ix) * RES * RES
+    full = ndimage.mean(nd >= MIN_H, hl, ix)
+    fill = np.asarray(full) >= 0.8
+    if share is not None:
+        fill &= (np.asarray(ndimage.mean(np.nan_to_num(share, nan=0.0), hl, ix)) >= 0.12) | (np.asarray(ndimage.median(nd, hl, ix)) > TREE_TOP)
+    return b | np.isin(hl, np.nonzero((size < bldg.MIN_HOLE_M2) | fill)[0] + 1)
+
+
+TREE_TOP = 28.0                 # m: nothing taller than this in a city is a tree
+
+
+def city_mask(nd: np.ndarray, share: np.ndarray | None) -> np.ndarray:
+    """Buildings of a dense city from the lidar alone (1 m grid). The photo can't decide there: towers lean across
+    their neighbours and shade the streets, so its green and dark pixels belong to other things than the lidar cell
+    under them (that cut pieces out of NYC's blocks)."""
+    nd = nd.copy()
+    nd[(nd < -1) | (nd > MAX_HAG)] = 0
+    nd = ndimage.grey_closing(nd, size=3)
+    tall = nd >= MIN_H
+    flat = plane_rms(nd) < 0.3
+    if share is None:
+        t9 = np.maximum(ndimage.uniform_filter(tall.astype(np.float32), 9), 1e-3)
+        share = ndimage.uniform_filter((tall & flat).astype(np.float32), 9) / t9
+    s = np.nan_to_num(share, nan=0.0)
+    b = tall & ((nd > TREE_TOP) | (s > 0.3) | (flat & (s > 0.15)))
+    b = ndimage.binary_opening(b, iterations=2)
+    # it must hold real roof somewhere: 12 m2 of clearly roof-like, even cells
+    core = tall & ((s > 0.6) & (flat | (nd > 12)) | (nd > TREE_TOP))
+    lab, n = ndimage.label(b)
+    if n:
+        b &= (ndimage.sum(core, lab, np.arange(n + 1)) >= 12)[lab]
+    # roof cells between accepted ones (plant, parapets, stair heads: rough but enclosed)
+    b |= ndimage.binary_closing(b, iterations=3) & tall
+    lab, n = ndimage.label(b)
+    if n:
+        size = ndimage.sum(b, lab, np.arange(n + 1))
+        b &= (size >= MIN_AREA)[lab]
+    return fill_roof_holes(b, nd, share)
+
+
 def values(a: np.ndarray, g, x0, y1, erode=0.0):
     """Pixels of grid a (NW corner x0, y1; RES) inside polygon g (eroded when it stays big enough)."""
     from rasterio.features import geometry_mask
@@ -234,7 +325,9 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
     dry = dry_mask(w, x0, y1, nd.shape[0], RES)
     # (the lidar's vegetation-only CHM can't veto roofs: luke_dev's 2020 lidar leaves buildings unclassified, so the
     # CHM holds every house; tried 2026-12-21, it removed 3/4 of the subdivision)
-    cand1, ndc = detect(nd, rgbn, x0, y1, mask_only=True, dry=dry)
+    share = roof_share(lid, i, j, nd)
+    cand1 = city_mask(nd, share) if DENSE_URBAN else detect(nd, rgbn, x0, y1, mask_only=True, dry=dry, share=share)[0]
+    sh5 = np.repeat(np.repeat(np.nan_to_num(share, nan=0.0), 2, 0), 2, 1) if share is not None else None
     D = roof_surface(lid, i, j, nd)
     r5 = bldg.RES
     cand = np.repeat(np.repeat(cand1, 2, 0), 2, 1) & (D >= MIN_H - 0.5)
@@ -245,6 +338,9 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
     # Grow it back at 0.5 m over roof-high, non-vegetated pixels, up to GROW_M.
     ndvi5 = (rgb5[..., 3] - rgb5[..., 0]) / np.maximum(rgb5[..., 3] + rgb5[..., 0], 1)
     ok = (D >= MIN_H - 0.5) & (ndvi5 < MAX_NDVI)
+    if DENSE_URBAN:                            # as in city_mask: a taller cell, or one as flat as a roof, whatever the photo shows
+        ok = (D >= MIN_H - 0.5) & ((D > TREE_TOP) | (sh5 > 0.25 if sh5 is not None else ndvi5 < 0.1))
+    crown = (D >= MIN_H) & ~ok                 # under a crown the mask says little about the wall
     core = cand.copy()
     for _ in range(int(round(GROW_M / r5))):
         cand |= ndimage.binary_dilation(cand) & ok
@@ -268,7 +364,7 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         if any(h[0] <= cx <= h[2] and h[1] <= cy <= h[3] for h in hero):
             continue
         recs += block_parts(D[r0:r1, c0:c1], M, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k),
-                            roads[r0:r1, c0:c1], M & core[r0:r1, c0:c1])
+                            roads[r0:r1, c0:c1], M & core[r0:r1, c0:c1], crown[r0:r1, c0:c1])
     front_dirs(recs, roads, x0, y1, r5)
     return recs
 
@@ -316,12 +412,12 @@ def region_dir_of(w):
     return region.region_dir(w["name"])
 
 
-def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None, core=None) -> list:
+def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None, core=None, crown=None) -> list:
     """Parts of one block. D, M, rgb: the block's crop at 0.5 m whose NW corner is (cx0, cy1). core: M before it
     grew to the eaves (tile()); the crown test judges its shape, since the grown edge is ragged on any roof."""
     r5 = bldg.RES
     # wall direction from the core: the grown edge adds stray pixels that can tip the angle
-    phi = bldg.dominant_angle(core if core is not None and core.sum() >= 40 else M)
+    phi = footprint.block_angle(core if core is not None and core.sum() >= 40 else M, D)
     F = bldg.Frame(M.shape, phi)
     Da = F.to_aligned(np.where(M, D, 0), 1)
     Ma = F.to_aligned(M.astype(np.float32), 1) > 0.5
@@ -351,10 +447,14 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
         DROPS["spike"] = DROPS.get("spike", 0) + 1; return []
     lab = bldg.split_parts(Da, Ma)
     ids = [k for k in np.unique(lab) if k]
+    Sa = F.to_aligned(crown.astype(np.float32), 1) > 0.5 if crown is not None else np.zeros(Ma.shape, bool)
+    level = {k: float(np.median(Da[lab == k])) for k in ids}
     u = (math.cos(phi), -math.sin(phi))               # aligned +col direction in the world (x east, y north)
 
+    org = np.zeros(2)                                 # NW corner of the part's window (below) in the aligned block
+
     def world(rc: np.ndarray) -> np.ndarray:          # aligned centre coords (r, c) -> world (x, y)
-        ic = F.back(rc)
+        ic = F.back(np.asarray(rc, float) + org)
         return np.stack([cx0 + (ic[:, 1] + 0.5) * r5, cy1 - (ic[:, 0] + 0.5) * r5], 1)
 
     def ring_world(coords) -> list:                   # aligned corner coords (x = col, y = row) -> flat world list
@@ -363,9 +463,22 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
         return [round(float(v), 2) for xy in w for v in xy]
 
     out = []
+    block = dict(Da=Da, lab=lab, Sa=Sa, Ra=Ra, rgba=rgba, green=green)
+    boxes = ndimage.find_objects(lab)
     for k in ids:
+        # a city block holds hundreds of parts: work in the part's own window
+        win = tuple(slice(max(0, q.start - 14), q.stop + 14) for q in boxes[k - 1])
+        org[:] = win[0].start, win[1].start
+        Da, lab, Sa, Ra, rgba, green = (block[n][win] for n in ("Da", "lab", "Sa", "Ra", "rgba", "green"))
         P = lab == k
-        poly = bldg.outline(P)
+        # Parts are drawn one by one, so a lower one runs 1.5 m on under its taller neighbours and right through the
+        # ones standing on it: no slits between them, and its walls are its own outer walls
+        higher = np.isin(lab, [q for q in np.unique(lab) if q and q != k and level[q] > level[k] + 1.0])
+        Pn = P
+        if higher.any():
+            Pn = P | (ndimage.binary_dilation(P, iterations=3) & higher)
+            Pn |= ndimage.binary_fill_holes(Pn) & higher
+        poly = footprint.regular(Pn, Sa | higher, turn=len(ids) > 1 or area > 1500)
         if poly is None or poly.area * r5 * r5 < 12:
             DROPS["no_outline"] = DROPS.get("no_outline", 0) + 1; continue
         inner = ndimage.binary_erosion(P, iterations=2)
@@ -440,7 +553,8 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
             rec["q"] = q
             rec["e"] = round(float(np.percentile(hv, 5)), 2)
         elif form != bldg.FLAT:
-            rects = bldg.wings(P) or bldg.rectangles(poly)
+            Pr = footprint.raster(poly, P.shape)           # wings of the drawn outline, not of the ragged mask
+            rects = bldg.wings(Pr) or bldg.rectangles(poly)
             # each wing its own form (5B.3): an L of two gables read as one hip when classified whole
             wform = {}
             if len(rects) > 1:
@@ -516,19 +630,20 @@ def main():
     ap.add_argument("world")
     ap.add_argument("--only")
     ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--out", help="write the tiles there and leave the region alone (look-dev)")
     a = ap.parse_args()
     w = world(a.world)
     lid = cache_dir(w) / "lidar"
     spec = json.loads((Path(__file__).parent / "regions.json").read_text())["regions"].get(w["name"], {})
     dense = bool(spec.get("dense_urban"))
     import region
-    out = region.region_dir(w["name"]) / "b"
+    out = Path(a.out) if a.out else region.region_dir(w["name"]) / "b"
     out.mkdir(parents=True, exist_ok=True)
     # every tile gets its buildings, hero area included: the runtime hides them under an AOI that brings its own
     keys = [k for k in a.only.split(",") if k != "none"] if a.only else sorted(p.name[:-9] for p in lid.glob("*_ndsm.tif"))
     m = region.load_or_new(w["name"])
     idx = {"level": L, "tiles": dict(m.get("layers", {}).get("buildings", {}).get("tiles", {}))}
-    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2, dense_urban=dense)
+    save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2, dense_urban=dense) if not a.out else None
     t0 = time.time()
     with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(w["name"], dense)) as ex:
         for n, (k, recs) in enumerate(ex.map(_one, keys)):

@@ -342,6 +342,11 @@ def _ss(x, a, b):
 COLOUR_EXT = ".avif"
 
 
+# The tiles are working files: tools/pack.py codes them once more for the region that ships (q55 units). At q60 here
+# that second pass cost 6 SSIMULACRA2 points against coding the photo directly; at q82 under 2.
+WORK_Q = 82
+
+
 def save_colour(stem: Path, rgba: np.ndarray) -> Path:
     """Write one colour tile (RGB + water alpha, RGB kept under alpha 0) at `stem` + COLOUR_EXT."""
     p = stem.with_suffix(COLOUR_EXT)
@@ -357,7 +362,7 @@ def save_colour(stem: Path, rgba: np.ndarray) -> Path:
         ww = np.clip((w - 0.5) * 4, 0, 1)[..., None]
         sm = np.stack([ndimage.gaussian_filter(rgba[..., c] * w, 12) / den for c in range(3)], -1)
         rgba[..., :3] = np.clip(rgba[..., :3] * (1 - ww) + sm * ww + 0.5, 0, 255).astype(np.uint8)
-    Image.fromarray(np.ascontiguousarray(rgba), "RGBA").save(p, "AVIF", quality=60, subsampling="4:4:4", speed=8, max_threads=1)
+    Image.fromarray(np.ascontiguousarray(rgba), "RGBA").save(p, "AVIF", quality=WORK_Q, subsampling="4:4:4", speed=9, max_threads=1)
     return p
 
 

@@ -80,56 +80,83 @@ class Frame:
 
 
 def ortho_simplify(pts: list, min_len: float) -> list:
-    """Remove steps shorter than min_len from a closed axis-aligned ring (list of (x, y), no repeat).
-    Plain floats (WORKPLAN 11.4: NumPy on 2-vectors was most of the buildings stage's time)."""
-    import math
-    p = [(float(q[0]), float(q[1])) for q in pts]
-    ln = lambda v: math.sqrt(v[0] * v[0] + v[1] * v[1])
+    """Remove steps shorter than min_len from a closed axis-aligned ring (list of (x, y), no repeat): the shortest
+    first, each slid onto its longer neighbour (a step) or cut off at its base (a notch or bump). A linked list and
+    a heap: a ragged city block has thousands of steps, and rescanning the ring for each one took most of the
+    buildings stage (WORKPLAN 12.3)."""
+    import heapq
+    X, Y = [float(q[0]) for q in pts], [float(q[1]) for q in pts]
+    n = len(X)
+    P, N = [(k - 1) % n for k in range(n)], [(k + 1) % n for k in range(n)]
+    live, ver, left = [True] * n, [0] * n, n
+    heap = []
 
-    def drop_collinear(p):
-        out = []
-        for k in range(len(p)):
-            a, b, c = p[k - 1], p[k], p[(k + 1) % len(p)]
-            if abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) > 1e-6:
-                out.append(b)
-        return out
+    def push(k):
+        ver[k] += 1
+        j = N[k]
+        heapq.heappush(heap, (abs(X[j] - X[k]) + abs(Y[j] - Y[k]), k, ver[k]))
 
-    p = drop_collinear(p)
-    for _ in range(500):
-        if len(p) <= 4:
+    def tidy(todo):
+        """drop vertices that turn nowhere, around the ones just moved"""
+        nonlocal left
+        while todo:
+            k = todo.pop()
+            if not live[k] or left <= 3:
+                continue
+            a, c = P[k], N[k]
+            if abs((X[k] - X[a]) * (Y[c] - Y[k]) - (Y[k] - Y[a]) * (X[c] - X[k])) <= 1e-6:
+                live[k] = False
+                left -= 1
+                N[a], P[c] = c, a
+                todo += [a, c]
+    tidy(list(range(n)))
+    for k in range(n):
+        if live[k]:
+            push(k)
+    while heap and left > 4:
+        L, B, v = heapq.heappop(heap)
+        if not live[B] or v != ver[B]:
+            continue
+        if L >= min_len:
             break
-        n = len(p)
-        lens = [ln((p[(k + 1) % n][0] - p[k][0], p[(k + 1) % n][1] - p[k][1])) for k in range(n)]
-        k = min(range(n), key=lens.__getitem__)          # first minimum, as np.argmin
-        if lens[k] >= min_len:
+        C = N[B]
+        A, D = P[B], N[C]
+        d1x, d1y, d3x, d3y = X[B] - X[A], Y[B] - Y[A], X[D] - X[C], Y[D] - Y[C]
+        cx, cy = X[C] - X[B], Y[C] - Y[B]
+        first = abs(d1x) + abs(d1y) < abs(d3x) + abs(d3y)
+        if d1x * d3x + d1y * d3y > 0:             # a step: slide the shorter neighbour onto the other's line
+            if first:
+                X[A] += cx; Y[A] += cy; gone = B
+            else:
+                X[D] -= cx; Y[D] -= cy; gone = C
+        elif first:                               # a notch or bump: cut it off at the base
+            X[C] -= d1x; Y[C] -= d1y; gone = B
+        else:
+            X[B] += d3x; Y[B] += d3y; gone = C
+        live[gone] = False
+        left -= 1
+        N[P[gone]], P[N[gone]] = N[gone], P[gone]
+        near = [A, B, C, D, P[A], N[D]]
+        tidy([q for q in near if live[q]])
+        # edges that changed: those starting at any live vertex around here
+        seen = set()
+        for q in near:
+            while not live[q]:
+                q = P[q]
+            for e in (P[q], q, N[q]):
+                if e not in seen and live[e]:
+                    seen.add(e)
+                    push(e)
+    k0 = next((k for k in range(n) if live[k]), None)
+    if k0 is None:
+        return []
+    out, k = [], k0
+    while True:
+        out.append((X[k], Y[k]))
+        k = N[k]
+        if k == k0 or len(out) > n:
             break
-        A, B, C, D = p[(k - 1) % n], p[k], p[(k + 1) % n], p[(k + 2) % n]
-        d1, d3 = (B[0] - A[0], B[1] - A[1]), (D[0] - C[0], D[1] - C[1])
-        cb = (C[0] - B[0], C[1] - B[1])
-        if d1[0] * d3[0] + d1[1] * d3[1] > 0:     # a step: slide the shorter neighbour onto the other's line
-            if ln(d1) < ln(d3):
-                p[(k - 1) % n] = (A[0] + cb[0], A[1] + cb[1])
-                p[k] = C
-            else:
-                p[(k + 2) % n] = (D[0] - cb[0], D[1] - cb[1])
-                p[(k + 1) % n] = B
-        else:                                     # a notch or spike: cut it off at the base
-            if ln(d1) < ln(d3):
-                p[k] = A
-                p[(k + 1) % n] = (C[0] + (A[0] - B[0]), C[1] + (A[1] - B[1]))
-            else:
-                p[(k + 1) % n] = D
-                p[k] = (B[0] + (D[0] - C[0]), B[1] + (D[1] - C[1]))
-        p = drop_collinear(list(p))
-        # remove duplicates
-        q2 = []
-        for q in p:
-            if not q2 or ln((q[0] - q2[-1][0], q[1] - q2[-1][1])) > 1e-6:
-                q2.append(q)
-        if len(q2) > 1 and ln((q2[0][0] - q2[-1][0], q2[0][1] - q2[-1][1])) < 1e-6:
-            q2.pop()
-        p = q2
-    return [tuple(q) for q in p]
+    return out
 
 
 def outline(mask: np.ndarray) -> Polygon | None:
@@ -190,21 +217,34 @@ def split_parts(D: np.ndarray, M: np.ndarray) -> np.ndarray:
     # every block cell joins its nearest kept part
     _, idx = ndimage.distance_transform_edt(lab == 0, return_indices=True)
     lab = np.where(M, lab[idx[0], idx[1]], 0)
-    # merge neighbours whose heights barely differ (noise split a roof)
+    # merge neighbours whose heights barely differ (noise split a roof): lowest difference first
     for _ in range(3):
-        ids = [k for k in np.unique(lab) if k]
-        med = {k: float(np.median(D[lab == k])) for k in ids}
+        n = int(lab.max())
+        if n < 2:
+            break
+        med = np.concatenate([[0.0], np.nan_to_num(np.asarray(ndimage.median(D, lab, np.arange(1, n + 1)), float))])
+        pairs = set()
+        for a, b in ((lab[1:], lab[:-1]), (lab[:, 1:], lab[:, :-1])):
+            q = (a != b) & (a > 0) & (b > 0)
+            pairs |= set(zip(*np.sort(np.stack([a[q], b[q]]), 0).tolist()))
+        to = np.arange(n + 1)
+
+        def root(k):
+            while to[k] != k:
+                k = to[k]
+            return k
         merged = False
-        for k in ids:
-            ring = ndimage.binary_dilation(lab == k) & (lab != k) & (lab > 0)
-            for nb in np.unique(lab[ring]):
-                if nb and abs(med[k] - med[nb]) < 1.0:
-                    lab[lab == nb] = k
-                    merged = True
-            if merged:
+        for a, b in sorted(pairs, key=lambda q: (abs(med[q[0]] - med[q[1]]), q)):
+            if abs(med[a] - med[b]) >= 1.0:
                 break
+            ra, rb = root(a), root(b)
+            # chained merges must not add up to a step: compare against what each side already is
+            if ra != rb and abs(med[ra] - med[rb]) < 1.0:
+                to[rb] = ra
+                merged = True
         if not merged:
             break
+        lab = np.array([root(k) for k in range(n + 1)])[lab]
     out = np.zeros_like(lab)
     for new, k in enumerate([k for k in np.unique(lab) if k], 1):
         out[lab == k] = new

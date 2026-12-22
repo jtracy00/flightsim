@@ -32,6 +32,8 @@ export interface RegionManifest {
   files_extra?: string[];
   sources: { name: string; url?: string; licence?: string; flown?: string[] }[];
   sealed?: boolean;
+  /** set once the region is packed (tools/pack.py): tiles are read from pack.bin instead of single files */
+  pack?: { version: number };
 }
 
 export const regionBase = (slug: string) => `/regions/${slug}`;

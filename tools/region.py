@@ -125,7 +125,11 @@ def index(m: dict) -> dict:
 
 
 def tile_paths(m: dict):
-    """Every tile file the manifest indexes, as paths relative to the region folder."""
+    """Every tile file the manifest indexes, as paths relative to the region folder. A packed region (tools/pack.py)
+    ships pack.bin + pack.json; its tiles are links to the build's working files and not part of it."""
+    if m.get("pack"):
+        yield from ("pack.bin", "pack.json", *m.get("files_extra", []))
+        return
     for layer, spec in m.get("layers", {}).items():
         tiles = spec.get("tiles", {})
         if isinstance(tiles, dict) and tiles and all(isinstance(v, dict) for v in tiles.values()):   # per level
@@ -208,7 +212,12 @@ def seal(slug: str) -> dict:
     (d / FILES).write_text(body)
     stats = {}
     sizes = {f: (d / f).stat().st_size for f in files}
+    packed = m.get("pack", {}).get("by", {})
     for layer, spec in m.get("layers", {}).items():
+        if packed:                             # pack groups: a folder ("t") or a folder's level ("c13")
+            b = sum(v for k, v in packed.items() if re.fullmatch(re.escape(spec["dir"]) + r"\d*", k))
+            stats[layer] = {"files": 0, "bytes": b, **coverage(m, spec)}
+            continue
         fs = [f for f in files if f.startswith(spec["dir"] + "/")]
         stats[layer] = {"files": len(fs), "bytes": sum(sizes[f] for f in fs), **coverage(m, spec)}
     m["format"] = FORMAT
@@ -275,6 +284,22 @@ def verify(slug: str, quick: bool = False) -> list[str]:
             problems.append(f"corrupt (sha256 differs): {f}")
         if len(bad) > 20:
             problems.append(f"... {len(bad) - 20} more corrupt")
+    if m.get("pack") and not problems:
+        idx = json.loads((d / "pack.json").read_text())
+        end = max((e[0] + e[1] for e in idx["files"].values()), default=0)
+        if end != (d / "pack.bin").stat().st_size:
+            problems.append(f"pack.bin is {(d / 'pack.bin').stat().st_size} bytes, its index covers {end}")
+        for name, spec in m["layers"].items():   # every indexed tile can be found: its unit, the finer level's, or itself
+            t = spec.get("tiles", {})
+            if not (isinstance(t, dict) and t and all(isinstance(v, dict) for v in t.values())):
+                continue
+            for L, ks in t.items():
+                for k in ks:
+                    i, j = map(int, k.split("_"))
+                    if not (f"{spec['dir']}{L}/{i >> 2}_{j >> 2}" in idx["files"] or f"{spec['dir']}{int(L) + 1}/{i >> 1}_{j >> 1}" in idx["files"]
+                            or f"{spec['dir']}/{L}/{k}{spec['ext']}" in idx["files"]):
+                        problems.append(f"not in the pack: {name} {L}/{k}")
+                        break
     for f in m.get("files_extra", []):
         if f.endswith(".json") and (d / f).exists():
             try:

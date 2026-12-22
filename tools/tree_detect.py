@@ -461,6 +461,84 @@ def shrubs(big: np.ndarray, B: int, n: int, bad: np.ndarray, veg: np.ndarray | N
     return rec
 
 
+ROOFLIKE = 0.55                                  # roof_share at a trunk above which its "crown" is a roof
+MIN_KEEP_R = 1.0                                 # m: a crown squeezed smaller than this beside a wall goes
+WALL_SHIFT_MAX = 2.0                             # m a trunk may move away from a wall
+
+
+def roof_heights(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray:
+    """Height (m) of the drawn buildings on the bordered 0.5 m tile, 0 outside them"""
+    from PIL import Image, ImageDraw
+    size = n + 2 * B
+    img = Image.new("F", (size, size), 0)
+    d = ImageDraw.Draw(img)
+    ox, oy = -ROOT / 2 + i * S9 - B * RES, -ROOT / 2 + (j + 1) * S9 + B * RES
+    recs = []
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            f = _fsp.REGIONS / slug / "b" / f"{i + di}_{j + dj}.json"
+            if f.exists():
+                for b in json.loads(f.read_text())["b"]:
+                    recs.append((float(b["e"] if isinstance(b, dict) else b[1]), bldg.rec_ring(b)))
+    for e, ring in sorted(recs, key=lambda q: q[0]):              # the highest part wins
+        pts = [((x - ox) / RES, (oy - y) / RES) for x, y in ring]
+        if len(pts) >= 3 and max(p[0] for p in pts) > 0 and min(p[0] for p in pts) < size:
+            d.polygon(pts, fill=e)
+    return np.asarray(img)
+
+
+def roof_like(slug: str, i: int, j: int, B: int, n: int) -> np.ndarray | None:
+    """buildings_tiles.roof_share on the bordered 0.5 m tile"""
+    import buildings_tiles as bt
+    lid = _fsp.CACHE / slug / "lidar"
+    nd = bt.mosaic(lid, i, j)
+    s = bt.roof_share(lid, i, j, nd) if nd is not None else None
+    if s is None:
+        return None
+    k = int(bt.MARGIN - B * RES)
+    return np.repeat(np.repeat(np.nan_to_num(s[k:s.shape[0] - k, k:s.shape[1] - k], nan=0.0), 2, 0), 2, 1)
+
+
+def clear_walls(rec: np.ndarray, roof: np.ndarray, blocked: np.ndarray, B: int, n: int) -> np.ndarray:
+    """No crown through a wall (WORKPLAN 12.3). A crown beside a wall as high as itself stops at it: the trunk moves
+    up to WALL_SHIFT_MAX away from the wall, then the crown narrows to the room it has. Over a low roof a tall
+    tree may reach out by a third of its crown, as real ones do. What has no room for a crown goes."""
+    if not len(rec) or not (roof > 0).any():
+        return rec
+    dist, (ir, ic) = ndimage.distance_transform_edt(roof <= 0, return_indices=True)
+    dist = dist * RES - 0.25
+    rec = rec.copy()
+    c = np.clip((rec["x"] / 50 / RES).astype(int) + B, 0, roof.shape[1] - 1)
+    r = np.clip(((S9 - rec["y"] / 50) / RES).astype(int) + B, 0, roof.shape[0] - 1)
+    R = 1.15 * (rec["rn"].astype(float) + rec["re"] + rec["rs"] + rec["rw"]) / 40      # the drawn crown (scatter_worker)
+    h = rec["h"] * 0.25
+    d = dist[r, c]
+    wall = roof[ir[r, c], ic[r, c]]
+    over = np.where(wall > 0.6 * h, 0.3, 0.35 * R)
+    keep = d > 0
+    q = np.flatnonzero(keep & (R > d + over))
+    if len(q):
+        # away from the wall, as far as needed and allowed, to a free cell
+        dr, dc = r[q] - ir[r[q], c[q]], c[q] - ic[r[q], c[q]]
+        L = np.maximum(np.hypot(dr, dc), 1e-6)
+        s = np.minimum(R[q] - d[q] - over[q], WALL_SHIFT_MAX) / RES
+        nr, nc = np.round(r[q] + dr / L * s).astype(int), np.round(c[q] + dc / L * s).astype(int)
+        ok = (nr >= B) & (nr < B + n) & (nc >= B) & (nc < B + n)
+        nr, nc = np.where(ok, nr, r[q]), np.where(ok, nc, c[q])
+        ok &= ~blocked[nr, nc] & (dist[nr, nc] > d[q])
+        nr, nc = np.where(ok, nr, r[q]), np.where(ok, nc, c[q])
+        R2 = np.minimum(R[q], dist[nr, nc] + over[q])
+        keep[q[R2 < np.minimum(MIN_KEEP_R, 0.8 * R[q])]] = False
+        rec["x"][q[ok]] = np.round((nc[ok] - B + 0.5) * RES * 50)
+        rec["y"][q[ok]] = np.round((n - (nr[ok] - B) - 0.5) * RES * 50)
+        e = np.clip(np.floor(R2 / 1.15 * 10), 1, 255)
+        for f in ("rn", "re", "rs", "rw"):
+            rec[f][q] = e
+        rec["r"][q] = np.minimum(rec["r"][q], np.clip(np.round(R2 * 10), 1, 255))
+        rec["h"][q] = np.clip(np.round(h[q] * np.clip(np.sqrt(R2 / R[q]), 0.6, 1) * 4), 1, 255)
+    return rec[keep]
+
+
 def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, float]:
     use(variant)
     t = time.time()
@@ -482,6 +560,9 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
                 big[rs:re, cs:ce] = chmlib.read(p, (rs - r0, re - r0), (cs - c0, ce - c0))
     big0 = big.copy()
     big[footprints(slug, i, j, B, n)] = 0.0         # roofs are not crowns (older lidar leaves them unclassified)
+    like = roof_like(slug, i, j, B, n)
+    if like is not None:                             # nor are the ones no footprint took (piers, decks, wrecked roofs)
+        big[ndimage.binary_opening(like > ROOFLIKE, iterations=3)] = 0.0
     d = detect(big)
     cr = crowns(d)
     keep = (d["row"] >= B) & (d["row"] < B + n) & (d["col"] >= B) & (d["col"] < B + n)
@@ -534,6 +615,8 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
         g = gap_trees(big, B, n, row[q], col[q], cr[q], ex["water"] | ex["runway"] | ex["building"] | ex["road"],
                       veg, key)
         rec = np.concatenate([rec, g])
+    roof = roof_heights(slug, i, j, B, n)
+    rec = clear_walls(rec, roof, ex["water"] | ex["runway"] | ex["building"] | ex["road"], B, n)
     out = out_dir(slug, variant)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / f"{key}.bin", "wb") as f:
@@ -550,6 +633,7 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
             sh = np.concatenate([shrubs(big0, B, n, bad | dbig, veg, key, pv), dry_shrubs(big0, B, n, bad, dry, key, pv)])
         else:
             sh = shrubs(big0, B, n, bad, veg, key, pv)
+        sh = clear_walls(sh, roof, bad, B, n)
         u = _fsp.REGIONS / slug / "u"
         u.mkdir(exist_ok=True)
         if len(sh):

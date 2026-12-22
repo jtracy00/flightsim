@@ -112,7 +112,7 @@ export class BuildingTiles implements Drawable {
     });
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
     const init: BInit = { type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset, holes,
-      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp", dense: !!(idx as { dense_urban?: boolean }).dense_urban };
+      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp", packed: !!this.world.meta.pack, dense: !!(idx as { dense_urban?: boolean }).dense_urban };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./buildings_worker.ts", import.meta.url), { type: "module" });
       wk.postMessage(init);

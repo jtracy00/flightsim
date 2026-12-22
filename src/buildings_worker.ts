@@ -4,7 +4,7 @@
 // overhangs, flat roofs with parapets and clustered rooftop units. Vertex colour alpha packs the surface type
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
-export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; dense?: boolean }
+export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; packed?: boolean; dense?: boolean }
 export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean; detail?: boolean }
 /** v: VERT_BYTES a vertex: position f32x3, octahedral normal snorm16x2, u32 (street canyon code | material << 12), uv f32x2,
  *  colour unorm8x4 (meshes.wgsl vsTile). idx: the first `shell` indices are walls and roofs, the rest the detail that is
@@ -16,6 +16,7 @@ export const VERT_BYTES = 32;
 export const DRAPE_N = 1024, DRAPE_L = 11;
 /** the drape reaches DRAPE_M px (80 m) past the tile on every side, for roofs that cross its edge */
 export const DRAPE_M = 64, DRAPE_T = DRAPE_N + 2 * DRAPE_M;
+import { Files } from "./pack.ts";
 
 const L = 9, HN = 259;
 const FLOOR_M = 3.1, BAY_M = 3.2;
@@ -26,6 +27,7 @@ const COMMERCIAL_WALLS = [[0.78, 0.71, 0.58], [0.62, 0.63, 0.62], [0.52, 0.31, 0
   [0.42, 0.35, 0.29], [0.70, 0.68, 0.62]];
 const SHINGLES = [[0.20, 0.20, 0.21], [0.30, 0.28, 0.26], [0.24, 0.22, 0.20], [0.36, 0.33, 0.30], [0.28, 0.30, 0.32]];
 
+let files: Promise<Files>;
 let cfg: BInit;
 type P = [number, number];
 
@@ -201,14 +203,7 @@ function inset(r: P[], d: number): P[] {
 function norm2(v: number[]) { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; }
 
 async function heights(i: number, j: number): Promise<Uint16Array | null> {
-  const r = await fetch(`${cfg.base}/h/${L}/${i}_${j}.h16z`);
-  if (!r.ok) return null;
-  const h = new Uint16Array(await new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-  for (let row = 0; row < HN; row++) {
-    let acc = 0;
-    for (let c = row * HN, e = c + HN; c < e; c++) { acc = (acc + h[c]) & 0xffff; h[c] = acc; }
-  }
-  return h;
+  return (await (await files).heights(L, i, j))?.heights ?? null;
 }
 
 /** The level-9 tile's ortho: its level-11 colour tiles (4 x 4, 258 px with a 1 px apron) as bitmaps, tj counting
@@ -222,10 +217,8 @@ async function drape(i9: number, j9: number): Promise<DrapePiece[] | undefined> 
     const ti = (k % n) - 1, tj = Math.floor(k / n) - 1;
     const i = i9 * f + ti, j = j9 * f + (f - 1 - tj);
     try {
-      const r = await fetch(`${cfg.base}/c/${DRAPE_L}/${i}_${j}${cfg.cExt ?? ".avif"}`);
-      if (!r.ok) return null;
-      const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-      return { ti, tj, bmp };
+      const bmp = await (await files).bitmap("c", DRAPE_L, i, j);
+      return bmp && { ti, tj, bmp };
     } catch { return null; }
   }));
   const ok = got.filter((x): x is DrapePiece => !!x);
@@ -236,7 +229,7 @@ async function gen(job: BJob): Promise<BResult> {
   const S = cfg.root / 2 ** L, half = cfg.root / 2;
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S, hs = S / cfg.cells;
   const [recs, hts] = await Promise.all([
-    fetch(`${cfg.base}/b/${job.key}.json`).then((r) => r.json()).then((d) => d.b as (number[] | V2)[]),
+    files.then((f) => f.json(`b/${job.key}.json`)).then((d) => d.b as (number[] | V2)[]),
     heights(job.i, job.j),
   ]);
   const ground = (x: number, y: number) => {
@@ -888,7 +881,7 @@ function rooftop(B: Builder, r: V2, z0: number, R: () => number, draped: boolean
 const EMPTY = { v: new ArrayBuffer(0), idx: new Uint32Array(0), shell: 0, zmin: 0, zmax: 0, count: 0 };
 self.onmessage = async (e: MessageEvent<BInit | BJob>) => {
   const m = e.data;
-  if (m.type === "init") { cfg = m; return; }
+  if (m.type === "init") { cfg = m; files = Files.open(m.base, !!m.packed, m.cExt); return; }
   if (m.type === "drape") {
     const tex = await drape(m.i, m.j).catch(() => undefined);
     const r: BResult = { type: "drape", id: m.id, ...EMPTY, tex };

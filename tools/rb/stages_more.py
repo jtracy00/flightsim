@@ -49,16 +49,19 @@ def detail_m(r: Region) -> float | None:
 
 
 def detail_tiles(r: Region) -> list[tuple[int, int]]:
-    """Level-9 tiles that get lidar products: inside the detail reach, and touching the --area circle if any."""
+    """Level-9 tiles that get lidar products: inside the detail reach, and touching the --area circle if any. Tiles
+    past the reach that an earlier, wider build left with lidar count too: they ship, so every stage must keep them up
+    to date (nyc's 11 corner tiles kept their old buildings and trees through each rebuild, WORKPLAN 12.3)."""
     from .spec import ROOT
     reach = detail_m(r)
     S = ROOT / 2 ** 9
+    lid = _fsp.CACHE / r.slug / "lidar"
     out = []
     for i, j in r.area_tiles(9):
         x0, y0 = -ROOT / 2 + i * S, -ROOT / 2 + j * S
         dx = max(x0, 0.0, -(x0 + S))           # distance from the centre (0, 0) to the tile
         dy = max(y0, 0.0, -(y0 + S))
-        if reach is None or dx * dx + dy * dy <= reach * reach:
+        if reach is None or dx * dx + dy * dy <= reach * reach or (lid / f"{i}_{j}_ndsm.tif").exists():
             out.append((i, j))
     return out
 
@@ -140,6 +143,13 @@ def st_roads(r: Region) -> dict:
     return roads.bake(r, zips)
 
 
+def st_pack(r: Region) -> dict:
+    """The working tiles -> pack.bin, the form the region ships in (tools/pack.py, WORKPLAN 12.1)."""
+    import pack
+    i = pack.pack(r.slug)
+    return {k: i[k] for k in ("bytes", "by", "height_worst_m", "stage_seconds")}
+
+
 def st_finalize(r: Region) -> dict:
     """Region fields and sources in the manifest, then seal and verify."""
     import region as reg
@@ -180,10 +190,18 @@ def st_finalize(r: Region) -> dict:
     problems = reg.verify(r.slug)
     if problems:
         raise RuntimeError("verify: " + "; ".join(problems[:10]))
+    # common sense for buildings and trees (WORKPLAN 12.3): the region is sealed and can be flown, but the build
+    # says it failed
+    if any((_fsp.REGIONS / r.slug / "b").glob("*.json")):
+        import shape_check
+        sc = shape_check.check(r.slug)
+        print("    shapes: " + json.dumps(sc), flush=True)
+        if sc["broken"]:
+            raise RuntimeError(f"shape_check: {', '.join(k + ' ' + str(sc[k]) for k in sc['broken'])} (limits {shape_check.LIMITS})")
     m = reg.load(r.slug)
     return {"files": m["stats"]["total"]["files"] if "total" in m["stats"] else sum(v["files"] for v in m["stats"].values()),
             "bytes": sum(v["bytes"] for v in m["stats"].values() if isinstance(v, dict) and "bytes" in v)}
 
 
 STAGES = [("lidar", st_lidar), ("veg", st_veg), ("buildings", st_buildings), ("airfields", st_airfields),
-          ("roads", st_roads), ("forest_type", forest_type.st_forest_type), ("trees", st_trees), ("water", water.st_water), ("features", features.st_features), ("obstacles", obstacles.st_obstacles), ("bridges", bridges.st_bridges), ("fields", fields.st_fields), ("floor", floor.st_floor), ("finalize", st_finalize)]
+          ("roads", st_roads), ("forest_type", forest_type.st_forest_type), ("trees", st_trees), ("water", water.st_water), ("features", features.st_features), ("obstacles", obstacles.st_obstacles), ("bridges", bridges.st_bridges), ("fields", fields.st_fields), ("floor", floor.st_floor), ("pack", st_pack), ("finalize", st_finalize)]
