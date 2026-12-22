@@ -5,7 +5,10 @@
     ragged     footprints under 400 m2 with more than 12 corners (a house has 4 to 10)              limit 2 %
     shards     walls shorter than 1 m                                                               limit 1 %
     askew      more than a quarter of the walls' length off the building's own two directions       limit 12 %
-    over_open  footprint area (2 m in from the walls) where the lidar shows open ground or tree crowns limit 1.5 %
+    over_open  footprint area (2 m in from the walls) where the lidar shows open ground, or tree crowns in patches
+               8 m wide or more: yards and thickets. Narrower scraps are eaves under a crown and the noise of
+               stepped roofs (2.6 % of Boulder's roofs, two thirds of it not green)                  limit 0.5 %
+    no_roof    lone buildings without a sign of a roof (buildings_tiles.roof_score; not in a dense city)  limit 0.5 %
     trunk_in   trees and shrubs standing inside a building                                           limit 0.05 % (grid rounding)
     crown_in   crowns through a wall at least 60 % as high as the tree, by more than 0.75 m          limit 0.5 %
 
@@ -24,7 +27,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fspaths as _fsp  # noqa: E402
 
-LIMITS = {"ragged": 0.02, "shards": 0.01, "askew": 0.12, "over_open": 0.015, "trunk_in": 0.0005, "crown_in": 0.005}
+LIMITS = {"ragged": 0.02, "shards": 0.01, "askew": 0.12, "over_open": 0.005, "no_roof": 0.005, "trunk_in": 0.0005, "crown_in": 0.005}
 
 
 def _shapes(p: Path) -> np.ndarray:
@@ -44,18 +47,29 @@ def _shapes(p: Path) -> np.ndarray:
     return out
 
 
+_NAIP: dict = {}
+
+
+def _naip(slug: str):
+    import buildings_tiles as bt
+    if slug not in _NAIP:
+        _NAIP[slug] = bt.Naip(bt.world(slug))
+    return _NAIP[slug]
+
+
 def _open(a) -> np.ndarray:
-    """footprint cells, of them over ground or crowns (1 m lidar grid of the build, holes left out)"""
+    """footprint cells, of them over ground or crowns (1 m lidar grid of the build, holes left out); lone buildings,
+    of them without a sign of a roof"""
     from PIL import Image, ImageDraw
     from scipy import ndimage
 
     import buildings_tiles as bt
-    slug, p = a
+    slug, p, dense = a
     i, j = map(int, p.stem.split("_"))
     lid = _fsp.CACHE / slug / "lidar"
     if not (lid / f"{i}_{j}_ndsm.tif").exists():
-        return np.zeros(2)
-    nd = bt.mosaic(lid, i, j)
+        return np.zeros(4)
+    nd = raw = bt.mosaic(lid, i, j)
     share = bt.roof_share(lid, i, j, nd)
     S9 = 655360.0 / 512
     x0, y1 = -327680 + i * S9 - bt.MARGIN, -327680 + (j + 1) * S9 + bt.MARGIN
@@ -75,8 +89,15 @@ def _open(a) -> np.ndarray:
     nd = ndimage.grey_closing(np.nan_to_num(nd), size=5)
     bad = nd < 1.5
     if leafy is not None:
-        bad |= leafy
-    return np.array([m.sum(), (m & bad).sum()], float)
+        q, k = ndimage.label(m & leafy)
+        wide = ndimage.maximum(ndimage.distance_transform_edt(q > 0), q, np.arange(k + 1)) >= 4 if k else np.zeros(1, bool)
+        bad |= np.asarray(wide)[q] & (q > 0)
+    lone = [b for b in recs if not b.get("n")]
+    no = np.zeros(0, bool)
+    if not dense:
+        rgbn = _naip(slug).grid(x0, y1, raw.shape[0], bt.RES)
+        no = bt.no_roof(slug, lone, bt.roof_grids(raw, share, rgbn), x0, y1)
+    return np.array([m.sum(), (m & bad).sum(), len(recs), no.sum()], float)
 
 
 def _trees(a) -> np.ndarray:
@@ -111,12 +132,14 @@ def _trees(a) -> np.ndarray:
 def check(slug: str, bdir: Path | None = None, workers: int = 6) -> dict:
     d = _fsp.REGIONS / slug
     bs = sorted((bdir or d / "b").glob("*.json"))
+    spec = json.loads((Path(__file__).parent / "regions.json").read_text())["regions"].get(slug, {})
+    dense = bool(spec.get("dense_urban"))
     with ProcessPoolExecutor(workers) as ex:
         s = sum(ex.map(_shapes, bs, chunksize=4), np.zeros(6))
-        o = sum(ex.map(_open, [(slug, p) for p in bs], chunksize=2), np.zeros(2))
+        o = sum(ex.map(_open, [(slug, p, dense) for p in bs], chunksize=2), np.zeros(4))
         t = np.zeros(3) if bdir else sum(ex.map(_trees, [(slug, p.stem) for p in sorted((d / "t").glob("*.bin"))], chunksize=2), np.zeros(3))
     q = lambda a, b: round(float(a / b), 4) if b else 0.0
-    v = {"ragged": q(s[2], s[1]), "shards": q(s[4], s[3]), "askew": q(s[5], s[0]), "over_open": q(o[1], o[0]), "trunk_in": q(t[1], t[0]), "crown_in": q(t[2], t[0])}
+    v = {"ragged": q(s[2], s[1]), "shards": q(s[4], s[3]), "askew": q(s[5], s[0]), "over_open": q(o[1], o[0]), "no_roof": q(o[3], o[2]), "trunk_in": q(t[1], t[0]), "crown_in": q(t[2], t[0])}
     return {"buildings": int(s[0]), "trees": int(t[0]), **v, "broken": [k for k, x in v.items() if x > LIMITS[k]]}
 
 

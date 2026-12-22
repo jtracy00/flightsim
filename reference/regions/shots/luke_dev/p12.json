@@ -1,0 +1,97 @@
+{
+ "version": 1,
+ "sun": {
+  "az": 205.0,
+  "el": 34.0
+ },
+ "exposure": {
+  "ground": 8.0,
+  "air": 6.0,
+  "split_m": 20.0
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 0,
+ "world": "luke_dev",
+ "set": "p12",
+ "centre": [
+  0,
+  0
+ ],
+ "radius_m": 3000,
+ "source": "Phase 12: Arizona houses side by side, desert scrub",
+ "shots": {
+  "az_top": {
+   "kind": "nadir",
+   "at": [
+    2150,
+    1430,
+    260
+   ],
+   "look": [
+    2150,
+    1433,
+    0
+   ],
+   "fov": 45
+  },
+  "az_oblique": {
+   "kind": "suburb",
+   "at": [
+    1900,
+    1500,
+    110
+   ],
+   "look": [
+    2150,
+    1450,
+    0
+   ],
+   "fov": 55
+  },
+  "az_curve": {
+   "kind": "suburb",
+   "at": [
+    1950,
+    1660,
+    70
+   ],
+   "look": [
+    1960,
+    1860,
+    0
+   ],
+   "fov": 55
+  },
+  "az_scrub": {
+   "kind": "forest",
+   "at": [
+    -750,
+    -1900,
+    60
+   ],
+   "look": [
+    -750,
+    -1650,
+    0
+   ],
+   "fov": 55
+  },
+  "az_eye": {
+   "kind": "suburb",
+   "at": [
+    2085,
+    1330,
+    4
+   ],
+   "look": [
+    2100,
+    1450,
+    3
+   ],
+   "fov": 60
+  }
+ }
+}

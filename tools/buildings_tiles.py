@@ -462,6 +462,7 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
     gaps = None if DENSE_URBAN else np.repeat(np.repeat(gap_cells(lid, i, j, nd), 2, 0), 2, 1)
     lf = leafy_cells(nd, share)
     leafy = np.repeat(np.repeat(lf, 2, 0), 2, 1) if lf is not None else None
+    G = None if DENSE_URBAN else roof_grids(nd, share, rgbn)
     recs = []
     for k, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
@@ -485,10 +486,95 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         if gaps is not None and area > 2.5 * GAP_MIN_SIDE_M2:
             houses = cut_gaps(M, gaps[r0:r1, c0:c1], D[r0:r1, c0:c1])
         for q, H in enumerate(houses):
-            recs += block_parts(D[r0:r1, c0:c1], H, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k) if len(houses) == 1 else (i, j, k, q),
-                                roads[r0:r1, c0:c1], H & core[r0:r1, c0:c1], crown[r0:r1, c0:c1])
+            part = lambda **o: block_parts(D[r0:r1, c0:c1], H, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz,
+                                           (i, j, k) if len(houses) == 1 else (i, j, k, q),
+                                           roads[r0:r1, c0:c1], H & core[r0:r1, c0:c1], crown[r0:r1, c0:c1], **o)
+            was = DROPS.get("ragged", 0)
+            got = part()
+            if G is not None and DROPS.get("ragged", 0) > was:
+                # a crown's outline is ragged, and so is that of a house with wings and trees at its corners
+                got = part(ragged=True)
+                if not got or max(roof_score(b["o"], G, x0, y1) for b in got) < RAGGED_MIN:
+                    continue
+            # (the whole block or nothing: a stair head or a low wing alone shows little)
+            if G is not None and got and no_roof(w["name"], got, G, x0, y1).all():
+                DROPS["no_roof"] = DROPS.get("no_roof", 0) + 1; continue
+            recs += got
     front_dirs(recs, roads, x0, y1, r5)
     return recs
+
+
+# A building shows some sign of a roof (WORKPLAN 12.3). Boulder's pine foothills came out with 6,000 "buildings" of
+# trees and boulders: each is tall, not green and a few metres across, which is all detect() asks for. The score weighs
+# what tells the two apart, from the lidar and the photo; fitted on boulder, pax and
+# luke_dev (developed land against open foothills) and read off photo sheets. > 0 is a roof.
+ROOF_W = np.array([7.571, 3.845, 3.630, 0.825, 6.614, 5.651, 0.008, -14.182, 6.497])
+ROOF_C = -37.392
+RAGGED_MIN = 2.5                 # least score of a block whose outline is as ragged as a crown's
+ROOF_MIN = (-3.0, -1.0, 0.5)     # least score on developed land (LANDFIRE), within 30 m of it, and beyond
+
+
+def roof_grids(nd: np.ndarray, share: np.ndarray | None, rgbn: np.ndarray):
+    """what roof_score() reads, once per tile (1 m grids)"""
+    a = ndimage.grey_closing(np.nan_to_num(nd), size=3)
+    return a, plane_rms(a, 3), np.nan_to_num(share, nan=0.0) if share is not None else None, rgbn.astype(np.float32)
+
+
+def roof_score(ring, G, x0: float, y1: float) -> float:
+    """How much the footprint (world x, y pairs) looks like a roof; NaN without return statistics."""
+    from PIL import Image, ImageDraw
+    a, rms, share, rgbn = G
+    if share is None:
+        return float("nan")
+    o = np.array(ring, float).reshape(-1, 2)
+    P = np.stack([o[:, 0] - x0, y1 - o[:, 1]], 1)
+    lo = np.maximum(P.min(0).astype(int) - 9, 0)
+    hi = np.minimum(P.max(0).astype(int) + 10, a.shape[0])
+    if (hi - lo < 3).any():
+        return float("nan")
+    im = Image.new("1", tuple(int(v) for v in hi - lo))
+    ImageDraw.Draw(im).polygon([tuple(q) for q in P - lo], fill=1)
+    m = np.asarray(im)
+    w = (slice(lo[1], hi[1]), slice(lo[0], hi[0]))
+    n, r, s, g = a[w], rms[w], share[w], rgbn[w]
+    e = ndimage.binary_erosion(m)
+    if e.sum() < 8:
+        e = m
+    grow = lambda k: ndimage.binary_dilation(m, iterations=k)
+    near, far = grow(3) & ~grow(1), grow(7) & ~grow(2)
+    if not e.any() or not near.any() or not far.any():
+        return float("nan")
+    lab, k = ndimage.label(m & (r < 0.15) & (n >= 2.2))
+    big = np.bincount(lab.ravel())[1:].max() if k else 0
+    c = np.median(g[e][:, :3], 0)
+    L = g[..., :3].mean(-1)
+    nv = (g[..., 3] - g[..., 0]) / np.maximum(g[..., 3] + g[..., 0], 1)
+    f = [(r[e] < 0.1).mean(), big / m.sum(), s[e].mean(), min(np.median(n[e]), 8.0), (n[near] < 1.0).mean(),
+         math.log(min(m.sum(), 400)), min(abs(np.median(L[e]) - np.median(L[far])), 60.0),
+         np.median(nv[e]) - np.median(nv[far]), (c[2] - c[0]) / max(c.mean(), 1)]
+    return float(ROOF_W @ np.array(f) + ROOF_C)
+
+
+def roof_floor(slug: str, xy: np.ndarray, m2: np.ndarray) -> np.ndarray:
+    """least roof_score() at points (n, 2): little on developed land, a clear sign away from it, clearer still for a
+    large footprint (m2): the score takes size for a roof, and a thicket can be any size"""
+    from rb.features import developed
+    out = np.full(len(xy), ROOF_MIN[2])
+    for grow in (1, 0):
+        d = developed(slug, xy, grow)
+        if d is None:
+            return np.full(len(xy), ROOF_MIN[0])
+        out[d] = ROOF_MIN[grow]
+    return np.where(out > ROOF_MIN[0], out + 4.0 * np.clip((m2 - 200) / 100, 0, 1), out)
+
+
+def no_roof(slug: str, recs: list, G, x0: float, y1: float) -> np.ndarray:
+    """which records show too little sign of a roof for where they stand"""
+    if not recs:
+        return np.zeros(0, bool)
+    rs = [np.array(b["o"], float).reshape(-1, 2) for b in recs]
+    m2 = np.array([shapely.Polygon(r).area for r in rs])
+    return np.array([roof_score(r, G, x0, y1) for r in rs]) < roof_floor(slug, np.array([r.mean(0) for r in rs]), m2)      # (NaN: never)
 
 
 FRONT_M = 60.0      # a road farther than this from the footprint's centre gives the building no front
@@ -534,9 +620,10 @@ def region_dir_of(w):
     return region.region_dir(w["name"])
 
 
-def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None, core=None, crown=None) -> list:
+def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: float, hz, key, roads=None, core=None, crown=None, ragged=False) -> list:
     """Parts of one block. D, M, rgb: the block's crop at 0.5 m whose NW corner is (cx0, cy1). core: M before it
-    grew to the eaves (tile()); the crown test judges its shape, since the grown edge is ragged on any roof."""
+    grew to the eaves (tile()); the crown test judges its shape, since the grown edge is ragged on any roof.
+    ragged: let a ragged block through (tile() asks roof_score() about it instead)."""
     r5 = bldg.RES
     # wall direction from the core: the grown edge adds stray pixels that can tip the angle
     phi = footprint.block_angle(core if core is not None and core.sum() >= 40 else M, D)
@@ -558,7 +645,7 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
     Ca = F.to_aligned(core.astype(np.float32), 1) > 0.5 if core is not None and core.any() else Ma
     cp = bldg.outline(Ca) or bp
     rectness = cp.area / max(cp.minimum_rotated_rectangle.area, 1e-6)
-    if (rectness < 0.7 and area < 250) or (rectness < 0.6 and area < 500):
+    if not ragged and ((rectness < 0.7 and area < 250) or (rectness < 0.6 and area < 500)):
         DROPS["ragged"] = DROPS.get("ragged", 0) + 1; return []
     hv = Da[Ma]
     if (hv > 2.0).mean() < 0.4:
