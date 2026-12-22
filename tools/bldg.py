@@ -377,6 +377,27 @@ def classify(D: np.ndarray, M: np.ndarray, rect_frac: float, area_m2: float):
                 if rect_frac < 0.85 and abs(H - W) < 0.2 * max(H, W):
                     return DOME, rise / (span / 2), 0
                 return ARCHED, rise / (span / 2), ridge_axis
+    # A house's shallow gable: 3 in 12 over 9 m rises about 1 m, which the level test below takes for flat (a quarter of
+    # pax_dev's houses, all shops with flat roofs then; WORKPLAN 12.5). Fit the ridge itself: heights falling evenly to
+    # both sides of a line explain most of what the roof does, and more than a tilt or nothing.
+    if area_m2 < 400:
+        best = None
+        for axis, t in ((0, rr * RES), (1, cc * RES)):      # ridge along the cols (0) or the rows (1)
+            span = np.ptp(t) + RES
+            if span < 3:
+                continue
+            for off in (-0.12, 0.0, 0.12):
+                A = np.stack([np.ones(n), np.abs(t - (t.min() + t.max()) / 2 - off * span)], 1)
+                w = np.ones(n)
+                for _ in range(3):                             # vents, chimneys and a branch count little
+                    k = np.linalg.lstsq(A * w[:, None], z * w, rcond=None)[0]
+                    e = z - A @ k
+                    w = 1 / np.maximum(np.abs(e) / (1.5 * max(np.median(np.abs(e)), 0.03)), 1)
+                left = np.average(e ** 2, weights=w) / max(np.average((z - np.average(z, weights=w)) ** 2, weights=w), 1e-6)
+                if -k[1] * span / 2 > 0.3 and (best is None or left < best[0]):
+                    best = (left, float(-k[1]), axis)
+        if best and best[0] < 0.4 and 0.07 < best[1] < 0.35:
+            return GABLE, best[1], best[2]
     # robust flat test: one level (+-0.35 m) holds most of the roof; what stands above it is plant (5B.3)
     hist, edges = np.histogram(z0, bins=np.arange(z0.min(), z0.max() + 0.26, 0.25))
     if len(hist) <= 3:

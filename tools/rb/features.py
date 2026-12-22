@@ -930,11 +930,14 @@ def bake(r: Region) -> dict:
     bp.parent.mkdir(parents=True, exist_ok=True)
     if not r.area():
         # start from the photo as baked: a tile that has no cars this time must not keep an earlier run's paint-over
-        for key in list(book):
-            L, k = key.split("/")
-            p = reg.colour_tile(wdir, int(L), k)
-            o = _orig_of(r.slug, int(L), p) if p.exists() else None
-            if o is not None:
+        # (originals kept since the photo was baked count too: a run that was killed has edits its book doesn't list)
+        from .build import load_state
+        at = load_state(r.slug).get("bake_imagery", {}).get("at")
+        baked = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if at else time.time()
+        for o in (_fsp.CACHE / r.slug / "c_orig").glob("*/*_*.*"):
+            L, k = int(o.parent.name), o.stem
+            p = reg.colour_tile(wdir, L, k)
+            if p.exists() and p.suffix == o.suffix and (_orig_of(r.slug, L, p) is not None or o.stat().st_mtime > baked):
                 p.write_bytes(o.read_bytes())
         book.clear()
         bp.write_text("{}")

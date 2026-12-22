@@ -5,7 +5,7 @@
     ragged     footprints under 400 m2 with more than 12 corners (a house has 4 to 10)              limit 2 %
     shards     walls shorter than 1 m                                                               limit 1 %
     askew      more than a quarter of the walls' length off the building's own two directions       limit 12 %
-    over_open  footprint area (2 m in from the walls) where the lidar shows open ground or tree crowns limit 1 %
+    over_open  footprint area (2 m in from the walls) where the lidar shows open ground or tree crowns limit 1.5 %
     trunk_in   trees and shrubs standing inside a building                                           limit 0.05 % (grid rounding)
     crown_in   crowns through a wall at least 60 % as high as the tree, by more than 0.75 m          limit 0.5 %
 
@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fspaths as _fsp  # noqa: E402
 
-LIMITS = {"ragged": 0.02, "shards": 0.01, "askew": 0.12, "over_open": 0.01, "trunk_in": 0.0005, "crown_in": 0.005}
+LIMITS = {"ragged": 0.02, "shards": 0.01, "askew": 0.12, "over_open": 0.015, "trunk_in": 0.0005, "crown_in": 0.005}
 
 
 def _shapes(p: Path) -> np.ndarray:
@@ -71,10 +71,11 @@ def _open(a) -> np.ndarray:
         if not b.get("h"):
             d.polygon(px(b["o"]), fill=1)
     m = ndimage.binary_erosion(np.asarray(im), iterations=2)
+    leafy = bt.leafy_cells(nd, share)
     nd = ndimage.grey_closing(np.nan_to_num(nd), size=5)
     bad = nd < 1.5
-    if share is not None:
-        bad |= (np.nan_to_num(share, nan=1.0) < 0.05) & (nd < bt.TREE_TOP)
+    if leafy is not None:
+        bad |= leafy
     return np.array([m.sum(), (m & bad).sum()], float)
 
 

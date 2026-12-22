@@ -49,6 +49,7 @@ Q_MASK = 50
 # level's own node spacing already leaves out
 H_STEP = {11: 0.10, 10: 0.14, 9: 0.20, 8: 0.3, 7: 0.5, 6: 0.8, 5: 1.2, 4: 2.0}
 RAW, GZ, TREES = 0, 1, 2
+TREE = np.dtype([("x", "<u2"), ("y", "<u2"), ("h", "u1"), ("r", "u1"), ("rn", "u1"), ("re", "u1"), ("rs", "u1"), ("rw", "u1")])
 FOLDERS = ("h", "c", "m", "v", "b", "r", "t", "u", "hydro", "f")
 
 
@@ -126,6 +127,44 @@ def canopy_weight(d: Path, i: int, j: int, n: int) -> np.ndarray | None:
     w = ndimage.map_coordinates(f, np.meshgrid(at, at, indexing="ij"), order=1, mode="nearest")
     t = np.clip((w - 0.86) / 0.11, 0, 1)
     return t * t * (3 - 2 * t)
+
+
+def crown_weight(d: Path, root: float, L: int, I: int, J: int) -> np.ndarray | None:
+    """1 under the closed canopy of the trees the sim draws: their own crowns, gaps under 2.5 m closed, 1.5 m in from
+    the edge. The photo's forest class (canopy_weight) wavers with every shaded crown and misses most of it."""
+    from scipy import ndimage
+    S = root / 2 ** (L - 2)                      # unit side (m)
+    x0, y1 = -root / 2 + I * S, -root / 2 + (J + 1) * S
+    px, B = 0.625, 8.0                           # working cell and margin (m): crowns reach in from outside
+    n = int(round((S + 2 * B) / px))
+    s9, sh = root / 512, L - 2 - 9
+    im = Image.new("L", (n, n), 0)
+    dr = ImageDraw.Draw(im)
+    some = False
+    for i, j in {((I + di) >> sh, (J + dj) >> sh) for di in (-1, 0, 1) for dj in (-1, 0, 1)}:
+        p = d / "t" / f"{i}_{j}.bin"
+        if not p.exists():
+            continue
+        t = np.frombuffer(p.read_bytes(), TREE, offset=4)
+        x = -root / 2 + i * s9 + t["x"] / 50 - x0 + B
+        y = y1 + B - (-root / 2 + j * s9 + t["y"] / 50)
+        r = (t["rn"].astype(np.float32) + t["re"] + t["rs"] + t["rw"]) / 40
+        ok = (x > -B) & (x < S + 3 * B) & (y > -B) & (y < S + 3 * B) & (t["h"] >= 16) & (r > 1.2)      # 4 m and up
+        for u, v, q in zip(x[ok] / px, y[ok] / px, r[ok] / px):
+            dr.ellipse((u - q, v - q, u + q, v + q), fill=1)
+            some = True
+    if not some:
+        return None
+    a = np.pad(np.asarray(im, bool), 4, mode="edge")
+    a = ndimage.distance_transform_edt(~a) <= 1.25 / px                       # close gaps narrower than 2.5 m ...
+    holes, nh = ndimage.label(~a)                                             # ... and enclosed ones under 50 m2
+    if nh:
+        a |= (np.bincount(holes.ravel()) < 50 / px ** 2)[holes]
+    w = np.clip((ndimage.distance_transform_edt(a)[4:-4, 4:-4] * px - 1.25 - 1.0) / 1.0, 0, 1)      # ... and step in
+    if w.max() <= 0:
+        return None
+    at = ((np.arange(U) - A + 0.5) * S / 1024 + B) / px - 0.5
+    return ndimage.map_coordinates(w.astype(np.float32), np.meshgrid(at, at, indexing="ij"), order=1, mode="nearest")
 
 
 def ring_of(b) -> np.ndarray:
@@ -239,6 +278,9 @@ def job_colour(a) -> tuple[str, bytes]:
         x = smooth_hidden(x, w, 12)
     if L >= 12:
         w = canopy_weight(d, I, J, U) if L == 13 else None
+        cw = crown_weight(d, root, L, I, J) if L == 13 else None
+        if cw is not None:
+            w = cw if w is None else np.maximum(w, cw)
         if w is not None:
             x = smooth_hidden(x, w, 12)
         if roof is not None:
@@ -258,6 +300,11 @@ def job_mask(a) -> tuple[str, bytes]:
     ow = open_water(d, -root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024, U) if L >= 9 else None
     if ow is not None:                                     # glint on the bay read as asphalt and a quarter forest
         x = (x * (1 - ow[..., None]) + 0.5).astype(np.uint8)
+    cw = crown_weight(d, root, L, I, J) if L == 11 else None
+    if cw is not None:                                     # one canopy, one class mix: not every crown's own shade
+        al = smooth_hidden(np.repeat(x[..., 3:], 3, 2), cw, 8)
+        x = smooth_hidden(x, cw, 8)
+        x[..., 3] = al[..., 0]
     return f"m{L}/{I}_{J}", avif(x, Q_MASK, "4:4:4")
 
 

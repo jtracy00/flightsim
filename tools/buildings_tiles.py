@@ -172,14 +172,25 @@ def detect(nd: np.ndarray, rgbn: np.ndarray, x0: float, y1: float, mask_only: bo
     bright = rgbn[..., :3].astype(np.float32).mean(-1)
     cand |= (nd >= MIN_H) & (ndvi < ROOF_NDVI) & (rough < ROOF_ROUGH) & (bright > ROOF_BRIGHT) & (True if dry is None else ~dry)
     if dry is not None:
-        cand &= ~dry | ((ndvi < DRY_NDVI) & (rough < DRY_ROUGH))
+        # (plane_rms, not the plain spread: a tile roof's pitch alone is as "rough" as a desert shrub, and the bites
+        # that took out of every hip and valley came back as zigzag walls at 45 degrees; WORKPLAN 12.5)
+        even = plane_rms(nd) < 0.35
+        cand &= ~dry | ((ndvi < DRY_NDVI) & ((rough < DRY_ROUGH) | even))
+        if share is not None:
+            cand |= dry & (nd >= MIN_H) & (ndvi < DRY_NDVI) & even & (np.nan_to_num(share, nan=0.0) > 0.15)
     if share is not None:
         # the returns' own evidence (roof_share): roofs the photo shows dark or green, crowns it shows bare
         s = np.nan_to_num(share, nan=0.0)
         cand |= (nd >= MIN_H) & (s > 0.7) & (plane_rms(nd) < 0.4) & (ndvi < 0.5) & (True if dry is None else ~dry)
         cand &= (s > 0.15) | (rough < 0.4)
-    cand = ndimage.binary_opening(cand, iterations=2)
-    cand = ndimage.binary_closing(cand, iterations=2)
+    if dry is None:
+        cand = ndimage.binary_opening(cand, iterations=2)
+        cand = ndimage.binary_closing(cand, iterations=2)
+    else:                                       # square: corners stay corners, along the grid and across it
+        box = np.ones((3, 3), bool)
+        o = ndimage.binary_opening(cand, box) & ndimage.binary_dilation(ndimage.binary_erosion(cand, iterations=2), iterations=4)
+        cand = np.where(dry, o, ndimage.binary_opening(cand, iterations=2))
+        cand = ndimage.binary_closing(cand, iterations=2)
     cand = fill_roof_holes(cand, nd, share)     # courtyards stay open; pinholes and plant up on the roof fill
     lab, n = ndimage.label(cand)
     if not n:
@@ -269,6 +280,107 @@ def fill_roof_holes(b: np.ndarray, nd: np.ndarray, share: np.ndarray | None) -> 
     return b | np.isin(hl, np.nonzero((size < bldg.MIN_HOLE_M2) | fill)[0] + 1)
 
 
+GAP_MIN_SIDE_M2 = 80.0
+
+
+def leafy_cells(nd: np.ndarray, share: np.ndarray | None) -> np.ndarray | None:
+    """1 m cells whose pulses scatter through and whose top is not a plane either: plants. Solar canopies and shade
+    roofs let pulses through too, but their top is flat to centimetres."""
+    if share is None:
+        return None
+    a = ndimage.grey_closing(np.nan_to_num(nd), size=3)
+    return (np.nan_to_num(share, nan=1.0) < 0.05) & (nd < TREE_TOP) & (ndimage.uniform_filter(plane_rms(a), 5) > 0.12)
+
+
+def gap_cells(lid: Path, i: int, j: int, nd: np.ndarray) -> np.ndarray:
+    """1 m cells where the lidar sees down between two roofs: lower than both sides, or pulses that ended on the roof
+    and on the ground in one cell."""
+    a = np.nan_to_num(nd)
+    g = ndimage.grey_closing(a, size=5) - a > 1.0
+    sd = mosaic_band(lid, i, j, nd.shape, 3)
+    return g | (sd > 0.95) if sd is not None else g
+
+
+def mosaic_band(lid: Path, i: int, j: int, shape, band: int) -> np.ndarray | None:
+    """one band of the return statistics over the tile's window"""
+    if not (lid / f"{i}_{j}_veg.tif").exists():
+        return None
+    from rasterio.windows import Window
+    out = np.zeros(shape, np.float32)
+    S, m = int(round(ROOT / 2 ** L)), int(MARGIN)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            p = lid / f"{i + di}_{j + dj}_veg.tif"
+            if not p.exists():
+                continue
+            r0, c0 = m - dj * S, m + di * S
+            rs, re, cs, ce = max(r0, 0), min(r0 + S, shape[0]), max(c0, 0), min(c0 + S, shape[1])
+            with rasterio.open(p) as src:
+                if (src.height, src.width) == (S, S):
+                    out[rs:re, cs:ce] = src.read(band, window=Window(cs - c0, rs - r0, ce - cs, re - rs))
+    return out
+
+
+def longest_run(a: np.ndarray) -> np.ndarray:
+    """longest run of True in each row"""
+    c = np.cumsum(a, 1)
+    return (c - np.maximum.accumulate(np.where(a, 0, c), 1)).max(1)
+
+
+def cut_gaps(M: np.ndarray, G: np.ndarray, D: np.ndarray, depth: int = 0) -> list:
+    """Split a block (0.5 m mask) into its houses. Side yards 1-2 m wide are lost in the mask; the lidar still saw down
+    into them (G). A cut is a straight line that no 2.5 m of unbroken roof crosses, with 5 m of it 2-5 m away on both
+    sides. Along the block's own walls; in any direction only where hardly anything joins the two (a row and the house
+    that stands turned at its end). Both sides must be house-sized and solid. [M] when there is nothing to cut."""
+    r5 = bldg.RES
+    if depth > 40 or M.sum() * r5 * r5 < 2.5 * GAP_MIN_SIDE_M2:
+        return [M]
+    solid = M & ~G
+    y, x = np.nonzero(M)
+    inner = ndimage.distance_transform_edt(np.pad(solid, 1))[1:-1, 1:-1][y, x] * r5
+    cy, cx = y.mean(), x.mean()
+    R = int(np.hypot(y - cy, x - cx).max()) + 2
+    g = np.arange(-R, R + 1)
+    phi = footprint.block_angle(M, D)
+
+    def scan(t, roof, most):
+        """best cut whose lines have the normal (cos t, sin t): score, place, distance of every mask cell"""
+        c, s = math.cos(t), math.sin(t)
+        r, q = np.rint(cy + g[:, None] * s + g[None] * c).astype(int), np.rint(cx + g[:, None] * c - g[None] * s).astype(int)
+        ok = (r >= 0) & (q >= 0) & (r < M.shape[0]) & (q < M.shape[1])
+        run = np.where(ok, roof[np.clip(r, 0, M.shape[0] - 1), np.clip(q, 0, M.shape[1] - 1)], False)
+        run = longest_run(run) * r5
+        lo = np.stack([np.roll(run, k) for k in range(4, 11)]).max(0)
+        hi = np.stack([np.roll(run, -k) for k in range(4, 11)]).max(0)
+        v = np.where((run <= most) & (np.minimum(lo, hi) >= 5), np.minimum(lo, hi) - 2 * run, 0)
+        u = (x - cx) * c + (y - cy) * s + R
+        for z in np.argsort(-v)[:8]:
+            if v[z] <= 0:
+                break
+            w = np.nonzero((v > 0) & (run <= run[z] + 0.5) & (abs(np.arange(len(v)) - z) <= 3))[0].mean()
+            a, b = u < w - 1.0, u > w + 1.0
+            if min(a.sum(), b.sum()) * r5 * r5 >= GAP_MIN_SIDE_M2 and min(inner[a].max(), inner[b].max()) >= 3.0:
+                return v[z], a, b
+        return None
+    cuts = [scan(phi + q * math.pi / 2 + math.radians(d), solid, 2.5) for q in (0, 1) for d in (-4, -2, 0, 2, 4)]
+    if not any(cuts):
+        cuts = [scan(t, solid, 1.5) for t in np.radians(np.arange(0, 180, 10.0))]
+    cuts = [c for c in cuts if c]
+    if not cuts:
+        return [M]
+    _, a, b = max(cuts, key=lambda c: c[0])
+    out = []
+    for keep in (a, b):                                    # a 1 m slit: the walls stay apart
+        m = np.zeros_like(M)
+        m[y[keep], x[keep]] = True
+        lab, n = ndimage.label(m)
+        for z in range(1, n + 1):
+            p = lab == z
+            if p.sum() * r5 * r5 >= MIN_AREA:
+                out += cut_gaps(p, G, D, depth + 1)
+    return out
+
+
 TREE_TOP = 28.0                 # m: nothing taller than this in a city is a tree
 
 
@@ -346,6 +458,10 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         cand |= ndimage.binary_dilation(cand) & ok
     roads = road_mask(w, i, j, x0, y1, D.shape[0], r5)
     lab, n = ndimage.label(cand, np.ones((3, 3), bool))
+    # party walls are the rule in a dense city, side yards everywhere else
+    gaps = None if DENSE_URBAN else np.repeat(np.repeat(gap_cells(lid, i, j, nd), 2, 0), 2, 1)
+    lf = leafy_cells(nd, share)
+    leafy = np.repeat(np.repeat(lf, 2, 0), 2, 1) if lf is not None else None
     recs = []
     for k, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
@@ -357,14 +473,20 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
         area = M.sum() * r5 * r5
         if area < MIN_AREA:
             DROPS["min_area"] = DROPS.get("min_area", 0) + 1; continue
+        if leafy is not None and leafy[r0:r1, c0:c1][M].mean() > 0.35:
+            DROPS["hedge"] = DROPS.get("hedge", 0) + 1; continue          # orchard rows and clipped hedges
         rc = np.argwhere(M).mean(0)
         cx, cy = x0 + (c0 + rc[1] + 0.5) * r5, y1 - (r0 + rc[0] + 0.5) * r5
         if not (tx0 <= cx < tx0 + S and ty0 <= cy < ty0 + S):
             continue            # belongs to a neighbouring tile
         if any(h[0] <= cx <= h[2] and h[1] <= cy <= h[3] for h in hero):
             continue
-        recs += block_parts(D[r0:r1, c0:c1], M, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k),
-                            roads[r0:r1, c0:c1], M & core[r0:r1, c0:c1], crown[r0:r1, c0:c1])
+        houses = [M]
+        if gaps is not None and area > 2.5 * GAP_MIN_SIDE_M2:
+            houses = cut_gaps(M, gaps[r0:r1, c0:c1], D[r0:r1, c0:c1])
+        for q, H in enumerate(houses):
+            recs += block_parts(D[r0:r1, c0:c1], H, rgb5[r0:r1, c0:c1], x0 + c0 * r5, y1 - r0 * r5, hz, (i, j, k) if len(houses) == 1 else (i, j, k, q),
+                                roads[r0:r1, c0:c1], H & core[r0:r1, c0:c1], crown[r0:r1, c0:c1])
     front_dirs(recs, roads, x0, y1, r5)
     return recs
 
@@ -495,11 +617,14 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
             DROPS["road"] = DROPS.get("road", 0) + 1; continue                  # an elevated road, ramp or bridge deck (TIGER road under most of it)
         bx = poly.bounds
         rect_frac = poly.area / max((bx[2] - bx[0]) * (bx[3] - bx[1]), 1e-6)
+        # a terrace no deeper than a house is a row of houses, however long: its roof and type are judged as theirs
+        deep, wide = sorted(((bx[2] - bx[0]) * r5, (bx[3] - bx[1]) * r5))
+        house_m2 = min(area, 390.0) if deep < 14 and wide < 90 and rect_frac > 0.7 and np.median(hv) < 10 else area
         vault = bldg.vault_bays(Da, P)
         if vault:
             form, pitch, axis = bldg.ARCHED, vault[2], vault[0]
         else:
-            form, pitch, axis = bldg.classify(Da, inner, rect_frac, area)
+            form, pitch, axis = bldg.classify(Da, inner, rect_frac, house_m2)
         if DEBUG_AT:
             c_ = world(np.argwhere(P).mean(0)[None, :])[0]
             for (dx, dy) in DEBUG_AT:
@@ -519,7 +644,7 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
         nb = len([q for q in np.unique(lab[ndimage.binary_dilation(P, iterations=2) & ~P]) if q and q != k])
         if area < 60 and ridge < 4.5 and nb == 0:
             DROPS["vehicle"] = DROPS.get("vehicle", 0) + 1; continue                  # vehicles and sign gantries (an attached garage stays)
-        btype = bldg.building_type(form, eave, ridge, area, nb, DENSE_URBAN)
+        btype = bldg.building_type(form, eave, ridge, house_m2, nb, DENSE_URBAN)
         # bridges and long sheds: very long, thin parts are dropped (the 2.7 TIGER filter's job, done by shape)
         if min(bx[2] - bx[0], bx[3] - bx[1]) * r5 < 25 and max(bx[2] - bx[0], bx[3] - bx[1]) / max(min(bx[2] - bx[0], bx[3] - bx[1]), 1) > 8:
             DROPS["bridge_shape"] = DROPS.get("bridge_shape", 0) + 1; continue
