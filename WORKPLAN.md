@@ -2054,6 +2054,8 @@ Work per frame in ms / median fps, 1280 x 800, `sim.perf` (baselines/2026-12-21_
 - Checked against the old build in 41 views (3 regions): no visible difference; mean pixel change 0.2-4.8 of 255.
 - `sim.ablate(shot, {name: [on, off]})` times variants interleaved: the fanless M1 drifts 30 % with heat, so runs
   minutes apart can't be compared.
+- Again after all of 12.1 and 12.3 (pax, 23 views, `final_pax.json`): 22 at a 60 fps median, forest_canopy_60m 54. Some frames in
+  forest_150m, suburb_150m and water_300m still take 31-35 ms (p95).
 - Slowest left: boulder region_1500m and forest_top_1500m (21 ms, some 33 ms frames), a million real trees in view.
 
 ### 12.3 Review of finished phases (0-6, 11, 6B.0, 6B.3)
@@ -2096,6 +2098,8 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 - **Cars in the desert** (`car_places`, `stands`): the first Arizona build with cars put hundreds on empty scrub and sand-coloured
   buses in back yards. A vehicle now needs developed land or a building within 45 m, and can't be the colour of bare earth
   (scrub tile 326 -> 2, suburb tile 418 -> 73, a Maryland lot tile 150 -> 135). Still weak there: most real driveway cars are missed (left in the photo).
+- **Airfields** (`by_runway`): 118 of pax's vehicles stood on or beside a runway (stripes, numbers and rubber pass for cars), and buses sat on
+  closed aprons. Nothing within 45 m of a runway now; within 600 m only beside a building or among marked bays.
 - **Bay water** (`world.wgsl`): the photo goes black toward a flight strip's edge and is missing in some bay quads; only its hue counts there.
   A jagged pale blob and dark lines off pax's runway are gone.
 - Found by looking, not by a number (each now a rule in the build): tiles past the reach never rebuilt; nyc on 2015 photos though
@@ -2105,6 +2109,19 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 ### 12.4 Build speed
 - Phase 11's results and untried levers are in Open threads. Priorities: imagery encode, lidar bytes, resumability,
   stages that wait on memory (a build beside an open sim page swaps: fallon_dev buildings took 11 min for 16 tiles).
+
+#### 12.4 results (2026-12-22)
+| pax stage, s | before | after |
+|---|---|---|
+| imagery (encode, now in larger units) | 2,114 | 891 |
+| trees | 745 | 378 |
+| buildings (more work than before) | 240-300 | 369 |
+| features (paint, stalls, cars; never run on all of pax before, estimated at 5 h) | - | 2,756 |
+| pack (new) | - | 796 |
+- Small sites, all stages, downloads cached: pax_dev 7.6 min, nyc 34 min. About 13-18 s of compute per km2 on this M1; features is ~45 % of it.
+- **Coarser lidar read** (`--ept-res 0.94`, one octree level up): half the bytes, 95 % of buildings matched at IoU 0.955, same tree
+  counts and heights. Right for a coast build; dev regions keep the full read.
+- Lidar bytes, MB per km2 (EPT, ~1 m read / everything): Maryland 10 / 20, New York 23 / 37, Boulder 39 / 107, Phoenix 9 / 116.
 
 ### Done when
 - A before/after table (MB/km2 per layer, fps per shot, build minutes) for pax_dev and one full region, with

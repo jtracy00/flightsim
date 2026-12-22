@@ -398,20 +398,50 @@ def developed(slug: str, xy: np.ndarray, grow: int = 0):
     return e[r, c]
 
 
-def car_places(slug: str, cm: "Mosaic", roof: np.ndarray):
+def by_runway(slug: str, xy: np.ndarray, side_m: float, end_m: float) -> np.ndarray:
+    """Which points (n, 2) lie within side_m of a runway's edge, or end_m past its ends (airfield.json, FAA)."""
+    import region as reg
+    f = reg.region_dir(slug) / "airfield.json"
+    hit = np.zeros(len(xy), bool)
+    if not f.exists() or not len(xy):
+        return hit
+    lo, hi = xy.min(0) - 1000, xy.max(0) + 1000
+    for q in json.loads(f.read_text())["runways"]:
+        a, b = np.array(q["a"], float), np.array(q["b"], float)
+        if (np.maximum(a, b) < lo).any() or (np.minimum(a, b) > hi).any():
+            continue
+        n = max(float(np.hypot(*(b - a))), 1.0)
+        u = (b - a) / n
+        t, v = (xy - a) @ u, (xy - a) @ np.array([-u[1], u[0]])
+        hit |= (np.abs(v) < q["width_m"] / 2 + side_m) & (t > -end_m) & (t < n + end_m)
+    return hit
+
+
+def car_places(slug: str, cm: "Mosaic", roof: np.ndarray, bays: list):
     """Where a parked vehicle makes sense, on a grid of 8 photo pixels: developed land, or within 45 m of a building.
     Boulders and bushes on asphalt-grey desert scrub otherwise pass for cars (luke_dev had hundreds)."""
     from scipy import ndimage as ndi
     k = 8
     H, W = roof.shape[0] // k + 1, roof.shape[1] // k + 1
     X, Y = np.meshgrid(cm.ox + (np.arange(W) + 0.5) * k * cm.px, cm.oy - (np.arange(H) + 0.5) * k * cm.px)
-    dev = developed(slug, np.stack([X.ravel(), Y.ravel()], 1))
+    xy = np.stack([X.ravel(), Y.ravel()], 1)
+    dev = developed(slug, xy)
     if dev is None:
-        return None
+        dev = np.ones(len(xy), bool)
+    # nothing parks on or beside a runway (its stripes, numbers and rubber passed for cars and buses); on the
+    # taxiways and aprons around it only next to a building or among marked bays
+    rwy = by_runway(slug, xy, 45, 200).reshape(H, W)
+    dev = dev & ~by_runway(slug, xy, 600, 600)
     near = np.pad(roof, ((0, H * k - roof.shape[0]), (0, W * k - roof.shape[1]))).reshape(H, k, W, k).any((1, 3))
     if near.any():
         near = ndi.distance_transform_edt(~near) * k * cm.px < 45
-    return dev.reshape(H, W) | near
+    lot = np.zeros((H, W), bool)
+    if bays:
+        b = np.array(bays, float)
+        r, c = ((cm.oy - b[:, 1]) / cm.px / k).astype(int), ((b[:, 0] - cm.ox) / cm.px / k).astype(int)
+        lot[np.clip(r, 0, H - 1), np.clip(c, 0, W - 1)] = True
+        lot = ndi.distance_transform_edt(~lot) * k * cm.px < 20
+    return (dev.reshape(H, W) | near | lot) & ~rwy
 
 
 def is_lot(slug: str, L_: np.ndarray, cm: "Mosaic", segs: list) -> np.ndarray:
@@ -442,7 +472,7 @@ def is_lot(slug: str, L_: np.ndarray, cm: "Mosaic", segs: list) -> np.ndarray:
     built = developed(slug, mid)
     if built is None:
         built = np.zeros(len(segs), bool)
-    return ok & (built | smooth)
+    return ok & (built | smooth) & ~by_runway(slug, mid, 45, 200)
 
 
 def stalls(slug: str, cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, x1: float, y1: float, stats: dict) -> list:
@@ -580,7 +610,7 @@ def stalls(slug: str, cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, 
 CAR_MIN_LEN, CAR_MAX_LEN = 3.2, 14.8
 
 
-def cars(slug: str, cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: float, y1: float, stats: dict):
+def cars(slug: str, cm: Mosaic, mm: Mosaic, roof: np.ndarray, bays: list, x0: float, y0: float, x1: float, y1: float, stats: dict):
     """Vehicles on pavement: compact objects brighter, darker or more colourful than the asphalt around them, of
     car to bus size and shape. Returns (records for cars centred in the tile, mask of every vehicle and its shadow
     over the mosaic, the smooth pavement to fill it with)."""
@@ -636,7 +666,7 @@ def cars(slug: str, cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: flo
         return CAR_MIN_LEN - 0.4 <= ln <= CAR_MAX_LEN and 1.2 <= wd <= 3.8 and ln / wd >= 1.5 and fill > 0.55
 
     pv = pave > 0.45
-    place = car_places(slug, cm, roof)
+    place = car_places(slug, cm, roof, bays)
 
     def stands(mu, d, ln, wd, col) -> bool:
         """Is this a thing standing on pavement, not a piece of it? A driveway's apron or a length of sidewalk is as
@@ -963,11 +993,13 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
         dr.line(c, fill=255, width=max(1, int((float(r[1]) + 3.0) / cm.px)))
     corr = np.asarray(corr) > 0
     roof = roofs_on(slug, cm)
-    paint += stalls(slug, cm, mm, corr | roof, x0, y0, x1, y1, stats)
+    st = stalls(slug, cm, mm, corr | roof, x0, y0, x1, y1, stats)
+    bays = [q[3:5] for q in st]
+    paint += st
     car_recs = []
     keep = fillc = None
     if cars_on and ONLY != "shrubs":
-        car_recs, keep, fillc = cars(slug, cm, mm, roof, x0, y0, x1, y1, stats)
+        car_recs, keep, fillc = cars(slug, cm, mm, roof, bays, x0, y0, x1, y1, stats)
     sh = shrubs_out(slug, cm, i, j, stats)
     if sh is not None:
         sk, sf = sh
