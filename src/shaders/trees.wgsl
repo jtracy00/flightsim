@@ -253,8 +253,7 @@ struct IVO {
   let c = inst[idx * 3u + 2u];
   let vi = vars[u32(b.z)];   // one draw holds every variant's impostors
   let centre = vec3f(a.xy, a.z + vi.info.x * b.y);
-  var view = normalize(F.camPos - centre);
-  if (F.isShadow > 0.5) { view = F.sunDir; }
+  let view = normalize(F.camPos - centre);
   // tree-local view direction (undo yaw, undo anisotropic scale), upper hemisphere only
   var lv = rotZ(view, -a.w);
   lv = normalize(vec3f(lv.xy / b.x, max(lv.z, 0.0) / b.y));
@@ -340,11 +339,41 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   o.c = vec4f(foliage(base, n, V, i.world, sh, vars[i.variant].info.w, skyVis), a);
   return o;
 }
-@fragment fn fsImpShadow(i: IVO) {
-  // one frame is enough for a silhouette seen from the sun (the heaviest-weighted of the four)
-  var k = 0u;
-  for (var j = 1u; j < 4u; j++) { if (i.fw[j] > i.fw[k]) { k = j; } }
-  if (textureSampleLevel(texA, smp, frameUV(i.frames[k], i.quv), i.variant, 1.0).a < 0.45) { discard; }
+// Shadow maps: hundreds of thousands of cards, so the vertex passes on only what the silhouette needs (vsImp's nine
+// outputs were most of the pass). One frame is enough seen from the sun: the heaviest-weighted of the four.
+struct ISO {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) world: vec3f,
+  @location(2) @interpolate(flat) variant: u32,
+};
+@vertex fn vsImpShadow(@builtin(vertex_index) vi_: u32, @builtin(instance_index) ii: u32) -> ISO {
+  let idx = visible[D.base + ii];
+  let a = inst[idx * 3u];
+  let b = inst[idx * 3u + 1u];
+  let c = inst[idx * 3u + 2u];
+  let vi = vars[u32(b.z)];
+  let view = F.sunDir;
+  var lv = rotZ(view, -a.w);
+  lv = normalize(vec3f(lv.xy / b.x, max(lv.z, 0.0) / b.y));
+  lv = normalize(vec3f(lv.xy, max(lv.z, 0.02)));
+  let g = clamp(round((hemiOctEncode(lv) * 0.5 + 0.5) * (IMP_N - 1.0)), vec2f(0.0), vec2f(IMP_N - 1.0));
+  const corner = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  let q = corner[vi_];
+  let bb = billboardBasis(view);
+  let R = vi.crown.w;
+  let up = bb[1];
+  var d = bb[0] * q.x * R * b.x + up * q.y * R * mix(b.x, b.y, abs(up.z));
+  d = vec3f(d.xy * aniso(c), d.z);
+  var o: ISO;
+  o.world = vec3f(a.xy, a.z + vi.info.x * b.y) + d;
+  o.pos = F.viewProj * vec4f(o.world - F.camPos, 1.0);
+  o.uv = (g + vec2f(q.x * 0.49 + 0.5, 0.5 - q.y * 0.49)) / IMP_N;
+  o.variant = u32(b.z);
+  return o;
+}
+@fragment fn fsImpShadow(i: ISO) {
+  if (textureSampleLevel(texA, smp, i.uv, i.variant, 1.0).a < 0.45) { discard; }
   let tr = vars[i.variant].info.z;   // crown transmittance, as fsMeshShadow
   if (tr > 0.0 && hash3(i.world) < tr) { discard; }
 }

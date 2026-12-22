@@ -387,7 +387,7 @@ export class Trees implements Drawable {
     this.pipes.impZ = zp("vsImp", "fsImpZ", [], true);
     this.pipes.impC = zp("vsImp", "fsImp", [], false);
     this.pipes.meshShadow = shadowP("vsMesh", "fsMeshShadow", meshVB);
-    this.pipes.impShadow = shadowP("vsImp", "fsImpShadow", []);
+    this.pipes.impShadow = shadowP("vsImpShadow", "fsImpShadow", []);
   }
 
   prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
