@@ -5,16 +5,19 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, generateMips, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
-import { DRAPE_N, DRAPE_M, DRAPE_T, type BInit, type BJob, type BResult } from "./buildings_worker";
+import { VERT_BYTES, DRAPE_N, DRAPE_M, DRAPE_T, type BInit, type BJob, type BResult } from "./buildings_worker";
 import meshWGSL from "./shaders/meshes.wgsl?raw";
 
 const L = 9;
 const RANGE_M = 7000, MAX_AGL = 9000;
 const WORKERS = 2;
+// small detail (parapets, cornices, eaves boards, porches: 0.2-0.9 m) is generated and drawn within DETAIL_M of the camera,
+// where it is over a pixel, and dropped again beyond DETAIL_OFF_M
+const DETAIL_M = 1500, DETAIL_OFF_M = 2200;
 const DRAPE_LAYERS = 24, DRAPE_RANGE_M = 2500;   // roof drapes (5B.5): ~5.6 MB each with mips, nearest tiles only
 const DRAPE_MIPS = Math.floor(Math.log2(DRAPE_T)) + 1;
 
-interface Tile { zmin?: number; zmax?: number; drapeReq?: boolean; key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number; slot: number }
+interface Tile { shell: number; detail: boolean; dist: number; regen: boolean; zmin?: number; zmax?: number; drapeReq?: boolean; key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number; slot: number }
 
 export class BuildingTiles implements Drawable {
   visible = true;
@@ -87,14 +90,15 @@ export class BuildingTiles implements Drawable {
       { binding: 6, resource: wrap }, { binding: 7, resource: { buffer: mtBuf } }] });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, l1] });
     const vbufs: GPUVertexBufferLayout[] = [{
-      arrayStride: 48, attributes: [
-        { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" },
-        { shaderLocation: 2, offset: 24, format: "float32x2" }, { shaderLocation: 3, offset: 32, format: "float32x4" },
+      arrayStride: VERT_BYTES, attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "snorm16x2" },
+        { shaderLocation: 2, offset: 20, format: "float32x2" }, { shaderLocation: 3, offset: 28, format: "unorm8x4" },
+        { shaderLocation: 4, offset: 16, format: "uint32" },
       ],
     }];
     this.pipe = d.createRenderPipeline({
       layout, label: "building tiles",
-      vertex: { module: mod, entryPoint: "vs", buffers: vbufs },
+      vertex: { module: mod, entryPoint: "vsTile", buffers: vbufs },
       fragment: { module: mod, entryPoint: "fsBuilding", targets: [{ format: HDR_FORMAT }] },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
@@ -102,7 +106,7 @@ export class BuildingTiles implements Drawable {
     });
     this.shadowPipe = d.createRenderPipeline({
       layout, label: "building tiles shadow",
-      vertex: { module: mod, entryPoint: "vs", buffers: vbufs },
+      vertex: { module: mod, entryPoint: "vsTile", buffers: vbufs },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2 },
     });
@@ -124,14 +128,16 @@ export class BuildingTiles implements Drawable {
       if (t) { t.drapeReq = false; this.applyDrape(t, r); } else r.tex?.forEach((p) => p.bmp.close());
       return;
     }
-    if (!t || !r.idx.length) { r.tex?.forEach((p) => p.bmp.close()); if (t) t.n = -1; return; }
-    t.vb = buffer(this.device, r.v, GPUBufferUsage.VERTEX);
+    if (!t || !r.idx.length) { r.tex?.forEach((p) => p.bmp.close()); if (t && !t.regen) t.n = -1; return; }
+    t.vb?.destroy(); t.ib?.destroy();
+    t.vb = buffer(this.device, new Uint8Array(r.v), GPUBufferUsage.VERTEX);
     t.ib = buffer(this.device, r.idx, GPUBufferUsage.INDEX);
     t.n = r.idx.length;
+    t.shell = r.shell;
+    t.detail = !!r.detail;
     t.count = r.count;
-    let zmin = Infinity, zmax = -Infinity;
-    for (let k = 2; k < r.v.length; k += 12) { const z = r.v[k]; if (z < zmin) zmin = z; if (z > zmax) zmax = z; }
-    t.zmin = zmin; t.zmax = zmax;
+    t.zmin = r.zmin; t.zmax = r.zmax;
+    t.regen = false;
     this.applyDrape(t, r);
   }
 
@@ -196,6 +202,17 @@ export class BuildingTiles implements Drawable {
       this.workers[t.id % WORKERS].postMessage({ type: "drape", key: k, i, j, id: t.id } as BJob);
       this.busy++;
     }
+    // near tiles get their small detail, far ones drop it
+    for (const [k, t] of this.tiles) {
+      const d = want.get(k);
+      t.dist = d ?? Infinity;
+      if (d === undefined || t.n <= 0 || t.regen || t.drapeReq || this.busy >= WORKERS * 2) continue;
+      if (t.detail ? d < DETAIL_OFF_M : d > DETAIL_M) continue;
+      const [i, j] = k.split("_").map(Number);
+      t.regen = true;
+      this.workers[t.id % WORKERS].postMessage({ type: "gen", key: k, i, j, id: t.id, detail: !t.detail } as BJob);
+      this.busy++;
+    }
     for (const [k, t] of this.tiles) {
       if (want.has(k)) continue;
       t.vb?.destroy(); t.ib?.destroy();
@@ -208,16 +225,16 @@ export class BuildingTiles implements Drawable {
       const [i, j] = key.split("_").map(Number);
       const x0 = -half + i * S, y0 = -half + j * S;
       const id = this.nextId++;
-      this.tiles.set(key, { key, id, n: 0, count: 0, minx: x0 - 30, miny: y0 - 30, maxx: x0 + S + 30, maxy: y0 + S + 30, slot: DRAPE_LAYERS });
-      const job: BJob = { type: "gen", key, i, j, id, drape: d <= DRAPE_RANGE_M };
+      this.tiles.set(key, { key, id, shell: 0, detail: false, dist: d, regen: false, n: 0, count: 0, minx: x0 - 30, miny: y0 - 30, maxx: x0 + S + 30, maxy: y0 + S + 30, slot: DRAPE_LAYERS });
+      const job: BJob = { type: "gen", key, i, j, id, drape: d <= DRAPE_RANGE_M, detail: d <= DETAIL_M };
       this.workers[id % WORKERS].postMessage(job);
       this.busy++;
     }
-    let b = 0, tris = 0, ready = 0;
-    for (const t of this.tiles.values()) if (t.n > 0) { ready++; b += t.count; tris += t.n / 3; }
+    let b = 0, tris = 0, ready = 0, refining = 0;
+    for (const t of this.tiles.values()) if (t.n > 0) { ready++; b += t.count; tris += t.n / 3; if (t.regen) refining++; }
     let missing = 0;
     for (const key of want.keys()) if (!this.tiles.has(key)) missing++;
-    this.stats = { tiles: ready, buildings: b, tris, pending: this.busy, missing };
+    this.stats = { tiles: ready, buildings: b, tris, pending: this.busy, missing: missing + refining };
   }
 
   private ctx?: FrameContext;
@@ -252,7 +269,9 @@ export class BuildingTiles implements Drawable {
       if (m && ctx && !this.inView(t, m, ctx.cam.pos, mode === "shadow")) continue;
       pass.setVertexBuffer(0, t.vb);
       pass.setIndexBuffer(t.ib!, "uint32");
-      pass.drawIndexed(t.n, 1, 0, 0, mode === "main" ? t.slot : 0);
+      // shadow maps coarser than the detail, and tiles where it is under a pixel, draw walls and roofs only
+      const small = mode === "main" ? t.dist < DETAIL_M * 1.1 : ctx ? ctx.cascadeTexel[cascade] < 0.35 : true;
+      pass.drawIndexed(small ? t.n : t.shell, 1, 0, 0, mode === "main" ? t.slot : 0);
     }
   }
 }

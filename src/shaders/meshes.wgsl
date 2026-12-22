@@ -45,6 +45,23 @@ struct VO {
   return o;
 }
 
+// building tiles: 32-byte vertices (buildings_worker.ts Builder.vert)
+@vertex fn vsTile(@location(0) pos: vec3f, @location(1) nrm: vec2f, @location(2) uv: vec2f, @location(3) col: vec4f, @location(4) code: u32,
+  @builtin(instance_index) inst: u32) -> VO {
+  var o: VO;
+  o.slot = inst;
+  o.pos = F.viewProj * vec4f(pos - F.camPos, 1.0);
+  o.world = pos;
+  var n = vec3f(nrm, 1.0 - abs(nrm.x) - abs(nrm.y));
+  if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
+  o.nrm = normalize(n);
+  let c = code & 4095u;
+  o.cyn = select(vec2f(0.0), vec2f(f32((c - 1u) % 32u) * 2.0, f32((c - 1u) / 32u) * 4.0), c > 0u);
+  o.uv = uv;
+  o.col = vec4f(col.r + 2.0 * f32(code >> 12u), col.gba);
+  return o;
+}
+
 fn hs(q: vec2f, a: vec2f) -> f32 { return fract(sin(dot(q, a)) * 43758.5453); }
 
 struct Surf { col: vec3f, rough: f32, spec: f32, gl: f32 };

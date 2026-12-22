@@ -5,10 +5,14 @@
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
 export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; dense?: boolean }
-export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean }
-/** tex: the roof drape (WORKPLAN 5B.5), the tile's ortho at 1.25 m (DRAPE_N square) in pieces */
+export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean; detail?: boolean }
+/** v: VERT_BYTES a vertex: position f32x3, octahedral normal snorm16x2, u32 (street canyon code | material << 12), uv f32x2,
+ *  colour unorm8x4 (meshes.wgsl vsTile). idx: the first `shell` indices are walls and roofs, the rest the detail that is
+ *  under a pixel beyond DETAIL_M (parapets, cornices, eaves boards, porches, chimneys, small roof units)
+ *  tex: the roof drape (WORKPLAN 5B.5), the tile's ortho at 1.25 m (DRAPE_N square) in pieces */
 export interface DrapePiece { ti: number; tj: number; bmp: ImageBitmap }
-export interface BResult { type: "done" | "drape"; id: number; v: Float32Array; idx: Uint32Array; count: number; tex?: DrapePiece[] }
+export interface BResult { type: "done" | "drape"; id: number; v: ArrayBuffer; idx: Uint32Array; shell: number; detail?: boolean; zmin: number; zmax: number; count: number; tex?: DrapePiece[] }
+export const VERT_BYTES = 32;
 export const DRAPE_N = 1024, DRAPE_L = 11;
 /** the drape reaches DRAPE_M px (80 m) past the tile on every side, for roofs that cross its edge */
 export const DRAPE_M = 64, DRAPE_T = DRAPE_N + 2 * DRAPE_M;
@@ -83,23 +87,54 @@ class Canyon {
 }
 
 class Builder {
-  v: number[] = [];
-  idx: number[] = [];
+  private buf = new ArrayBuffer(1 << 20);
+  private f = new Float32Array(this.buf);
+  private i16 = new Int16Array(this.buf);
+  private u32 = new Uint32Array(this.buf);
+  private u8 = new Uint8Array(this.buf);
+  shell: number[] = [];
+  extra: number[] = [];
+  zmin = Infinity;
+  zmax = -Infinity;
   private n = 0;
+  /** true while small detail is made: kept apart in the index list, and left out altogether for far tiles */
+  det = false;
+  constructor(private withDetail: boolean) {}
   /** set while a building's walls are made: the street-canyon code for a wall (Canyon.query) */
   cyn: ((a: P, b: P, n: number[], z0: number) => number) | null = null;
   vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, w: number, c: number[]) {
-    this.v.push(x, y, z, nx, ny, nz, u, w, c[0], c[1], c[2], c[3]);
+    if (this.det && !this.withDetail) return 0;
+    if ((this.n + 1) * VERT_BYTES > this.buf.byteLength) {
+      const old = this.u8;
+      this.buf = new ArrayBuffer(old.length * 2);
+      this.f = new Float32Array(this.buf); this.i16 = new Int16Array(this.buf); this.u32 = new Uint32Array(this.buf); this.u8 = new Uint8Array(this.buf);
+      this.u8.set(old);
+    }
+    const o = this.n * 8, len = Math.hypot(nx, ny, nz) || 1, code = len > 1.5 ? Math.round(len - 1) : 0;
+    const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz) || 1;
+    let ox = nx / l1, oy = ny / l1;
+    if (nz < 0) [ox, oy] = [(1 - Math.abs(oy)) * (ox < 0 ? -1 : 1), (1 - Math.abs(ox)) * (oy < 0 ? -1 : 1)];
+    const mat = Math.max(0, Math.floor(c[0] / 2)), by = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+    this.f[o] = x; this.f[o + 1] = y; this.f[o + 2] = z;
+    this.i16[o * 2 + 6] = Math.round(ox * 32767); this.i16[o * 2 + 7] = Math.round(oy * 32767);
+    this.u32[o + 4] = Math.min(4095, code) | (mat << 12);
+    this.f[o + 5] = u; this.f[o + 6] = w;
+    const q = o * 4 + 28;
+    this.u8[q] = by(c[0] - 2 * mat); this.u8[q + 1] = by(c[1]); this.u8[q + 2] = by(c[2]); this.u8[q + 3] = by(c[3]);
+    if (z < this.zmin) this.zmin = z;
+    if (z > this.zmax) this.zmax = z;
     return this.n++;
   }
+  index(...k: number[]) { if (!this.det) this.shell.push(...k); else if (this.withDetail) this.extra.push(...k); }
+  vertices() { return this.buf.slice(0, this.n * VERT_BYTES); }
   /** quad a b c d (counter-clockwise seen from outside), normal n */
   quad(p: number[][], n: number[], uv: number[][], c: number[]) {
     const k = p.map((q, i) => this.vert(q[0], q[1], q[2], n[0], n[1], n[2], uv[i][0], uv[i][1], c));
-    this.idx.push(k[0], k[1], k[2], k[0], k[2], k[3]);
+    this.index(k[0], k[1], k[2], k[0], k[2], k[3]);
   }
   tri(p: number[][], n: number[], uv: number[][], c: number[]) {
     const k = p.map((q, i) => this.vert(q[0], q[1], q[2], n[0], n[1], n[2], uv[i][0], uv[i][1], c));
-    this.idx.push(k[0], k[1], k[2]);
+    this.index(k[0], k[1], k[2]);
   }
   /** walls along a counter-clockwise ring (outward normals); inward flips them (parapet inner faces) */
   walls(ring: P[], z0: number, z1: number, rgb: number[], s: number, floors = 0, inward = false, frontK = -1, frontS = 0, frontRgb?: number[]) {
@@ -121,7 +156,7 @@ class Builder {
   flat(ring: P[], z: number, c: number[]) {
     const ox = Math.min(...ring.map((p) => p[0])), oy = Math.min(...ring.map((p) => p[1]));
     const base = ring.map((p) => this.vert(p[0], p[1], z, 0, 0, 1, (p[0] - ox) / 2, (p[1] - oy) / 2, c));
-    for (const [a, b, d] of earclip(ring)) this.idx.push(base[a], base[b], base[d]);
+    for (const [a, b, d] of earclip(ring)) this.index(base[a], base[b], base[d]);
   }
 }
 
@@ -212,7 +247,7 @@ async function gen(job: BJob): Promise<BResult> {
     const g = (c: number, r: number) => (hts[r * HN + c] - cfg.heightOffset) * cfg.heightScale;
     return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
   };
-  const B = new Builder();
+  const B = new Builder(!!job.detail);
   const canyon = new Canyon();
   recs.forEach((r0, k) => {
     if (Array.isArray(r0)) return;
@@ -328,7 +363,9 @@ async function gen(job: BJob): Promise<BResult> {
       }
     }
   }
-  return { type: "done", id: job.id, v: new Float32Array(B.v), idx: new Uint32Array(B.idx), count: recs.length };
+  const idx = new Uint32Array(B.shell.length + B.extra.length);
+  idx.set(B.shell); idx.set(B.extra, B.shell.length);
+  return { type: "done", id: job.id, v: B.vertices(), idx, shell: B.shell.length, detail: !!job.detail, zmin: B.zmin, zmax: B.zmax, count: recs.length };
 }
 
 
@@ -503,7 +540,7 @@ function face(B: Builder, pts: V3[], inside: V3, c: number[], wallUV = false, z0
     const uv = wallUV ? [dot3(p, e1) / BAY_M, (p[2] - z0) / floorM] : [dot3(p, e1) / ROOF_UV, dot3(p, e2) / ROOF_UV];
     return B.vert(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], c);
   });
-  for (let k = 1; k + 1 < k0.length; k++) B.idx.push(k0[0], k0[k], k0[k + 1]);
+  for (let k = 1; k + 1 < k0.length; k++) B.index(k0[0], k0[k], k0[k + 1]);
 }
 
 function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
@@ -597,7 +634,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     const fl = Math.max(1, Math.round((z1 - base) / floorM));
     // with a front known, the other walls are style 2 (no doors on them)
     B.walls(outer, base, z1, wall, frontK >= 0 ? surf(T_HOUSE, 2, rnd) : sw, fl, false, frontK, swFront, brickFront);
-    if (frontK >= 0 && R() < 0.35) porch(B, outer[frontK], outer[(frontK + 1) % outer.length], base + 0.3, wall, roofC, rnd);
+    if (frontK >= 0 && R() < 0.35) { B.det = true; porch(B, outer[frontK], outer[(frontK + 1) % outer.length], base + 0.3, wall, roofC, rnd); B.det = false; }
     for (const h of holes) B.walls(h, base, z1, wall, sw, fl);
   };
   const cap = (z: number, c: number[]) => B.flat(holes.length ? bridged(outer, holes) : outer, z, c);
@@ -607,6 +644,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     cap(eave, roofC);
     if (!house && area > 60) {
       const h = t === TOWER ? 1.2 : 0.9;
+      B.det = true;
       for (const ring of [outer, ...holes]) {
         const inner = inset(ring, 0.35);
         B.walls(ring, eave, eave + h, wall, plain, 1);
@@ -637,9 +675,11 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
           B.quad([[a[0], a[1], z1], [b[0], b[1], z1], [bo[0], bo[1], z1], [ao[0], ao[1], z1]], [0, 0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], cs);
         }
       };
+      B.det = true;
       band(0.45, top - 0.55, top + 0.05);
       band(0.2, top - 0.85, top - 0.55);
     }
+    B.det = false;
     rooftop(B, r, eave, R, draped);
     return;
   }
@@ -668,8 +708,10 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     if (area2(ring) < 0) ring.reverse();
     const top = eave + rise + 0.9;
     const brick = withMat([0.5 + 0.08 * R(), 0.27, 0.2], M.BRICK_RED);
+    B.det = true;
     B.walls(ring, eave, top, brick, surf(T_PLAIN, 0, rnd), 1);
     B.flat(ring, top, [0.18, 0.17, 0.16, surf(T_PLAIN, 3)]);
+    B.det = false;
   }
 }
 
@@ -723,10 +765,12 @@ function roofRect(B: Builder, c: P, U: P, V: P, L: number, W: number, z0: number
   const Lo = L + ov, Wo = W + ov;
   // eaves with depth: a fascia board and a soffit back to the wall where the roof overhangs (houses)
   if (ov >= 0.2) {
+    B.det = true;
     const trim = [0.86, 0.85, 0.82, surf(T_PLAIN, 3)];
     const long = form === GABLE || form === HIP || form === HALF_HIP || form === GAMBREL || form === PYRAMID;
     if (long) for (const sg of [-1, 1]) eaveTrim(B, p, -Lo, Lo, sg * Wo, sg * W, -drop, inside, trim);
     if (form === HIP || form === PYRAMID) for (const sg of [-1, 1]) eaveTrim(B, p, -Wo, Wo, sg * Lo, sg * L, -drop, inside, trim, true);
+    B.det = false;
   }
   if (form === GABLE) {
     for (const sg of [-1, 1]) face(B, [p(-Lo, sg * Wo, -drop), p(Lo, sg * Wo, -drop), p(Lo, 0, rise), p(-Lo, 0, rise)], inside, roofC);
@@ -818,6 +862,7 @@ function rooftop(B: Builder, r: V2, z0: number, R: () => number, draped: boolean
         face(B, [[a[0], a[1], zt], [b[0], b[1], zt], [b[0], b[1], zc], [a[0], a[1], zc]], [cx, cy, zt + tank / 2], wood, true, zt, 0.6);
         face(B, [[a[0], a[1], zc], [b[0], b[1], zc], [cx, cy, zc + cone]], [cx, cy, zt], [0.18, 0.17, 0.16, surf(T_ROOF, 1)]);
       }
+      B.det = true;
       face(B, Array.from({ length: n }, (_, k) => [cx + rad * Math.cos((k / n) * 2 * Math.PI), cy + rad * Math.sin((k / n) * 2 * Math.PI), zt]),
         [cx, cy, zt + 1], wood);
       for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
@@ -825,33 +870,37 @@ function rooftop(B: Builder, r: V2, z0: number, R: () => number, draped: boolean
         const box: P[] = [[lx - w, ly - w], [lx + w, ly - w], [lx + w, ly + w], [lx - w, ly + w]];
         B.walls(box, z0, zt, steel.slice(0, 3), steel[3], 1);
       }
+      B.det = false;
     } else {
       // sides in weathered concrete/metal; the top takes the photo (style 3) where the roof is draped
       const g = 0.42 + 0.14 * R(), col = [g, g, g * 1.02];
       const box: P[] = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, b]) => [cx + a * u[0] + b * v[0], cy + a * u[1] + b * v[1]] as P);
       if (area2(box) < 0) box.reverse();
       const hh = Math.max(0.8, Math.min(h, 12));
+      B.det = Math.max(hu, hv) < 1.6 && hh < 2.6;
       B.walls(box, z0, z0 + hh, col, surf(T_PLAIN, 3), Math.max(1, Math.round(hh / 3.5)));
       B.flat(box, z0 + hh, [...col, surf(T_ROOF, draped ? 3 : 1)]);
+      B.det = false;
     }
   }
 }
 
+const EMPTY = { v: new ArrayBuffer(0), idx: new Uint32Array(0), shell: 0, zmin: 0, zmax: 0, count: 0 };
 self.onmessage = async (e: MessageEvent<BInit | BJob>) => {
   const m = e.data;
   if (m.type === "init") { cfg = m; return; }
   if (m.type === "drape") {
     const tex = await drape(m.i, m.j).catch(() => undefined);
-    const r: BResult = { type: "drape", id: m.id, v: new Float32Array(0), idx: new Uint32Array(0), count: 0, tex };
+    const r: BResult = { type: "drape", id: m.id, ...EMPTY, tex };
     (self as unknown as Worker).postMessage(r, (tex ?? []).map((t) => t.bmp));
     return;
   }
   try {
     const [r, tex] = await Promise.all([gen(m), m.drape ? drape(m.i, m.j) : Promise.resolve(undefined)]);
     r.tex = tex;
-    (self as unknown as Worker).postMessage(r, [r.v.buffer, r.idx.buffer, ...(tex ?? []).map((t) => t.bmp)]);
+    (self as unknown as Worker).postMessage(r, [r.v, r.idx.buffer, ...(tex ?? []).map((t) => t.bmp)]);
   } catch (err) {
     console.warn("buildings", m.key, err);
-    (self as unknown as Worker).postMessage({ type: "done", id: m.id, v: new Float32Array(0), idx: new Uint32Array(0), count: 0 });
+    (self as unknown as Worker).postMessage({ type: "done", id: m.id, ...EMPTY });
   }
 };

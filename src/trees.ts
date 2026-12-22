@@ -487,5 +487,5 @@ export class Trees implements Drawable {
     imps(z & 2 ? this.pipes.impC : this.pipes.imp);
   }
   /** coverage before colour: 1 meshes, 2 impostors (trees.wgsl fsMeshZ) */
-  zFirst = 0;
+  zFirst = 3;
 }

@@ -174,13 +174,14 @@ export class Renderer {
   }
 
   /** Sun-aligned orthographic light frames covering three slices of the view frustum. Cascade 0 refits every
-   *  frame, cascade 1 every 2nd and cascade 2 every 4th (staggered); a stale frame stays valid because the
+   *  frame near the ground, cascade 1 every 2nd and cascade 2 every 4th (staggered); a stale frame stays valid because the
    *  matrix is rebuilt for the current camera position (input is camera-relative). */
   private lightFrames: { centre: V3; eye: V3; R: number; range: number; tx: number }[] = [];
   private cascadeKey = "";
   private frameNo = 0;
+  spareShadows = true;   // A/B
   private fitFwd: V3[] = [];
-  private cascades(cam: Camera, sun: V3, splits: number[], near0: number): { vp: Float32Array[]; texel: number[]; update: boolean[] } {
+  private cascades(cam: Camera, sun: V3, splits: number[], near0: number, high: boolean): { vp: Float32Array[]; texel: number[]; update: boolean[] } {
     const fwd = norm([-sun[0], -sun[1], -sun[2]]);
     const upRef: V3 = Math.abs(fwd[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
     const right = norm(cross(fwd, upRef));
@@ -191,7 +192,9 @@ export class Renderer {
     const all = key !== this.cascadeKey || this.lightFrames.length !== 3;
     this.cascadeKey = key;
     const n = this.frameNo++;
-    const update = [true, all || n % 2 === 0, all || n % 4 === 1];
+    // high up nothing nearby moves but the jet, which shades itself from its own map: cascade 0 every 2nd frame, 1 and 2
+    // on the frames between, so each frame renders one map (6 ms of tree shadows a frame at 1500 m otherwise)
+    const update = high && this.spareShadows ? [all || n % 2 === 0, all || n % 4 === 1, all || n % 4 === 3] : [true, all || n % 2 === 0, all || n % 4 === 1];
     let near = near0;
     splits.forEach((far, k) => {
       const old = this.lightFrames[k];
@@ -312,7 +315,7 @@ export class Renderer {
       }
     }
     this.lastSplits = splits;
-    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0);
+    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > 300);
 
     const base: FrameData = {
       viewProj: vp, invViewProj: inv, shadowVP: svp, camPos: cam.pos, time: this.time,
