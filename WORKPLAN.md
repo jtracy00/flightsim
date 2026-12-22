@@ -1991,6 +1991,8 @@ Own data (levels 9-13, nothing of the shared surroundings), pax_dev, 26.2 km2, M
 | heights | 0.40 | 0.06 | 9/7 wavelet + adaptive range coder (`src/codec.ts`), 0.10 m steps at L11, worst error 0.125 m, rms 2.3 cm |
 | trees, shrubs, veg | 0.14 | 0.09 | trees and shrubs lossless, sorted by 10 m cell |
 | **total** | **2.27** | **0.78** | |
+- Later the same night: the photo and masks are also smoothed under the crowns the sim itself draws (`crown_weight`; the photo's own forest
+  class misses most of a canopy): -37 % of L13 and -36 % of the masks over pax. Forest views at 60-400 m: same sharpness, no visible difference.
 - `pack.bin` + `pack.json` per region (`tools/pack.py`, stage `pack`), read with HTTP ranges (`src/pack.ts`). The working tiles
   move to `cache/<region>/tiles/` (links stay in the region): needed for rebuilds, not for flying.
 - Working tiles are AVIF q82: packing from the old q60 tiles cost ~6 SSIMULACRA2 points, from q82 ~2.
@@ -2080,6 +2082,22 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
   canyon bits. Left: the leaned roof's print on the street beside it (one photo cannot show what it hid).
 - Lidar tiles check their own resolution and always carry the return statistics (`_veg`); a hand run once left 36 pax tiles coarse.
 - Packing a packed region again gave a doubled pack (the build's verify caught it); it now gives the same one.
+- **Houses stand apart** (`cut_gaps`): side yards 1-2 m wide were lost in the 1 m mask, so an Arizona street came out as one
+  zigzag strip. The lidar sees down into every one of them (returns of one cell spread over metres), so a block is cut along
+  straight lines that no unbroken roof crosses. The zigzag itself came from a roughness test that took a roof's pitch for scrub.
+- **Shallow gables**: "one level holds most of the roof" called a quarter of pax_dev's house-sized roofs flat, and flat meant shop.
+  A ridge is now fitted to the heights: 267 -> 102 flat of 1,019 (half of those really are); nyc's flat rows stay flat (33 of 3,548 changed).
+  Terraces are judged as houses however long they are.
+- **Parked cars**: 7 in 10 were driveway aprons, lengths of sidewalk or empty bays, and the photo under them was painted over with
+  asphalt (grey lawns). A vehicle now has to end on all four sides and stand out from its ground (pax_dev 5,651 -> 1,930, nyc 24,070 -> 9,699);
+  the stage puts the original photo back before each run. It misses some real cars; a missed one stays in the photo.
+- **Stall lines**: 4,800 parking bays were painted on one tile of desert scrub (now 36; a real lot keeps 522 of 575): one direction, and
+  either developed land cover or ground as smooth as asphalt.
+- **Cars in the desert** (`car_places`, `stands`): the first Arizona build with cars put hundreds on empty scrub and sand-coloured
+  buses in back yards. A vehicle now needs developed land or a building within 45 m, and can't be the colour of bare earth
+  (scrub tile 326 -> 2, suburb tile 418 -> 73, a Maryland lot tile 150 -> 135). Still weak there: most real driveway cars are missed (left in the photo).
+- **Bay water** (`world.wgsl`): the photo goes black toward a flight strip's edge and is missing in some bay quads; only its hue counts there.
+  A jagged pale blob and dark lines off pax's runway are gone.
 - Found by looking, not by a number (each now a rule in the build): tiles past the reach never rebuilt; nyc on 2015 photos though
   0.3 m from 2023 existed; 0.6 m photos of 2025 mixed into luke_dev; a cloudy flight over Brooklyn; surroundings from another year;
   black roofs and shaded yards smoothed over as water; cars "found" on roofs.
