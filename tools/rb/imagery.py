@@ -77,9 +77,62 @@ def gsd_class(gsd: float) -> int:
     return 0 if gsd <= 0.35 else 1 if gsd <= 0.65 else 2
 
 
+def preview(r: Region, q: dict, n: int = 420) -> np.ndarray:
+    """The whole quad at ~16 m, RGB."""
+    b = q["footprint"].buffer(-60).bounds
+    url = f"{PC_DATA}/{b[0]:.0f},{b[1]:.0f},{b[2]:.0f},{b[3]:.0f}/{n}x{n}.jpg"
+    p = {"collection": "naip", "item": q["name"], "assets": "image", "asset_bidx": "image|1,2,3", "coord_crs": f"EPSG:{r.epsg}",
+         "dst_crs": f"EPSG:{r.epsg}", "resampling": "average", "quality": 90}
+
+    def f():
+        rr = net.session().get(url, params=p, timeout=120)
+        rr.raise_for_status()
+        return np.asarray(Image.open(io.BytesIO(rr.content)).convert("RGB"))
+    from PIL import Image
+    return net.retry(f, 4, f"preview {q['name'][-30:]}")
+
+
+def clouds_and_haze(a: np.ndarray) -> tuple[float, float]:
+    """Share of a preview under cloud (bright, colourless, smooth over 80 m), and its black level (DN of the darkest
+    2 % : haze lifts it)."""
+    from scipy import ndimage as ndi
+    f = a.astype(np.float32)
+    L = f.mean(-1)
+    ok = L > 0
+    u = lambda z: ndi.uniform_filter(z, 5)
+    sd = np.sqrt(np.maximum(u(L * L) - u(L) ** 2, 0))
+    c = ndi.binary_opening((L > 200) & (f.max(-1) - f.min(-1) < 25) & (sd < 14) & ok, iterations=2)
+    return float(c.sum() / max(ok.sum(), 1)), float(np.percentile(L[ok], 2)) if ok.any() else 255.0
+
+
+HAZE_DN = 20.0                          # black level above the clearest flight's
+CLOUD_MAX = 0.002
+
+
+def screen(r: Region, cat: list[dict], newest: int = 4) -> None:
+    """Where several flights of a cell share the finest class, look at the newest few and mark the cloudy and hazy
+    ones ("bad"), so that choose() passes them over (Brooklyn 2024: clouds and haze; July 2022: clear)."""
+    import shapely
+    box = shapely.box(*r.box_utm())
+    cells: dict[str, list] = {}
+    for q in cat:
+        if q["footprint"].intersects(box):
+            cells.setdefault(q["cell"], []).append(q)
+    for qs in cells.values():
+        k = min(gsd_class(q["gsd"]) for q in qs)
+        qs = sorted((q for q in qs if gsd_class(q["gsd"]) == k), key=lambda q: -int(q["date"]))[:newest]
+        if len(qs) < 2:
+            continue
+        with ThreadPoolExecutor(4) as ex:
+            v = list(ex.map(lambda q: clouds_and_haze(preview(r, q)), qs))
+        clear = min(h for _, h in v)
+        for q, (c, h) in zip(qs, v):
+            q["cloud"], q["black"] = round(c, 4), round(h, 1)
+            q["bad"] = c > CLOUD_MAX or h > clear + HAZE_DN
+
+
 def choose(r: Region, cat: list[dict]) -> dict:
-    """Primary year: among the years covering (nearly) as much of the square as any year, the finest class, then the
-    newest. Each quad cell takes the finest class there is of it (0.3 m wherever anyone flew it: user rule), of those
+    """Primary year: of the finest class, the one that covers most, then the newest. Each quad cell takes the finest class there is of it (0.3 m wherever anyone flew it: user rule), of those the clear ones, then
     the primary year's flight, else the newest. nyc had 2015 imagery at 0.5-1 m until 2026-12-22, though half of it was
     flown at 0.3 m in 2023 and the rest at 0.6 m in 2024: the year was picked for the whole square, by the label."""
     import shapely
@@ -93,12 +146,12 @@ def choose(r: Region, cat: list[dict]) -> dict:
         info.append({"year": y, "gsd": min(q["gsd"] for q in qs), "cover": u.intersection(box).area / box.area, "quads": len(qs)})
     if not info:
         return {"years": [], "quads": [], "cover": 0.0, "gsd_m": None, "primary": None}
-    best_cover = max(i["cover"] for i in info)
-    # years covering at least 90% of the best cover: older years often have extra offshore quads (pax: 2023 0.3 m
-    # 86.1% vs 2018 88.4%), and cells the primary year lacks are filled from others
-    primary = min((i for i in info if i["cover"] >= 0.9 * best_cover), key=lambda i: (gsd_class(i["gsd"]), -i["year"]))["year"]
+    # finest class, clear sky (screen()), then the year that covers most of it (one flight over the region where there
+    # is one), then the newest
+    k0 = min(gsd_class(i["gsd"]) for i in info)
+    primary = max((i for i in info if gsd_class(i["gsd"]) == k0), key=lambda i: (round(i["cover"], 1), i["year"]))["year"]
     by_cell: dict[str, dict] = {}
-    for q in sorted(cat, key=lambda q: (gsd_class(q["gsd"]), q["year"] != primary, -int(q["date"]))):
+    for q in sorted(cat, key=lambda q: (gsd_class(q["gsd"]), q.get("bad", False), q["year"] != primary, -int(q["date"]))):
         by_cell.setdefault(q["cell"], q)
     quads = [q for q in by_cell.values() if q["footprint"].intersects(box)]
     have = shapely.union_all([q["footprint"] for q in quads]).intersection(box).area / box.area if quads else 0.0

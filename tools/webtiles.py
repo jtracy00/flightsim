@@ -348,20 +348,11 @@ WORK_Q = 82
 
 
 def save_colour(stem: Path, rgba: np.ndarray) -> Path:
-    """Write one colour tile (RGB + water alpha, RGB kept under alpha 0) at `stem` + COLOUR_EXT."""
+    """Write one colour tile (RGB + water alpha, RGB kept under alpha 0) at `stem` + COLOUR_EXT. The photo stays as it
+    is under water here: what the photo takes for water may be a black roof or a shaded yard, and only the water
+    stage can tell. tools/pack.py smooths it once that is known (WORKPLAN 12.3)."""
     p = stem.with_suffix(COLOUR_EXT)
     p.parent.mkdir(parents=True, exist_ok=True)
-    w = rgba[..., 3].astype(np.float32) / 255
-    if w.max() >= 0.5:
-        # the runtime shades water itself and uses the photo only as a tint: under clear water, keep a smooth
-        # version of the photo (waves and glint cost bits for nothing; -22 % on tiles with water, measured on
-        # pax_north), the shore band keeps the photo
-        from scipy import ndimage
-        rgba = rgba.copy()
-        den = np.maximum(ndimage.gaussian_filter(w, 12), 1e-3)
-        ww = np.clip((w - 0.5) * 4, 0, 1)[..., None]
-        sm = np.stack([ndimage.gaussian_filter(rgba[..., c] * w, 12) / den for c in range(3)], -1)
-        rgba[..., :3] = np.clip(rgba[..., :3] * (1 - ww) + sm * ww + 0.5, 0, 255).astype(np.uint8)
     Image.fromarray(np.ascontiguousarray(rgba), "RGBA").save(p, "AVIF", quality=WORK_Q, subsampling="4:4:4", speed=9, max_threads=1)
     return p
 

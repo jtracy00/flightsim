@@ -103,7 +103,9 @@ def _imagery_selection(r: Region) -> dict:
         for q in d["quads"]:
             q["footprint"] = shapely.Polygon(q["footprint"])
         return d
-    sel = imagery.choose(r, imagery.catalog(r))
+    cat = imagery.catalog(r)
+    imagery.screen(r, cat)
+    sel = imagery.choose(r, cat)
     ser = dict(sel, quads=[dict(q, footprint=list(q["footprint"].exterior.coords)) for q in sel["quads"]])
     p.write_text(json.dumps(ser, indent=1))
     return sel
@@ -119,7 +121,11 @@ def _colour_ring(r: Region, ring: str, half: float, res: float) -> dict:
     if res <= 10:                              # the ring next to the region: the region's own flights (2.11)
         # chosen here if the photo stage hasn't yet: they run side by side, and reading the file it had not written
         # left new regions (luke_dev) with other years' photos around them
-        primary = imagery_selection(r).get("primary")
+        sel = imagery_selection(r)
+        area: dict[int, float] = {}
+        for q in sel["quads"]:
+            area[q["year"]] = area.get(q["year"], 0) + q["footprint"].area
+        primary = [sel.get("primary")] + sorted((y for y in area if y != sel.get("primary")), key=lambda y: -area[y])
         try:
             return surround.fetch_ring_pc(r, ring, half, res, primary)
         except Exception as e:  # noqa: BLE001
@@ -455,8 +461,8 @@ DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
-        "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features"]}
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads", "buildings"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
+        "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features", "water", "airfields"]}
 
 
 def stamp(name: str) -> str:

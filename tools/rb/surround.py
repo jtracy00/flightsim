@@ -180,12 +180,12 @@ def fill_gaps(slug: str, ring: str, coarse: str) -> dict:
     return meta
 
 
-def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, workers: int = 8,
+def fetch_ring_pc(r, ring: str, half: float, res: float, years: list[int], workers: int = 8,
                   usgs_fill: bool = False) -> dict:
     """The 10 m colour ring from Planetary Computer NAIP, one crop per quarter-quad, so the surroundings are the
     same flights (year, season, processing) as the region and the region edge doesn't show (WORKPLAN 2.11:
-    boulder's USGS ring was 2019, the region 2023, edge dE 6.3). Each cell takes the primary year's quad, else the
-    newest; pixels no quad covers come from the USGS service. Same raster format as fetch_ring."""
+    boulder's USGS ring was 2019, the region 2023, edge dE 6.3). Each cell takes the first of `years` (the region's
+    own flights, its primary year first) that has it, else the newest; pixels no quad covers come from the USGS service. Same raster format as fetch_ring."""
     import shapely
     from PIL import Image
     from . import imagery
@@ -194,18 +194,19 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
     meta_path = path.with_suffix(".json")
     if meta_path.exists():
         have = json.loads(meta_path.read_text())
-        if primary is None or have.get("primary_year") == primary:
+        if have.get("years", [have.get("primary_year")]) == years:
             return have                                    # (another year's flight around the region: fetch again)
     cx, cy = r.centre
     X0, Y1 = cx - half, cy + half
     n = int(round(2 * half / res))
     cat = imagery.catalog(r, margin=half - r.half)
+    rank = lambda q: years.index(q["year"]) if q["year"] in years else len(years)
     by_cell: dict[str, dict] = {}
-    for q in sorted(cat, key=lambda q: (q["year"] != primary, -q["year"], -int(q["date"]))):
+    for q in sorted(cat, key=lambda q: (rank(q), -q["year"], -int(q["date"]))):
         by_cell.setdefault(q["cell"], q)
     ring_box = shapely.box(X0, Y1 - n * res, X0 + n * res, Y1)
     quads = sorted((q for q in by_cell.values() if q["footprint"].buffer(-15).intersection(ring_box).area > 1),
-                   key=lambda q: (q["year"] != primary, -q["year"]))
+                   key=lambda q: (rank(q), -q["year"]))
     print(f"colour {ring} (Planetary Computer): {n} px at {res} m, {len(quads)} quads, years "
           f"{sorted({q['year'] for q in quads}, reverse=True)}", flush=True)
     mm = np.memmap(path, dtype=np.uint8, mode="w+", shape=(n, n, 4))
@@ -274,7 +275,7 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
                 filled_usgs += int(g.sum())
     mm.flush()
     meta = {"kind": "colour", "ring": ring, "half": half, "spacing": res, "n": n, "source": "planetary-computer naip",
-            "primary_year": primary, "quads": len(quads), "usgs_fill_fraction": round(filled_usgs / n / n, 4),
+            "primary_year": years[0], "years": years, "quads": len(quads), "usgs_fill_fraction": round(filled_usgs / n / n, 4),
             "gap_fraction": round(float(gap.mean()), 4)}
     meta_path.write_text(json.dumps(meta))
     print(f"colour {ring}: done in {time.time() - t0:.0f}s, USGS fill {meta['usgs_fill_fraction']:.1%}", flush=True)

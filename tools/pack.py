@@ -170,17 +170,51 @@ def roof_weight(d: Path, root: float, L: int, I: int, J: int) -> np.ndarray | No
     return ndimage.uniform_filter(m.astype(np.float32), 3) if m.any() else None
 
 
+_WT: dict = {}
+
+
+def water_types(d: Path, half_unit: tuple, n: int) -> np.ndarray | None:
+    """The water stage's type (0 none, 1-6 water, 7 veto) on an n px unit; half_unit: (x0, y1, px)"""
+    if d not in _WT:
+        m = json.loads((d / "manifest.json").read_text()).get("water_info")
+        _WT[d] = (np.asarray(Image.open(d / m["file"]).convert("RGBA"))[..., 0], m["half_m"], m["px_m"]) if m and (d / m["file"]).exists() else None
+    if _WT[d] is None:
+        return None
+    t, half, px = _WT[d]
+    x0, y1, p = half_unit
+    at = (np.arange(n) - A + 0.5) * p
+    c, r = np.floor((x0 + at + half) / px).astype(int), np.floor((half - (y1 - at)) / px).astype(int)
+    ok = ((r >= 0) & (r < len(t)))[:, None] & ((c >= 0) & (c < len(t)))[None, :]
+    return np.where(ok, t[np.clip(r, 0, len(t) - 1)][:, np.clip(c, 0, len(t) - 1)], 1)     # outside the square: as the photo says
+
+
 def job_colour(a) -> tuple[str, bytes]:
     d, L, I, J, keys, q, root = a
     d = Path(d)
     x = unit(d, "c", L, I, J, keys)
+    S = root / 2 ** (L - 2)
+    roof = roof_weight(d, root, L, I, J) if L >= 11 else None
+    if x[..., 3].max() > 0:
+        al = x[..., 3].astype(np.float32)
+        t = water_types(d, (-root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024), U) if L >= 9 else None
+        if t is not None:
+            al[t == 7] = 0                                 # dark pavement and shade the photo took for water
+        if roof is not None:
+            al *= 1 - roof
+        x = x.copy()
+        x[..., 3] = al.astype(np.uint8)
+        # the runtime shades water itself and takes only a tint from the photo: no bits for waves and glint there. The
+        # shore band keeps the photo
+        w = np.clip((al / 255 - 0.5) * 4, 0, 1)
+        if t is not None:
+            w *= (t > 0) & (t < 7)
+        x = smooth_hidden(x, w, 12)
     if L >= 12:
         w = canopy_weight(d, I, J, U) if L == 13 else None
         if w is not None:
             x = smooth_hidden(x, w, 12)
-        w = roof_weight(d, root, L, I, J)
-        if w is not None:
-            x = smooth_hidden(x, w, 12)
+        if roof is not None:
+            x = smooth_hidden(x, roof, 12)
     if x[..., 3].max() < 8:
         x = x[..., :3]
     else:

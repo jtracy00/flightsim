@@ -139,6 +139,29 @@ class Mosaic:
         return a[i] * (1 - f) + a[i + 1] * f
 
 
+def roofs_on(slug: str, o: Mosaic, grow_m: float = 1.0) -> np.ndarray:
+    """Drawn building footprints on a mosaic's pixels: pale roofs read as pavement, and what stands on them as cars
+    (Newport mall lost its rooftop plant to a grey smear). Nothing here belongs up there."""
+    from PIL import ImageDraw
+    from scipy import ndimage as ndi
+    import region as reg
+    H, W = o.a.shape[:2]
+    im = Image.new("1", (W, H))
+    d = ImageDraw.Draw(im)
+    S, root = S9_M, ROOT
+    x1, y0 = o.ox + W * o.px, o.oy - H * o.px
+    for i in range(math.floor((o.ox + root / 2) / S), math.floor((x1 + root / 2) / S) + 1):
+        for j in range(math.floor((y0 + root / 2) / S), math.floor((o.oy + root / 2) / S) + 1):
+            p = reg.region_dir(slug) / "b" / f"{i}_{j}.json"
+            if p.exists():
+                for b in json.loads(p.read_text())["b"]:
+                    if isinstance(b, dict):
+                        q = np.array(b["o"], float).reshape(-1, 2)
+                        d.polygon([((x - o.ox) / o.px, (o.oy - y) / o.px) for x, y in q], fill=1)
+    m = np.asarray(im)
+    return ndi.binary_dilation(m, iterations=max(1, round(grow_m / o.px))) if m.any() else m
+
+
 def wide_blur(a: np.ndarray, sigma: float) -> np.ndarray:
     """Gaussian blur of a wide sigma (12+ px), on 4 x 4 block means: the same to a fraction of a level, ~20x faster
     (these blurs were 58 % of the features stage, WORKPLAN 12.4)."""
@@ -487,16 +510,16 @@ def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, 
 CAR_MIN_LEN, CAR_MAX_LEN = 3.2, 14.8
 
 
-def cars(cm: Mosaic, mm: Mosaic, x0: float, y0: float, x1: float, y1: float, stats: dict):
+def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: float, y1: float, stats: dict):
     """Vehicles on pavement: compact objects brighter, darker or more colourful than the asphalt around them, of
     car to bus size and shape. Returns (records for cars centred in the tile, mask of every vehicle and its shadow
     over the mosaic, the smooth pavement to fill it with)."""
     from scipy import ndimage as ndi
     rgb = cm.a.astype(np.float32)
     L_ = lum(rgb)
-    pave = mm.onto(cm, (0, 1))
+    pave = np.where(roof, 0.0, mm.onto(cm, (0, 1)))
     # asphalt or concrete (driveways), grown 2 m: a car hides the pavement under it, so the mask is patchy there
-    paved = ndi.binary_dilation(pave > 0.45, iterations=6)
+    paved = ndi.binary_dilation(pave > 0.45, iterations=6) & ~roof
     wth = L_ - ndi.grey_opening(L_, size=(11, 11))         # 3.4 m: brighter than the pavement around
     bth = ndi.grey_closing(L_, size=(11, 11)) - L_          # darker (dark cars, shadows)
     sat = rgb.max(-1) - rgb.min(-1)
@@ -807,11 +830,12 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
         c = [((px - cm.ox) / cm.px, (cm.oy - py) / cm.px) for px, py in pts]
         dr.line(c, fill=255, width=max(1, int((float(r[1]) + 3.0) / cm.px)))
     corr = np.asarray(corr) > 0
-    paint += stalls(cm, mm, corr, x0, y0, x1, y1, stats)
+    roof = roofs_on(slug, cm)
+    paint += stalls(cm, mm, corr | roof, x0, y0, x1, y1, stats)
     car_recs = []
     keep = fillc = None
     if cars_on and ONLY != "shrubs":
-        car_recs, keep, fillc = cars(cm, mm, x0, y0, x1, y1, stats)
+        car_recs, keep, fillc = cars(cm, mm, roof, x0, y0, x1, y1, stats)
     sh = shrubs_out(slug, cm, i, j, stats)
     if sh is not None:
         sk, sf = sh
