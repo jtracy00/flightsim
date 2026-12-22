@@ -567,6 +567,32 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
 
     pv = pave > 0.45
 
+    def stands(mu, d, ln, wd, col) -> bool:
+        """Is this a thing standing on pavement, not a piece of it? A driveway's apron or a length of sidewalk is as
+        bright and as big as a van (pax's suburbs filled with buses, their lawns painted grey). A vehicle ends on all
+        four sides, does not lie between lawns, and a long one is far from the ground's own brightness."""
+        nr = np.array([-d[1], d[0]])
+        t = np.linspace(-0.4, 0.4, 7)
+        o = np.array([0.45, 0.8, 1.15])
+        st = []
+        for u, v, hu, hv in ((nr, d, wd / 2, ln), (-nr, d, wd / 2, ln), (d, nr, ln / 2, wd), (-d, nr, ln / 2, wd)):
+            q = (mu + u * (hu + o)[:, None, None] + v * (t * hv)[None, :, None]).reshape(-1, 2)
+            c_ = np.clip((q[:, 0] / cm.px).astype(int), 0, rgb.shape[1] - 1)
+            r_ = np.clip((-q[:, 1] / cm.px).astype(int), 0, rgb.shape[0] - 1)
+            st.append(rgb[r_, c_])
+        gr = [float((2 * q[:, 1] - q[:, 0] - q[:, 2] > 0.08 * q.sum(1) + 2).mean()) for q in st]
+        df = [float(np.abs(np.median(q, 0) - col).max()) for q in st]
+        lc = float(lum(np.asarray(col, np.float32)[None])[0])
+        lq = [float(np.median(lum(q))) for q in st]
+        con = min(abs(lc - v) for v in lq[:2])              # against the ground along both flanks
+        if min(df) < 14:                                    # the same stuff goes on past it
+            return False
+        if ln > 6.5:
+            return max(gr[:2]) < 0.35 and con > 38
+        if max(gr[:2]) > 0.5:                               # a lawn along one flank: a strip of walk, unless it stands out
+            return min(gr[:2]) < 0.3 and wd > 1.6 and con > 45
+        return True
+
     def add(mu, d, ln, wd, col, m, sl):
         # pavement around it (a sidewalk strip or a roof edge has grass or roof around)
         ring = ndi.binary_dilation(m, iterations=4) & ~ndi.binary_dilation(m, iterations=1)
@@ -608,6 +634,8 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
                 continue
             mu, d, ln, wd, fill = shape(m, sl)
             col = np.median(rgb[sl][m], 0)
+            if not stands(mu, d, ln, wd, col):
+                continue
             if ok(ln, wd, fill):
                 add(mu, d, ln, wd, col, m, sl)
                 continue
@@ -629,7 +657,8 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
         mu, d, ln, wd, fill = shape(m, sl)
         if not (3.6 <= ln <= 6.0 and 1.5 <= wd <= 2.6 and fill > 0.7):
             continue
-        add(mu, d, ln - 0.3, wd - 0.2, np.percentile(rgb[sl][m], 30, axis=0), m, sl)
+        if stands(mu, d, ln, wd, np.median(rgb[sl][m], 0)):
+            add(mu, d, ln - 0.3, wd - 0.2, np.percentile(rgb[sl][m], 30, axis=0), m, sl)
     # the vehicles' shadows go with them
     keep |= dark & ndi.binary_dilation(keep, iterations=5)
     keep = ndi.binary_dilation(keep, iterations=2)
@@ -899,6 +928,16 @@ def bake(r: Region) -> dict:
     book = _book(r.slug)
     bp = _fsp.CACHE / r.slug / "c_orig" / "edited.json"
     bp.parent.mkdir(parents=True, exist_ok=True)
+    if not r.area():
+        # start from the photo as baked: a tile that has no cars this time must not keep an earlier run's paint-over
+        for key in list(book):
+            L, k = key.split("/")
+            p = reg.colour_tile(wdir, int(L), k)
+            o = _orig_of(r.slug, int(L), p) if p.exists() else None
+            if o is not None:
+                p.write_bytes(o.read_bytes())
+        book.clear()
+        bp.write_text("{}")
 
     def roads_of(k):
         p = rd / f"{k}.json"

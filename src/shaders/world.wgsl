@@ -772,8 +772,12 @@ fn fs(i: VOut) -> FOut {
     var tint = mix(Lk.shallow, Lk.deep, depth) * 2.0;
     // the photo carries the real water colour (sediment plumes, algae, tannin) where it exists; capped so a
     // sun-glint tile in the orthophoto doesn't read as a bright patch
-    let pa = alb0 * 1.5 * min(1.0, 0.07 / max(lum, 1e-4));
-    tint = mix(tint, pa, 0.7 * step(0.02, lum));
+    // Open bay: the photo goes nearly black toward a flight strip's edge and stops at missing quads there, so only
+    // its hue counts, at a bay's brightness, fading out as it blackens (a hard switch drew a jagged pale blob and
+    // dark lines on the Chesapeake; WORKPLAN 12.5)
+    let bay = wt == 5 || wt == 0;
+    let pa = alb0 * 1.5 * (clamp(lum, select(0.0, 0.05, bay), 0.07) / max(lum, 1e-4));
+    tint = mix(tint, pa, 0.7 * select(step(0.02, lum), smoothstep(0.012, 0.045, lum), bay));
     var wc = water(i.world, V, fw, tint, sh, Lk, wf.xy);
     // foam line along lake and bay shores, broken up along the shore
     // shore proximity from the photo's water and the NHD outline together (NHD-only water has no photo edge)
