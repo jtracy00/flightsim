@@ -1988,6 +1988,58 @@ terrain quality.
 - Suspects: trees and their shadow passes, 4x MSAA alpha-to-coverage overdraw, 583 MB of uncompressed terrain pages
   (GPU-compressed ASTC/BC7 pages: 4-8x less memory, room for more detail), `room()`/sort work per frame while loading.
 
+#### 12.2 results (2026-12-21, done): 60 fps in every measured view
+Work per frame in ms / median fps, 1280 x 800, `sim.perf` (baselines/2026-12-21_p12/):
+| region | view | before | after |
+|---|---|---|---|
+| pax | region_1500m | 31.7 / 30 | 14.4 / 60 |
+| pax | region_5000m | 17.7 / 60 | 7.3 / 60 |
+| pax | forest_top_400m | 19.3 / 60 | 11.9 / 60 |
+| pax | forest_top_1500m | 20.8 / 60 | 10.4 / 60 |
+| pax | forest_150m | 33.3 / 30 | 18.5 / 60 |
+| pax | forest_canopy_60m | 37.3 / 29 | 22.1 / 59 |
+| pax | forest_edge_8m | 3.5 / 60 | 3.1 / 60 |
+| pax | suburb_150m | 31.4 / 30 | 15.7 / 60 |
+| pax | commercial_150m | 25.1 / 30 | 13.4 / 60 |
+| pax | rwy_final | 30.3 / 30 | 14.3 / 60 |
+| pax | shore_30m | 24.8 / 30 | 13.5 / 60 |
+| pax | road_eye | 15.6 / 60 | 9.5 / 60 |
+| boulder | region_1500m | 41.4 / 20 | 21.3 / 60 |
+| boulder | region_5000m | 16.9 / 60 | 8.3 / 60 |
+| boulder | forest_top_400m | 23.3 / 60 | 14.7 / 60 |
+| boulder | forest_top_1500m | 33.0 / 30 | 21.3 / 59 |
+| boulder | forest_150m | 26.9 / 30 | 19.4 / 60 |
+| boulder | forest_canopy_60m | 24.6 / 31 | 17.4 / 60 |
+| boulder | forest_edge_8m | 20.0 / 59 | 16.8 / 60 |
+| boulder | suburb_150m | 27.7 / 30 | 18.9 / 60 |
+| boulder | commercial_150m | 21.0 / 59 | 13.7 / 60 |
+| boulder | rwy_final | 23.5 / 57 | 13.3 / 60 |
+| boulder | shore_30m | 24.7 / 31 | 16.6 / 60 |
+| boulder | road_eye | 17.7 / 60 | 14.3 / 60 |
+| nyc | suburb_150m | 29.1 / 30 | 15.4 / 60 |
+| nyc | suburb_top_400m | 20.9 / 60 | 10.8 / 60 |
+| nyc | house_8m | 22.8 / 60 | 13.9 / 60 |
+| nyc | house_30m | 14.0 / 60 | 9.3 / 60 |
+| nyc | dense_top_400m | 13.8 / 60 | 6.8 / 60 |
+| nyc | street_2m | 25.9 / 30 | 14.7 / 60 |
+| nyc | canyon_30m | 25.9 / 31 | 14.1 / 60 |
+| nyc | rooftop_150m | 21.0 / 60 | 11.9 / 60 |
+| nyc | skyline_1500m | 52.5 / 20 | 16.0 / 60 |
+| nyc | perf_manhattan_300m | 30.9 / 30 | 14.2 / 60 |
+| nyc | row_street_2m | 16.3 / 60 | 10.5 / 60 |
+| nyc | row_street_15m | 13.6 / 60 | 7.8 / 60 |
+
+- GPU memory: textures 2302 -> 967 MB (pax), buildings 919 -> 284-412 MB (nyc).
+- What did it: terrain patches drop triangles by measured height error (520k -> ~20k, 1 px tolerance) and take their
+  normals from baked slope pages; terrain pages, tree atlases and impostors compressed to BC7 on the GPU at load
+  (`src/bc7.ts`, files unchanged); trees pass 5 outputs per vertex instead of 11 and write coverage before colour; only the
+  tree species a region uses are loaded; above 300 m each frame renders one shadow map instead of up to three; building
+  trim (parapets, cornices, eaves boards, porches) exists only within 1.5 km (7.4M -> 2-3M triangles in nyc).
+- Checked against the old build in 41 views (3 regions): no visible difference; mean pixel change 0.2-4.8 of 255.
+- `sim.ablate(shot, {name: [on, off]})` times variants interleaved: the fanless M1 drifts 30 % with heat, so runs
+  minutes apart can't be compared.
+- Slowest left: boulder region_1500m and forest_top_1500m (21 ms, some 33 ms frames), a million real trees in view.
+
 ### 12.3 Review of finished phases (0-6, 11, 6B.0, 6B.3)
 - Per phase: rerun its Done-when checks, list what fails or was waived, fix what is worth it, note the rest.
 - The 2026-12-21 finds show the kind of thing to look for: desert trees had leaked into every region's lone trees,
