@@ -1983,16 +1983,20 @@ terrain quality.
 7. Tiered detail with detail synthesis (ground materials, learned super-resolution trained on public-domain NAIP).
 
 #### 12.1 results (2026-12-22): one packed file per region, 0.3 m kept everywhere (user rule)
-Own data (levels 9-13, nothing of the shared surroundings), pax_dev, 26.2 km2, MB per km2:
-| layer | before | after | how |
-|---|---|---|---|
-| colour | 1.37 | 0.51 | 1024 px AVIF units (4x4 tiles), 4:2:0, q55; L12 and L10 made at load from L13 and L11; the photo smoothed where nothing shows it (closed canopy, under roofs, under open water) |
-| material masks | 0.35 | 0.12 | AVIF q50 units, L10 made at load |
-| heights | 0.40 | 0.06 | 9/7 wavelet + adaptive range coder (`src/codec.ts`), 0.10 m steps at L11, worst error 0.125 m, rms 2.3 cm |
-| trees, shrubs, veg | 0.14 | 0.09 | trees and shrubs lossless, sorted by 10 m cell |
-| **total** | **2.27** | **0.78** | |
-- Later the same night: the photo and masks are also smoothed under the crowns the sim itself draws (`crown_weight`; the photo's own forest
-  class misses most of a canopy): -37 % of L13 and -36 % of the masks over pax. Forest views at 60-400 m: same sharpness, no visible difference.
+Own data (levels 9-13, without the shared surroundings), MB per km2:
+| layer | pax before | pax after | pax_dev before | pax_dev after | how |
+|---|---|---|---|---|---|
+| colour L13 (0.31 m) | 1.25 | 0.23 | 0.99 | 0.30 | 1024 px AVIF units (4x4 tiles), 4:2:0, q55; smoothed where nothing shows it (under drawn crowns, roofs, open water) |
+| colour L12 | 0.32 | 0 | 0.29 | 0 | made at load from L13 |
+| colour L9-11 | 0.09 | 0.05 | 0.11 | 0.07 | L10 made at load from L11 |
+| material masks | 0.32 | 0.06 | 0.35 | 0.10 | AVIF q50 units, L10 made at load, smoothed under crowns |
+| heights | 0.22 | 0.04 | 0.40 | 0.06 | 9/7 wavelet + adaptive range coder (`src/codec.ts`), 0.10 m steps at L11, worst error 0.125 m, rms 2.3 cm |
+| trees, shrubs, veg | 0.07 | 0.05 | 0.15 | 0.09 | trees and shrubs lossless, sorted by 10 m cell |
+| buildings, other | 0.01 | 0.01 | 0.04 | 0.02 | gzip |
+| **total** | **2.29** | **0.42** | **2.32** | **0.64** | |
+- Whole folders with their ~25 MB of surroundings: pax 1,005 -> 201 MB, nyc 227 -> 115 MB (and its photo went from 0.6 m to 0.3 m), pax_dev 104 -> 42 MB.
+- The rule that hides the photo under the crowns the sim draws (`crown_weight`) gave the last third: the photo's own forest class misses most
+  of a canopy. Forest views at 60-400 m: same sharpness, no visible difference.
 - `pack.bin` + `pack.json` per region (`tools/pack.py`, stage `pack`), read with HTTP ranges (`src/pack.ts`). The working tiles
   move to `cache/<region>/tiles/` (links stay in the region): needed for rebuilds, not for flying.
 - Working tiles are AVIF q82: packing from the old q60 tiles cost ~6 SSIMULACRA2 points, from q82 ~2.
@@ -2122,6 +2126,22 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 - **Coarser lidar read** (`--ept-res 0.94`, one octree level up): half the bytes, 95 % of buildings matched at IoU 0.955, same tree
   counts and heights. Right for a coast build; dev regions keep the full read.
 - Lidar bytes, MB per km2 (EPT, ~1 m read / everything): Maryland 10 / 20, New York 23 / 37, Boulder 39 / 107, Phoenix 9 / 116.
+
+### 12.5 The East Coast (2026-12-22)
+14 Atlantic states, 904,000 km2 of land, 1.035 M km2 with their inland and coastal water. 0.3 m photo everywhere.
+| | estimate | how, and how sure |
+|---|---|---|
+| size | **~0.55 TB** (0.53 MB/km2) | pack bytes of 320 tiles (pax + nyc) fitted to land cover (r2 0.69), weighted by the coast's own shares: forest 57 %, farm/open 18 %, built 13 %, water 13 % (LANDFIRE). Bootstrap 0.52-0.58, but that only covers these two places: no Appalachia, Florida or big farmland was measured, so read it as 0.4-0.75 |
+| download | ~12 TB: lidar ~9 (coarser read), photos ~2.2, heights ~0.45 | rates measured per km2 on pax and nyc; ~12 days at 11.8 MB/s. Full lidar would be ~18 TB on its own |
+| compute | 135-190 days on this M1 | 13-18 s per km2; tiles don't depend on each other, so 20 such machines need 7-10 days |
+| before Phase 12 | 2.1-3.5 TB | 12.0 |
+- 85 % of the coast has true 0.3 m photos (386 points sampled); nearly all the rest is New York state (0.5-0.6 m) and part of Maine.
+- **350 GB is not reached** (it is 0.34-0.39 MB/km2 over this area). Where the bytes are: the 0.3 m photo is 57 %, coarser colour 13 %, masks 11 %,
+  trees 11 %, heights 7 %. Even with everything but the photo free it would be 0.31 TB, so the last 200 GB have to come out of the photo.
+- **Recommendation:** plan for ~0.55 TB and don't chase 350 GB. It fits a 1 TB drive at the same quality everywhere, and lower photo quality is the
+  only lever big enough to close the gap. If 350 GB is a hard limit, cover less at full quality (about 60 % of the area) before
+  covering all of it worse. Build it region by region; a whole-coast build isn't practical on this machine or line.
+- To firm it up: build one 10 km site each in the Appalachians, Florida and Carolina farmland (~1 h each) and refit.
 
 ### Done when
 - A before/after table (MB/km2 per layer, fps per shot, build minutes) for pax_dev and one full region, with
