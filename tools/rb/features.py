@@ -520,10 +520,26 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
     pave = np.where(roof, 0.0, mm.onto(cm, (0, 1)))
     # asphalt or concrete (driveways), grown 2 m: a car hides the pavement under it, so the mask is patchy there
     paved = ndi.binary_dilation(pave > 0.45, iterations=6) & ~roof
-    wth = L_ - ndi.grey_opening(L_, size=(11, 11))         # 3.4 m: brighter than the pavement around
-    bth = ndi.grey_closing(L_, size=(11, 11)) - L_          # darker (dark cars, shadows)
-    sat = rgb.max(-1) - rgb.min(-1)
-    sat_x = sat - np.asarray(Image.fromarray(sat.astype(np.uint8)).filter(ImageFilter.MedianFilter(9)), np.float32)
+    if not paved.any():
+        return [], None, None
+    # brighter (wth, 3.4 m) or darker (bth: dark cars, shadows) than the pavement around, or more colourful (sat_x);
+    # in 60 m blocks, and only those with pavement (most of a rural tile has none)
+    wth, bth, sat_x = (np.zeros(L_.shape, np.float32) for _ in range(3))
+    B, G = 192, 12                                         # margin: past the filters' reach
+    H, W = L_.shape
+    for r0 in range(0, H, B):
+        for c0 in range(0, W, B):
+            if not paved[max(0, r0 - 4):r0 + B + 4, max(0, c0 - 4):c0 + B + 4].any():
+                continue
+            ra, ca_ = max(0, r0 - G), max(0, c0 - G)
+            w_ = (slice(ra, min(H, r0 + B + G)), slice(ca_, min(W, c0 + B + G)))
+            i_ = (slice(r0 - ra, min(H, r0 + B) - ra), slice(c0 - ca_, min(W, c0 + B) - ca_))
+            o_ = (slice(r0, min(H, r0 + B)), slice(c0, min(W, c0 + B)))
+            l_, q_ = L_[w_], rgb[w_]
+            wth[o_] = (l_ - ndi.grey_opening(l_, size=(11, 11)))[i_]
+            bth[o_] = (ndi.grey_closing(l_, size=(11, 11)) - l_)[i_]
+            sat = q_.max(-1) - q_.min(-1)
+            sat_x[o_] = (sat - np.asarray(Image.fromarray(sat.astype(np.uint8)).filter(ImageFilter.MedianFilter(9)), np.float32))[i_]
     # brightness above the pavement's own level (a top-hat alone misses clusters of vehicles wider than it)
     pave_w = (paved & ~ndi.binary_dilation((wth > 28) | (bth > 24) | (sat_x > 28), iterations=3)).astype(np.float32)
     bg = wide_blur(L_ * pave_w, 15) / np.maximum(wide_blur(pave_w, 15), 1e-3)
@@ -570,7 +586,7 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
         area = m0.sum() * a_px
         if area < 2.5:
             continue
-        pieces = [(m0, 0)]
+        pieces = [(m0, sl)]
         mu, d, ln, wd, fill = shape(m0, sl)
         if not ok(ln, wd, fill) and area > 6.0:
             # touching vehicles: erode until they come apart, then grow each piece back inside the blob
@@ -578,9 +594,16 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
                 er = ndi.binary_erosion(m0, iterations=it)
                 l2, n2 = ndi.label(er)
                 if n2 >= 2:
-                    pieces = [(ndi.binary_dilation(l2 == q + 1, iterations=it) & m0, it) for q in range(n2)]
+                    # each in its own window (a car park is one blob of hundreds of pieces)
+                    pieces = []
+                    g = it + 6
+                    for q, s2 in enumerate(ndi.find_objects(l2)):
+                        a0, b0 = max(0, s2[0].start - g), max(0, s2[1].start - g)
+                        w2 = (slice(a0, min(m0.shape[0], s2[0].stop + g)), slice(b0, min(m0.shape[1], s2[1].stop + g)))
+                        pieces.append((ndi.binary_dilation(l2[w2] == q + 1, iterations=it) & m0[w2],
+                                       (slice(sl[0].start + a0, sl[0].start + w2[0].stop), slice(sl[1].start + b0, sl[1].start + w2[1].stop))))
                     break
-        for m, _ in pieces:
+        for m, sl in pieces:
             if m.sum() * a_px < 2.5:
                 continue
             mu, d, ln, wd, fill = shape(m, sl)
@@ -610,6 +633,9 @@ def cars(cm: Mosaic, mm: Mosaic, roof: np.ndarray, x0: float, y0: float, x1: flo
     # the vehicles' shadows go with them
     keep |= dark & ndi.binary_dilation(keep, iterations=5)
     keep = ndi.binary_dilation(keep, iterations=2)
+    if not keep.any():
+        stats["cars"] = stats.get("cars", 0)
+        return out, None, None
     # smooth pavement under the cars: the pavement's own colour around them, every vehicle candidate (found or
     # not) and its shadow left out, at 5 m; 12 m where a big removed area leaves nothing nearby
     w = (pave_w > 0) & ~ndi.binary_dilation(body | dark, iterations=2)
