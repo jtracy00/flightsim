@@ -655,6 +655,8 @@ def main():
                 save_idx()
                 print(f"  {n + 1}/{len(keys)} {k}: {len(recs)} parts ({time.time() - t0:.0f}s)", flush=True)
     save_idx()
+    import lean
+    lean.run(w["name"], out, keys, a.jobs)
     print(f"buildings: {sum(idx['tiles'].values())} parts in {len(idx['tiles'])} tiles, {time.time() - t0:.0f}s")
 
 

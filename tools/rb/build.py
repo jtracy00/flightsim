@@ -454,7 +454,7 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_surroundings": ["webtiles.py", "rb/surround.py"],
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
-        "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py"], "forest_type": ["rb/forest_type.py"],
+        "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py"], "forest_type": ["rb/forest_type.py"],
         "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],

@@ -338,7 +338,7 @@ def pack(slug: str, q13: int | None = None, jobs: int = 6, out: Path | None = No
         secs["h,t"] = round(time.time() - t)
 
         # everything else in the tile folders, as it is (json gzipped)
-        for p in sorted(set(reg.tile_paths({**m, "files_extra": []})) - done_paths):
+        for p in sorted(set(reg.tile_paths({k: v for k, v in m.items() if k not in ("pack", "files_extra")})) - done_paths):   # the tiles, not an earlier pack
             data = (d / p).read_bytes()
             if p.endswith(".json"):
                 add(p, gzip.compress(data, 9, mtime=0), GZ)

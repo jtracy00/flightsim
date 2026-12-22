@@ -56,7 +56,13 @@ struct VO {
   if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
   o.nrm = normalize(n);
   let c = code & 4095u;
-  o.cyn = select(vec2f(0.0), vec2f(f32((c - 1u) % 32u) * 2.0, f32((c - 1u) / 32u) * 4.0), c > 0u);
+  let ta = col.a * 255.0 / 64.0 + 0.002;
+  if (floor(ta) > 2.5 && fract(ta) * 4.0 > 1.99) {
+    // a draped roof: where the photo shows it, off its footprint (buildings_worker.ts leanCode), m
+    o.cyn = (vec2f(f32(c & 63u), f32(c >> 6u)) - 32.0) * 1.25;
+  } else {
+    o.cyn = select(vec2f(0.0), vec2f(f32((c - 1u) % 32u) * 2.0, f32((c - 1u) / 32u) * 4.0), c > 0u);
+  }
   o.uv = uv;
   o.col = vec4f(col.r + 2.0 * f32(code >> 12u), col.gba);
   return o;
@@ -463,7 +469,8 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let hasMat = mid >= 1.0;
   // draped roof (style 2/3): the ortho's own roof where the tile has one resident; sRGB like the vertex colour
   let ti = TI[i.slot];
-  let duv = vec2f(i.world.x - ti.x, ti.y - i.world.y) / ti.z;
+  let lean = select(vec2f(0.0), i.cyn, floor(vc.a * 255.0 / 64.0 + 0.002) > 2.5);
+  let duv = vec2f(i.world.x + lean.x - ti.x, ti.y - i.world.y - lean.y) / ti.z;
   let gx = dpdx(duv);
   let gy = dpdy(duv);
   let t4 = vc.a * 255.0 / 64.0 + 0.002;

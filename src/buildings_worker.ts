@@ -88,6 +88,8 @@ class Canyon {
   }
 }
 
+const LEAN_STEP = 1.25;
+const leanCode = (l?: number[]) => { const q = (v: number) => Math.min(63, Math.max(1, Math.round(v / LEAN_STEP) + 32)); return l ? q(l[0]) | (q(l[1]) << 6) : 32 | (32 << 6); };
 class Builder {
   private buf = new ArrayBuffer(1 << 20);
   private f = new Float32Array(this.buf);
@@ -102,6 +104,9 @@ class Builder {
   /** true while small detail is made: kept apart in the index list, and left out altogether for far tiles */
   det = false;
   constructor(private withDetail: boolean) {}
+  /** where the photo shows this roof, off its footprint (tools/lean.py): draped roof vertices carry it in place of a
+   * wall's canyon code, 6 bits each way in steps of a drape texel (meshes.wgsl vsTile) */
+  lean = leanCode();
   /** set while a building's walls are made: the street-canyon code for a wall (Canyon.query) */
   cyn: ((a: P, b: P, n: number[], z0: number) => number) | null = null;
   vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, w: number, c: number[]) {
@@ -116,10 +121,11 @@ class Builder {
     const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz) || 1;
     let ox = nx / l1, oy = ny / l1;
     if (nz < 0) [ox, oy] = [(1 - Math.abs(oy)) * (ox < 0 ? -1 : 1), (1 - Math.abs(ox)) * (oy < 0 ? -1 : 1)];
+    const a64 = c[3] * 255 / 64 + 0.002, isDraped = a64 >= T_ROOF && a64 < T_ROOF + 1 && a64 % 1 >= 0.498;
     const mat = Math.max(0, Math.floor(c[0] / 2)), by = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
     this.f[o] = x; this.f[o + 1] = y; this.f[o + 2] = z;
     this.i16[o * 2 + 6] = Math.round(ox * 32767); this.i16[o * 2 + 7] = Math.round(oy * 32767);
-    this.u32[o + 4] = Math.min(4095, code) | (mat << 12);
+    this.u32[o + 4] = (isDraped ? this.lean : Math.min(4095, code)) | (mat << 12);
     this.f[o + 5] = u; this.f[o + 6] = w;
     const q = o * 4 + 28;
     this.u8[q] = by(c[0] - 2 * mat); this.u8[q + 1] = by(c[1]); this.u8[q + 2] = by(c[2]); this.u8[q + 3] = by(c[3]);
@@ -369,7 +375,7 @@ async function gen(job: BJob): Promise<BResult> {
 //   q rectangles [cx, cy, half along u, half along v, form, ridge axis 0 = along u], x rooftop objects
 //   [kind 0 box / 1 water tower, cx, cy, half u, half v, height].
 export interface V2 { t: number; f: number; e: number; r: number; p: number; a: number; c: number[]; s: number; n: number;
-  o: number[]; h?: number[][]; q?: number[][]; x?: number[][]; d?: number }
+  o: number[]; h?: number[][]; q?: number[][]; x?: number[][]; d?: number; l?: number[] }
 const FLAT = 0, SHED = 1, GABLE = 2, HIP = 3, HALF_HIP = 4, GAMBREL = 5, MANSARD = 6, PYRAMID = 7, ARCHED = 8, DOME = 9;
 const HOUSE = 0, ROWHOUSE = 1, SHOP = 2, OFFICE = 3, TOWER = 4, WAREHOUSE = 5, HANGAR = 6, MIDRISE = 7, CHURCH = 8;
 const FLOOR_BY_TYPE = [2.8, 3.1, 4.2, 3.8, 3.9, 6.0, 8.0, 3.2, 5.0];
@@ -598,7 +604,8 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   let per = 0;
   for (let i = 0; i < outer.length; i++) { const a = outer[i], b = outer[(i + 1) % outer.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
   const width = per > 0 ? 2 * Math.abs(area2(outer)) / per : 0;   // 4A/P: a square's side, ~2x a strip's width
-  const draped = r.r <= DRAPE_MAX_M || (r.r <= 60 && width >= 4 * r.r);
+  const draped = r.r <= DRAPE_MAX_M || !!r.l || (r.r <= 60 && width >= 4 * r.r);
+  B.lean = leanCode(r.l);
   const dr = draped ? 2 : 0;
   const rm = roofMaterial(R, t, r.f, area);
   const roofC = withMat([...roof, surf(T_ROOF, (r.f === FLAT ? 1 : 0) + dr, rnd)], rm);
