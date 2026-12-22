@@ -5,7 +5,8 @@
 export interface ScatterVariant { kind: string; form: string; height_m: number; crown_radius_m: number; cover_radius_m?: number; leaf_lum?: number; leaf_rgb?: number[]; open?: boolean }
 export interface ScatterInit {
   type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number;
-  vegPx: number; ref: number[]; variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
+  vegPx: number; ref: number[]; species?: ScatterVariant[];   // the whole library (variants may be only what this region draws): the species mean
+  variants: ScatterVariant[]; tints: Record<string, number[]>; holes: number[][];
   treeTiles?: string[];   // level-9 tiles with lidar trees (tools/tree_detect.py, WORKPLAN 4.1)
   treeDir?: string;       // "t", or a detector variant's folder (t_a, t_c) for look-dev
   shrubTiles?: string[];  // level-9 tiles with an understory layer (u/, WORKPLAN 4.4)
@@ -41,7 +42,7 @@ function speciesGain(V: ScatterVariant): number[] {
     const by: Record<string, Map<string, number[]>> = {};
     // dry-land forms (palette shrub / tree mixes) take their colour from the photo (dryTint): they stay out of the mean,
     // so adding desert species doesn't move the forest trees' colour elsewhere
-    for (const v of cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_") && !dryForms().has(v.form)) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
+    for (const v of cfg.species ?? cfg.variants) if (v.leaf_rgb && !v.form.startsWith("replaced_") && !dryForms().has(v.form)) (by[kindOf(v)] ??= new Map()).set(v.leaf_rgb.join(), shown(v.leaf_rgb));
     kindLum = Object.fromEntries(Object.entries(by).map(([k, s]) => {
       const l = [...s.values()];
       return [k, [0, 1, 2].map((c) => l.reduce((a, b) => a + b[c], 0) / l.length)];

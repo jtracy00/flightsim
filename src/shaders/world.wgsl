@@ -9,7 +9,8 @@ struct Inst {
   hA: vec4f,    // fine height page: layer, column of node SW corner, row of node SW corner, samples per grid unit
   hB: vec4f,    // coarse height page, same layout
   cA: vec4f,    // colour page: layer, texel x of node SW corner, texel y (from the north edge), texels per grid unit
-  ex: vec4f,    // x: fade toward the coarse data while a just-arrived fine tile blends in; y: 1 if the colour page has material weights
+  ex: vec4f,    // x: fade toward the coarse data while a just-arrived fine tile blends in; y: 1 if the colour page has material weights;
+                // z: what may lie on this patch (1 a runway, 2 painted lines or stream ribbons)
   cB: vec4f,    // the parent level's colour page, same layout: blended in across the morph zone (WORKPLAN 3.3)
 };
 struct WorldP {
@@ -83,8 +84,10 @@ fn cropRows(p: vec2f, fw: f32) -> vec3f {
   return vec3f(alb, slope, w);
 }   // NHD open-water coverage over the same square as wInfo
 
+@group(1) @binding(17) var nPages: texture_2d_array<f32>;   // slope of the height pages, same layers (slope.wgsl)
+
 const HN: i32 = 259;   // height page samples per side (256 cells + apron)
-const CN: f32 = 258.0; // colour page texels per side
+const CN: f32 = 260.0; // colour page texels per side (258 used, padded to whole compression blocks)
 
 fn hLoad(layer: i32, c: vec2i) -> f32 {
   let v = f32(textureLoad(hPages, clamp(c, vec2i(0), vec2i(HN - 1)), layer, 0).r);
@@ -103,14 +106,14 @@ struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) world: vec3f,                    // absolute world position (noise, waves)
   @location(1) rel: vec3f,                      // camera-relative, uncurved
-  @location(2) nrm: vec3f,
+  @location(2) huv: vec4f,                      // slope page uv: own page, coarse page
   @location(3) cuv: vec2f,
   @location(4) @interpolate(flat) clayer: i32,
-  @location(5) gridM: f32,                      // metres per grid unit (for detail fade)
+  @location(5) @interpolate(flat) hl: vec3i,    // slope page layers (own, coarse), patch flags (Inst.ex.z)
   @location(6) @interpolate(flat) hasMat: f32,
   @location(7) cuvB: vec2f,
   @location(8) @interpolate(flat) clayerB: i32,
-  @location(9) kc: f32,                         // colour morph: 0 own level, 1 parent level (at the ring's outer edge)
+  @location(9) k: vec2f,                        // morph, 0 own level, 1 parent level (at the ring's outer edge): colour, height
 };
 
 fn gridHeight(I: Inst, g: vec2f, k: f32) -> f32 {
@@ -136,12 +139,9 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
   let g = grid - fr * k;
   let rel2 = I.rel.xy + g * gm;
   let z = gridHeight(I, g, k);
-  // normal from neighbouring samples of the same data
-  let e = 1.0;
-  let hx = gridHeight(I, g + vec2f(e, 0.0), k) - gridHeight(I, g - vec2f(e, 0.0), k);
-  let hy = gridHeight(I, g + vec2f(0.0, e), k) - gridHeight(I, g - vec2f(0.0, e), k);
   var o: VOut;
-  o.nrm = normalize(vec3f(-hx, -hy, 2.0 * e * gm));
+  o.huv = vec4f(pageCoord(I.hA, g), pageCoord(I.hB, g)) / f32(HN) + 0.5 / f32(HN);
+  o.hl = vec3i(i32(I.hA.x), i32(I.hB.x), i32(I.ex.z));
   let rel = vec3f(rel2, z - F.camPos.z);
   // earth curvature: the surface drops d^2 / 2R below the camera's tangent plane
   // (not in shadow passes: lookups use uncurved positions, so the map must match them)
@@ -153,8 +153,7 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
   o.clayer = i32(I.cA.x);
   o.cuvB = vec2f(I.cB.y + g.x * I.cB.w, I.cB.z - g.y * I.cB.w) / CN;
   o.clayerB = i32(I.cB.x);
-  o.kc = km;
-  o.gridM = gm;
+  o.k = vec2f(km, k);
   o.hasMat = I.ex.y;
   return o;
 }
@@ -162,28 +161,25 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
 // ---------------------------------------------------------------- water (WORKPLAN 6.6: looks by NHD type)
 // Water info at a point (tools/rb/water.py): type (0 unknown, 1 stream, 2 river, 3 pond, 4 lake, 5 bay, 6 marsh,
 // 7 veto), flow direction, distance to the shore (m, coarse: the raster's own resolution).
-struct WInfo { t: i32, flow: vec2f, shore: f32, nhd: f32 };
+struct WInfo { t: i32, nhd: f32 };
 fn winfo(p: vec2f) -> WInfo {
   var w: WInfo;
-  w.t = 0; w.flow = vec2f(0.0); w.shore = 1e4; w.nhd = 0.0;
+  w.t = 0; w.nhd = 0.0;
   if (G.wi.w < 0.5) { return w; }
   let uv = (vec2f(p.x, -p.y) + G.wi.x) / (2.0 * G.wi.x);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return w; }
-  let n = i32(G.wi.z);
-  let c = clamp(vec2i(uv * G.wi.z), vec2i(0), vec2i(n - 1));
-  let raw = textureLoad(wInfo, c, 0);
-  w.t = i32(round(raw.r * 255.0));
-  // flow and shore distance bilinear (the type is nearest)
-  let f = uv * G.wi.z - 0.5;
-  let i0 = clamp(vec2i(floor(f)), vec2i(0), vec2i(n - 1));
-  let i1 = min(i0 + 1, vec2i(n - 1));
-  let t = fract(f);
-  let q = mix(mix(textureLoad(wInfo, i0, 0), textureLoad(wInfo, vec2i(i1.x, i0.y), 0), t.x),
-              mix(textureLoad(wInfo, vec2i(i0.x, i1.y), 0), textureLoad(wInfo, i1, 0), t.x), t.y);
-  w.flow = (q.gb * 255.0 - 128.0) / 127.0;
-  w.shore = q.a * q.a * 1024.0;
+  let c = clamp(vec2i(uv * G.wi.z), vec2i(0), vec2i(i32(G.wi.z) - 1));
+  w.t = i32(round(textureLoad(wInfo, c, 0).r * 255.0));
   w.nhd = textureSampleLevel(wNhd, csmp, uv, 0.0).r;
   return w;
+}
+// flow direction (xy) and shore distance (z), bilinear (the type is nearest); only looked up where there is water
+fn wflow(p: vec2f) -> vec3f {
+  if (G.wi.w < 0.5) { return vec3f(0.0, 0.0, 1e4); }
+  let uv = (vec2f(p.x, -p.y) + G.wi.x) / (2.0 * G.wi.x);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0, 0.0, 1e4); }
+  let q = textureSampleLevel(wInfo, csmp, uv, 0.0);
+  return vec3f((q.gb * 255.0 - 128.0) / 127.0, q.a * q.a * 1024.0);
 }
 
 struct WLook { rough: f32, flow: f32, blur: f32, depthM: f32, shallow: vec3f, deep: vec3f, foam: f32 };
@@ -214,10 +210,12 @@ fn wlook(t: i32, shore: f32) -> WLook {
 
 fn waves(p: vec2f, rough: f32, fw: f32) -> f32 {
   let a = vec2f(p.x * 0.92 - p.y * 0.38, p.x * 0.38 + p.y * 0.92);
-  var s = vn(a * vec2f(0.12, 0.35)) * 0.45 * saturate(1.0 - fw / 6.0);
-  s += vn(a * vec2f(0.7, 2.0) + 3.1) * 0.3 * saturate(1.0 - fw / 1.2);
-  s += vn(a * vec2f(2.6, 6.0) + 7.7) * 0.18 * saturate(1.0 - fw / 0.35);
-  s += vn(p * 14.0 + 1.3) * 0.07 * saturate(1.0 - fw / 0.1);
+  // (octaves already faded to nothing at this pixel size are not computed)
+  var s = 0.0;
+  if (fw < 6.0) { s += vn(a * vec2f(0.12, 0.35)) * 0.45 * saturate(1.0 - fw / 6.0); }
+  if (fw < 1.2) { s += vn(a * vec2f(0.7, 2.0) + 3.1) * 0.3 * saturate(1.0 - fw / 1.2); }
+  if (fw < 0.35) { s += vn(a * vec2f(2.6, 6.0) + 7.7) * 0.18 * saturate(1.0 - fw / 0.35); }
+  if (fw < 0.1) { s += vn(p * 14.0 + 1.3) * 0.07 * saturate(1.0 - fw / 0.1); }
   return s * rough;
 }
 // ripples carried by a current: stretched across the flow (crests lie across it) and advected downstream
@@ -239,7 +237,9 @@ fn water(world: vec3f, V: vec3f, fw: f32, tint: vec3f, sh: f32, L: WLook, flow: 
   let rough = mix(0.45, 1.0, lane) * L.rough;
   let e = max(0.04, fw * 0.5);
   var h0 = 0.0; var hx = 0.0; var hy = 0.0;
-  if (L.flow > 0.5 && dot(flow, flow) > 0.01) {
+  if (fw >= 6.0) {
+    // every wave octave is below the pixel: flat
+  } else if (L.flow > 0.5 && dot(flow, flow) > 0.01) {
     h0 = flowWaves(p, flow, rough, fw); hx = flowWaves(p + vec2f(e, 0.0), flow, rough, fw); hy = flowWaves(p + vec2f(0.0, e), flow, rough, fw);
   } else {
     h0 = waves(p, rough, fw); hx = waves(p + vec2f(e, 0.0), rough, fw); hy = waves(p + vec2f(0.0, e), rough, fw);
@@ -317,6 +317,12 @@ struct Det { r: vec3f, s: vec2f, rough: f32 };
 fn gdet(k: i32, p: vec2f, dx: vec2f, dy: vec2f) -> Det {
   let T = G.tile[k];
   let t = T.x;
+  // a pixel wider than the tile averages all of it: ratio 1, no slope, mean roughness, without the four lookups
+  if (min(dot(dx, dx), dot(dy, dy)) > t * t) {
+    var m: Det;
+    m.r = vec3f(1.0); m.s = vec2f(0.0); m.rough = textureSampleLevel(gNrm, gSmp, vec2f(0.5), k, 10.0).b;
+    return m;
+  }
   let u1 = p / t;
   let ca = 0.8253; let sa = 0.5646;   // 34.4 degrees
   let rot = mat2x2f(ca, sa, -sa, ca);
@@ -595,14 +601,18 @@ const CAN_C2 = vec3f(0.251, 0.192, 0.058);
 fn fs(i: VOut) -> FOut {
   // the ring's own imagery, blended toward the parent level's toward its outer edge, so the sharpness step at
   // a ring boundary (texels 2x larger outside) is spread over the morph zone instead of a line (3.3)
-  let c = mix(textureSample(cPages, csmp, i.cuv, i.clayer), textureSample(cPages, csmp, i.cuvB, i.clayerB), i.kc);
-  for (var h = 0u; h < u32(P.dbg.y); h++) {
-    let r = P.holes[h];
-    if (all(i.world.xy > r.xy) && all(i.world.xy < r.zw)) { discard; }
-  }
+  let dux = dpdx(i.cuvB); let duy = dpdy(i.cuvB);
+  var c = textureSample(cPages, csmp, i.cuv, i.clayer);
+  if (i.k.x > 0.0) { c = mix(c, textureSampleGrad(cPages, csmp, i.cuvB, i.clayerB, dux, duy), i.k.x); }
+  //HOLES
   let V = normalize(-i.rel);
   let fw = max(length(fwidth(i.world.xy)), 1e-4);
-  var n = normalize(i.nrm);
+  // the ground's slope at this pixel, filtered through the page's mips
+  let dhx = dpdx(i.huv.zw); let dhy = dpdy(i.huv.zw);
+  var sl = textureSample(nPages, csmp, i.huv.xy, i.hl.x).xy;
+  if (i.k.y > 0.0) { sl = mix(sl, textureSampleGrad(nPages, csmp, i.huv.zw, i.hl.y, dhx, dhy).xy, i.k.y); }
+  let ng = normalize(vec3f(-sl, 1.0));
+  var n = ng;
   // tiles are haze-corrected at bake time (dark-object subtraction), so the imagery is used as reflectance
   let mw = textureSample(mPages, csmp, i.cuv, i.clayer);
   // water info first: wet ground (marsh, weedy margins) is dark and blue-green, not shade (WORKPLAN 6.6)
@@ -614,7 +624,6 @@ fn fs(i: VOut) -> FOut {
   // photo's, sunlit open slopes 20 % over it; 6B.0). Divide the capture sun's slope term out (sky share DL_SKY;
   // canopy half as slope-bound as bare ground; capped where the photo's slope sat in its own shade)
   if (P.capSun.w > 0.5) {
-    let ng = normalize(i.nrm);
     let dl = clamp((P.capSun.z + DL_SKY) / (max(dot(ng, P.capSun.xyz), 0.0) + DL_SKY), 0.6, 1.8);
     alb *= mix(dl, 1.0, 0.5 * saturate(mw.a * i.hasMat));
   }
@@ -634,15 +643,14 @@ fn fs(i: VOut) -> FOut {
   // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
   let tx = 1.0 / CN;
   let mpu = length(fwidth(i.world.xy)) / max(length(fwidth(i.cuv)), 1e-9);   // metres per page uv
-  let lc = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 1.0).rgb));
-  let lx = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv + vec2f(tx * 2.0, 0.0), i.clayer, 1.0).rgb));
-  let ly = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv - vec2f(0.0, tx * 2.0), i.clayer, 1.0).rgb));
   let dm0 = tx * 2.0 * mpu;                   // sample spacing in metres (page v runs south)
   let dm = select(0.6, dm0, dm0 == dm0 && dm0 > 0.01 && dm0 < 1e4);   // derivative ratio can be 0/0 on degenerate quads
-  let slab = smoothstep(0.55, 0.8, textureSampleLevel(mPages, csmp, i.cuv, i.clayer, 4.0).g);
+  var slab = 0.0;
+  if (mw.g > 0.01) { slab = smoothstep(0.55, 0.8, textureSampleLevel(mPages, csmp, i.cuv, i.clayer, 4.0).g); }
   let pfw = footprint(i.world.xy);
   var rough = 0.9;
-  let rw = runways(i.world.xy, pfw);
+  var rw: RwyHit;
+  if ((i.hl.z & 1) != 0) { rw = runways(i.world.xy, pfw); }
   if (i.hasMat > 0.5 || rw.inside > 0.0) {
     // where photo texels are magnified (texel > ~2 px), keep only its low-frequency colour (~5 m average) and
     // let the material supply the detail: blotches (cars, stains, shadows) don't smear across the view.
@@ -653,13 +661,20 @@ fn fs(i: VOut) -> FOut {
     let rmat = select(vec4f(1.0, 0.0, 0.0, 0.0), vec4f(0.0, 1.0, 0.0, 0.0), rw.concrete > 0.5);
     mwr = mix(mwr, rmat, rw.inside);
     let mag = max(saturate((0.3 / pfw - 2.0) / 4.0) * saturate(mwr.r + mwr.g + mwr.b), rw.inside);
+    if (mag > 0.0) {
     let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(1.6 / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
     alb = mix(alb, oLow, mag);
+    }
     let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));
     // crown relief: ~3 m of height across the canopy's luminance range, only where texels resolve crowns
     let crown = mwr.a * P.dbg.w * saturate((3.0 - dm) / 2.0);
-    n = normalize(n + vec3f(-(lx - lc) / dm, -(ly - lc) / dm, 0.0) * 12.0 * crown);
+    if (crown > 0.0) {
+      let lc = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 1.0).rgb));
+      let lx = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv + vec2f(tx * 2.0, 0.0), i.clayer, 1.0).rgb));
+      let ly = sqrt(lum3(textureSampleLevel(cPages, csmp, i.cuv - vec2f(0.0, tx * 2.0), i.clayer, 1.0).rgb));
+      n = normalize(n + vec3f(-(lx - lc) / dm, -(ly - lc) / dm, 0.0) * 12.0 * crown);
+    }
     alb = g.alb;
     rough = g.rough;
     // runway rubber and paint (retroreflective white, worn and partly rubbered over in the touchdown zones)
@@ -685,7 +700,7 @@ fn fs(i: VOut) -> FOut {
   // road paint and stall lines fitted to the photo, stream ribbons (WORKPLAN 6.1, 6.6)
   let dcam = length(i.rel);
   var lh = LineHit(0.0, 0.0, 0.0);
-  if (pfw < 0.6) { lh = groundLines(i.world.xy, pfw); }
+  if (pfw < 0.6 && (i.hl.z & 2) != 0) { lh = groundLines(i.world.xy, pfw); }
   if (lh.paint > 0.0) {
     let wearL = 0.75 + 0.25 * vn(i.world.xy * 1.3) * (0.7 + 0.3 * vn(i.world.xy * 9.0));
     let pc = select(vec3f(0.60, 0.60, 0.58), vec3f(0.58, 0.42, 0.10), lh.yellow > 0.5) * wearL * G.n.z;
@@ -695,11 +710,10 @@ fn fs(i: VOut) -> FOut {
   }
   // the shoreline at the photo's resolution, blurred ~2 texels: wet banks and foam lines follow it
   let wnear = textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 2.0).a;
-  let wfar = textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 4.0).a;
   // the photo's water test (low NIR, NIR ~ green) also fires on shaded rock and soil: on Boulder's forested
   // 30-50 degree slopes it drew grey ponds among the trees (6B.0). Standing water is level: none on ground
   // steeper than ~15 degrees (the mesh normal, before any detail; NHD water and stream ribbons are separate)
-  var wmask = smoothstep(0.35, 0.75, c.a) * smoothstep(0.94, 0.975, normalize(i.nrm).z);
+  var wmask = smoothstep(0.35, 0.75, c.a) * smoothstep(0.94, 0.975, ng.z);
   if (wi.t == 7) { wmask = 0.0; }
   // NHD outlines add the water the photo's NDWI misses (dark, weedy ponds), but not under overhanging canopy
   // (only a confident forest class: sun glint on open water classifies as ~0.55 forest, real crowns >= 0.9)
@@ -708,7 +722,7 @@ fn fs(i: VOut) -> FOut {
   let rib = lh.ribbon * mix(1.0, smoothstep(350.0, 120.0, dcam), saturate(mw.a * i.hasMat * 1.5));
   wmask = max(wmask, rib);
   // wet bank: a band of land ~1-2 m wide along the water darkens and turns glossy (not on pavement)
-  let wet = saturate(smoothstep(0.12, 0.45, wnear) * smoothstep(0.94, 0.975, normalize(i.nrm).z) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
+  let wet = saturate(smoothstep(0.12, 0.45, wnear) * smoothstep(0.94, 0.975, ng.z) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
   // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly
@@ -746,11 +760,13 @@ fn fs(i: VOut) -> FOut {
   if (wmask > 0.0) {
     var wt = wi.t;
     if (lh.ribbon > 0.5 && wt == 0) { wt = 1; }
-    let Lk = wlook(wt, wi.shore);
+    let wf = wflow(i.world.xy);
+    let wfar = textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 4.0).a;
+    let Lk = wlook(wt, wf.z);
     // depth: coarse shore distance (water_info) against the type's depth scale, and the photo's own blurred water
     // edge (dark centre, lighter or browner margins)
     var depth = smoothstep(0.55, 1.0, wfar);
-    if (G.wi.w > 0.5 && wt > 0) { depth = min(depth, saturate(wi.shore / Lk.depthM)); }
+    if (G.wi.w > 0.5 && wt > 0) { depth = min(depth, saturate(wf.z / Lk.depthM)); }
     // type tints scaled to the photo: pax river/bay rendered 0.49 of the land beside them where the orthophoto
     // has 0.72; now 0.7 (Chesapeake water is turbid, not black; WORKPLAN 6.6)
     var tint = mix(Lk.shallow, Lk.deep, depth) * 2.0;
@@ -758,7 +774,7 @@ fn fs(i: VOut) -> FOut {
     // sun-glint tile in the orthophoto doesn't read as a bright patch
     let pa = alb0 * 1.5 * min(1.0, 0.07 / max(lum, 1e-4));
     tint = mix(tint, pa, 0.7 * step(0.02, lum));
-    var wc = water(i.world, V, fw, tint, sh, Lk, wi.flow);
+    var wc = water(i.world, V, fw, tint, sh, Lk, wf.xy);
     // foam line along lake and bay shores, broken up along the shore
     // shore proximity from the photo's water and the NHD outline together (NHD-only water has no photo edge)
     let edgeF = max(wnear, smoothstep(0.5, 0.98, wi.nhd));

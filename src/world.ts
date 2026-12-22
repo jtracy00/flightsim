@@ -5,9 +5,11 @@
 import { loadManifest, regionBase, type RegionManifest } from "./region";
 import { buffer, generateMips, shader } from "./gpu";
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
+import { bc7, type BC7 } from "./bc7";
 import { boxVisible, frustumPlanes } from "./terrain";
 import type { FrameContext } from "./renderer";
 import worldWGSL from "./shaders/world.wgsl?raw";
+import slopeWGSL from "./shaders/slope.wgsl?raw";
 import maskUpWGSL from "./shaders/mask_up.wgsl?raw";
 import { GroundLines } from "./lines";
 
@@ -26,6 +28,11 @@ const CMAX = 13;              // finest colour level (0.3125 m)
 const MAX_INST = 6000;
 const INST_FLOATS = 24;
 const FADE_S = 0.6;
+/** Interior vertex steps a patch may be drawn with (its edges always keep every vertex, so neighbours still meet),
+ *  and the height error allowed, in pixels at the patch's nearest point. Flat ground at full density was 0.5 M
+ *  triangles of 1-3 px, and the GPU shades every 2x2 quad each one touches: ~10 ms a frame (WORKPLAN 12.2). */
+const STEPS = [1, 2, 4, 8, 16];
+const NSHADE_MIPS = 4;
 const H_LAYERS = 320;
 const C_LAYERS_DEFAULT = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
 /** ?cpages=N: a bigger colour cache. Views narrower than 75 deg (the snapshots' 50-55) need more than 512 pages at full
@@ -33,11 +40,19 @@ const C_LAYERS_DEFAULT = 512;         // colour + material pages (~0.7 MB each w
  *  (~630 MB). Not the default: 1600 pages drove an 8 GB Mac into swap (about 1 frame a second). */
 const C_LAYERS = Math.min(2048, Math.max(256, Number(new URLSearchParams((globalThis as { location?: Location }).location?.search ?? "").get("cpages")) || C_LAYERS_DEFAULT));
 const HN = 259, CN = 258;
+const PN = 260;                 // colour / material page side as stored: CN padded to whole 4 x 4 compression blocks
 const PIN_LEVELS = 2;         // levels 0..2 are loaded up front and never evicted
 const EARTH_R = 6371000;
 const MAX_INFLIGHT = 16;
 
-interface Page { layer: number; used: number; pinned: boolean; heights?: Uint16Array; born?: number; mask?: boolean }
+/** A 258 px tile into the 260 px page: the last column and row repeat. */
+const PAD_WGSL = `@group(0) @binding(0) var t: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureLoad(t, min(vec2i(p.xy), vec2i(textureDimensions(t)) - 1), 0); }`;
+
+interface Page { layer: number; used: number; pinned: boolean; heights?: Uint16Array; born?: number; mask?: boolean;
+  /** height pages: error (m) of drawing each 32-cell block with only every 2nd, 4th, 8th, 16th sample (blockErrors) */
+  err?: Float32Array }
 
 class PageCache {
   pages = new Map<string, Page>();
@@ -79,6 +94,35 @@ export function captureSun(meta: WorldMeta): [number, number, number, number] {
   return [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el), 1];
 }
 
+/** Per 32 x 32-cell block of a height page (8 x 8 blocks, row 0 north): the largest height error (m) when only every
+ *  2nd / 4th / 8th / 16th sample is kept. Four floats a block. */
+function blockErrors(h: Uint16Array, scale: number): Float32Array {
+  const out = new Float32Array(8 * 8 * 4);
+  for (let br = 0; br < 8; br++) for (let bc = 0; bc < 8; bc++) {
+    const r0 = 1 + br * 32, c0 = 1 + bc * 32;
+    for (let q = 1; q <= 4; q++) {
+      const st = 1 << q;
+      let m = 0;
+      for (let r = 0; r < 32; r += st) for (let c = 0; c < 32; c += st) {
+        const o = (r0 + r) * HN + c0 + c;
+        const nw = h[o], ne = h[o + st], sw = h[o + st * HN], se = h[o + st * HN + st];
+        for (let y = 0; y <= st; y++) {
+          const fy = y / st;
+          for (let x = 0; x <= st; x++) {
+            const fx = x / st;
+            // the two triangles of the coarse quad (gridMesh splits it from the south-west to the north-east)
+            const z = fx + fy >= 1 ? se + (sw - se) * (1 - fx) + (ne - se) * (1 - fy) : nw + (ne - nw) * fx + (sw - nw) * fy;
+            const e = Math.abs(h[o + y * HN + x] - z);
+            if (e > m) m = e;
+          }
+        }
+      }
+      out[(br * 8 + bc) * 4 + q - 1] = m * scale;
+    }
+  }
+  return out;
+}
+
 export class World {
   meta!: WorldMeta;
   private index!: Index;
@@ -87,7 +131,13 @@ export class World {
   /** ground material weights (asphalt, concrete, grass, forest floor), same layers as the colour pages */
   private mTex!: GPUTexture;
   private cExt = ".webp";                       // colour tile format, from the manifest (format v2: .avif)
-  private mStage!: GPUTexture;                  // one coarse (level 11) mask tile on its way to a finer page
+  private bc!: BC7;
+  private cIn!: GPUTexture;                     // the decoded tile on its way to a page
+  private mIn!: GPUTexture;                     // its mask, or the coarse (level 11) mask covering it
+  private cStage!: GPUTexture;                  // padded, with mips, ready to compress
+  private mStage!: GPUTexture;
+  private padC!: () => void;
+  private padM!: () => void;
   private upPipe!: GPUComputePipeline;
   private upU!: GPUBuffer;
   private upGroup!: GPUBindGroup;
@@ -97,11 +147,23 @@ export class World {
   private wants = new Map<string, number>();   // "h:L/i_j" -> priority (lower first)
   private inflight = 0;
   private frame = 0;
-  private pipe!: GPURenderPipeline;
+  pipe!: GPURenderPipeline;
+  private pipeHoles?: () => GPURenderPipeline;
+  variantPipe!: (edit: (src: string) => string) => GPURenderPipeline;
   private shadowPipe!: GPURenderPipeline;
   private group!: GPUBindGroup;
   private instBuf!: GPUBuffer;
-  private meshes!: { vb: GPUBuffer; ib: GPUBuffer; n: number }[];
+  /** full patches (GRID) and quarter patches (GRID / 2); one index range per interior step */
+  private meshes!: { vb: GPUBuffer; ib: GPUBuffer; ranges: { first: number; n: number }[] }[];
+  private batches: { mesh: number; step: number; first: number; n: number }[] = [];
+  /** slope of the height pages (dz/dx, dz/dy), one layer each, mip-filtered: the fragment shader's normal */
+  private nTex!: GPUTexture;
+  private nPipe!: GPURenderPipeline;
+  private nU!: GPUBuffer;
+  private nGroup!: GPUBindGroup;
+  /** look-dev: 1 = every patch at full density (A/B against the adaptive interiors) */
+  fullDensity = false;
+  stepErrPx = 1;
   private nFull = 0;
   private nQuad = 0;
   private ranges: number[] = [];
@@ -112,6 +174,7 @@ export class World {
   /** WORKPLAN 6.1/6.6: road paint, stall lines and stream ribbons near the camera; water type raster */
   lines!: GroundLines;
   runways: Runway[] = [];
+  private nearRunways: Runway[] = [];
   lodDetail = 170;
   /** LOD reach multiplier for a zoomed view (narrower than the 75 deg the ranges were set for): the ranges keep
    *  a texel near one pixel at that field of view, so a 40 deg nadir shot from 1500 m drew the 0.6 m imagery at
@@ -154,6 +217,7 @@ export class World {
     const h = new Float32Array(16);
     rects.slice(0, 4).forEach((r, i) => h.set(r, i * 4));
     this.device.queue.writeBuffer(this.params, 32, h);
+    if (rects.length && this.pipeHoles) this.pipe = this.pipeHoles();
   }
   loaded = 0;
   bytes = 0;
@@ -171,25 +235,49 @@ export class World {
     this.index = { height: L.height.tiles as Index["height"], colour: L.colour.tiles as Index["colour"], mask: L.mask?.tiles as Index["mask"] };
     this.cExt = (L.colour as { ext?: string }).ext ?? ".webp";
     this.hTex = d.createTexture({ size: [HN, HN, H_LAYERS], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "height pages" });
-    this.cTex = d.createTexture({
-      size: [CN, CN, C_LAYERS], format: "rgba8unorm-srgb", mipLevelCount: 9, label: "colour pages",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    this.mTex = d.createTexture({
-      size: [CN, CN, C_LAYERS], format: "rgba8unorm", mipLevelCount: 9, label: "material pages",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.STORAGE_BINDING,
-    });
-    // format v2 stores material weights at 1.25 m only: finer pages get them upsampled on the GPU (mask_up.wgsl)
-    this.mStage = d.createTexture({ size: [CN, CN], format: "rgba8unorm", label: "coarse mask stage",
+    this.nTex = d.createTexture({ size: [HN, HN, H_LAYERS], format: "rg16float", mipLevelCount: NSHADE_MIPS, label: "slope pages",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+    {
+      const m = shader(d, slopeWGSL, "slope pages");
+      this.nPipe = d.createRenderPipeline({ layout: "auto", vertex: { module: m, entryPoint: "vs" }, fragment: { module: m, entryPoint: "fs", targets: [{ format: "rg16float" }] } });
+      this.nU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      this.nGroup = d.createBindGroup({ layout: this.nPipe.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: this.nU } }, { binding: 1, resource: this.hTex.createView({ dimension: "2d-array" }) }] });
+    }
+    // colour and material pages are compressed on the GPU as they arrive (bc7.ts): 360 -> 90 MB for 512 pages
+    this.bc = bc7(d);
+    this.cTex = this.bc.array(PN, PN, C_LAYERS, 9, true, "colour pages");
+    this.mTex = this.bc.array(PN, PN, C_LAYERS, 9, false, "material pages");
+    const inTex = (format: GPUTextureFormat, label: string) => d.createTexture({ size: [CN, CN], format, label,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    this.cIn = inTex("rgba8unorm-srgb", "colour tile in");
+    // format v2 stores material weights at 1.25 m only: finer pages get them upsampled on the GPU (mask_up.wgsl)
+    this.mIn = inTex("rgba8unorm", "mask tile in");
+    this.cStage = this.bc.stage(PN, PN, 9, true);
+    this.mStage = this.bc.stage(PN, PN, 9, false, GPUTextureUsage.STORAGE_BINDING);
+    const pm = shader(d, PAD_WGSL, "page pad");
+    const padder = (format: GPUTextureFormat, src: GPUTexture, dst: GPUTexture) => {
+      const pipe = d.createRenderPipeline({ layout: "auto", vertex: { module: pm, entryPoint: "vs" }, fragment: { module: pm, entryPoint: "fs", targets: [{ format }] } });
+      const group = d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: src.createView() }] });
+      const view = dst.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+      return () => {
+        const enc = d.createCommandEncoder();
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }] });
+        pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
+        d.queue.submit([enc.finish()]);
+        generateMips(d, dst);
+      };
+    };
+    this.padC = padder("rgba8unorm-srgb", this.cIn, this.cStage);
+    this.padM = padder("rgba8unorm", this.mIn, this.mStage);
     this.upPipe = d.createComputePipeline({ layout: "auto", compute: { module: shader(d, maskUpWGSL, "mask_up"), entryPoint: "main" } });
     this.upU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.upGroup = d.createBindGroup({ layout: this.upPipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: this.upU } },
-      { binding: 1, resource: this.mStage.createView() },
-      { binding: 2, resource: this.cTex.createView({ dimension: "2d-array" }) },
+      { binding: 1, resource: this.mIn.createView() },
+      { binding: 2, resource: this.cStage.createView() },
       { binding: 3, resource: d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" }) },
-      { binding: 4, resource: this.mTex.createView({ dimension: "2d-array", baseMipLevel: 0, mipLevelCount: 1 }) },
+      { binding: 4, resource: this.mStage.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
     ] });
     for (let l = 0; l <= LMAX; l++) this.ranges.push(this.lodDetail * 2 ** (LMAX - l));
     const u = new Float32Array(8 + 16 + 16 * 4 + 4);
@@ -266,7 +354,6 @@ export class World {
       ? await fetch(`${this.base}/airfield.json`).then((r) => r.json()).then((j) => j.runways)
       : [];
 
-    const mod = shader(d, SCENE_PRELUDE + worldWGSL, "world.wgsl");
     const layout1 = d.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -286,6 +373,7 @@ export class World {
         { binding: 14, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 15, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 16, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 17, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
       ],
     });
     const wrap = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -308,18 +396,32 @@ export class World {
         { binding: 14, resource: wnTex.createView() },
         { binding: 15, resource: fiTex.createView() },
         { binding: 16, resource: flTex.createView() },
+        { binding: 17, resource: this.nTex.createView({ dimension: "2d-array" }) },
       ],
     });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout1] });
     const vbufs: GPUVertexBufferLayout[] = [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }];
-    this.pipe = d.createRenderPipeline({
-      layout, label: "world",
-      vertex: { module: mod, entryPoint: "vs", buffers: vbufs },
-      fragment: { module: mod, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-      multisample: { count: MSAA },
-    });
+    // a pipeline from an edited copy of the shader: what one term costs (sim.ablate; WORKPLAN 12.2)
+    this.variantPipe = (edit) => {
+      const m = shader(d, edit(SCENE_PRELUDE + worldWGSL), "world.wgsl");
+      return d.createRenderPipeline({
+        layout, label: "world",
+        vertex: { module: m, entryPoint: "vs", buffers: vbufs },
+        fragment: { module: m, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
+        primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+        multisample: { count: MSAA },
+      });
+    };
+    this.pipe = this.variantPipe((s) => s);
+    // the pipeline with holes for detailed AOIs is separate: a shader that can discard keeps the GPU from dropping hidden
+    // fragments before shading them
+    this.pipeHoles = () => this.variantPipe((s) => s.replace("//HOLES", `for (var h = 0u; h < u32(P.dbg.y); h++) {
+      let r = P.holes[h];
+      if (all(i.world.xy > r.xy) && all(i.world.xy < r.zw)) { discard; }
+    }`));
+    if (this.dbg[1]) this.pipe = this.pipeHoles();
+    const mod = shader(d, SCENE_PRELUDE + worldWGSL, "world.wgsl");
     this.shadowPipe = d.createRenderPipeline({
       layout, label: "world shadow",
       vertex: { module: mod, entryPoint: "vs", buffers: vbufs },
@@ -332,8 +434,9 @@ export class World {
     const fl = this.c.free.pop()!;
     const px = new Uint8Array(CN * CN * 4);
     for (let k = 0; k < CN * CN; k++) px.set([88, 96, 78, 0], k * 4);
-    d.queue.writeTexture({ texture: this.cTex, origin: [0, 0, fl] }, px, { bytesPerRow: CN * 4, rowsPerImage: CN }, [CN, CN, 1]);
-    generateMips(d, this.cTex, false, fl);
+    d.queue.writeTexture({ texture: this.cIn }, px, { bytesPerRow: CN * 4, rowsPerImage: CN }, [CN, CN, 1]);
+    this.padC();
+    this.bc.encode(this.cStage, this.cTex, fl);
     this.fallbackC = { L: 0, i: 0, j: 0, p: { layer: fl, used: 0, pinned: true } };
 
     // pinned coarse levels: the whole world is drawable before anything else arrives
@@ -345,16 +448,40 @@ export class World {
     await Promise.all(jobs);
   }
 
+  /** An n x n patch, indexed once per interior step: the interior keeps every step-th vertex, the four sides keep
+   *  all of them, and a ring one step wide joins the two. */
   private gridMesh(n: number) {
     const v = new Float32Array((n + 1) * (n + 1) * 2);
     for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) v.set([x, y], (y * (n + 1) + x) * 2);
-    const idx = new Uint32Array(n * n * 6);
-    let k = 0;
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const a = y * (n + 1) + x, b = a + 1, c = a + n + 1, e = c + 1;
-      idx.set([a, b, e, a, e, c], k); k += 6;
+    const at = (x: number, y: number) => y * (n + 1) + x;
+    const idx: number[] = [], ranges: { first: number; n: number }[] = [];
+    const quads = (lo: number, hi: number, st: number) => {
+      for (let y = lo; y < hi; y += st) for (let x = lo; x < hi; x += st) {
+        const a = at(x, y), b = at(x + st, y), c = at(x, y + st), e = at(x + st, y + st);
+        idx.push(a, b, e, a, e, c);
+      }
+    };
+    for (const st of STEPS) {
+      const first = idx.length;
+      if (st === 1) quads(0, n, 1);
+      else if (st <= n / 2) {
+        quads(st, n - st, st);
+        // each side as seen from inside: along(t) runs counter-clockwise, `o` in on the edge, `i` on the inner square
+        const rot = [(x: number, y: number) => [x, y], (x: number, y: number) => [n - y, x], (x: number, y: number) => [n - x, n - y], (x: number, y: number) => [y, n - x]];
+        for (const r of rot) {
+          const o = (t: number) => { const [x, y] = r(t, 0); return at(x, y); };
+          const i = (t: number) => { const [x, y] = r(t, st); return at(x, y); };
+          let to = 0, ti = st;
+          while (to < n || ti < n - st) {
+            // advance whichever side lags (measured from the middle, so the corners get their own fans)
+            if (to < n && (ti >= n - st || to + 1 <= ti + st / 2)) { idx.push(o(to), o(to + 1), i(ti)); to++; }
+            else { idx.push(o(to), i(ti + st), i(ti)); ti += st; }
+          }
+        }
+      }
+      ranges.push({ first, n: idx.length - first });
     }
-    return { vb: buffer(this.device, v, GPUBufferUsage.VERTEX), ib: buffer(this.device, idx, GPUBufferUsage.INDEX), n: idx.length };
+    return { vb: buffer(this.device, v, GPUBufferUsage.VERTEX), ib: buffer(this.device, new Uint32Array(idx), GPUBufferUsage.INDEX), ranges };
   }
 
   // ---------------------------------------------------------------- tile I/O (local files only)
@@ -378,51 +505,49 @@ export class World {
           for (let c = r * HN, e = c + HN; c < e; c++) { acc = (acc + heights[c]) & 0xffff; heights[c] = acc; }
         }
         this.device.queue.writeTexture({ texture: this.hTex, origin: [0, 0, layer] }, heights, { bytesPerRow: HN * 2, rowsPerImage: HN }, [HN, HN, 1]);
-        cache.pages.set(k, { layer, used: this.frame, pinned, heights, born: performance.now() });
+        this.slopePage(layer, this.tileSize(+k.split("/")[0]) / this.meta.cells);
+        cache.pages.set(k, { layer, used: this.frame, pinned, heights, born: performance.now(), err: blockErrors(heights, this.meta.height_scale) });
       } else {
         const r = await fetch(`${this.base}/c/${k}${this.cExt}`);
         if (!r.ok) throw new Error(`${k}: ${r.status}`);
         const blob = await r.blob();
         this.bytes += blob.size;
         const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-        const layer = cache.alloc(this.frame);
-        if (layer == null) { bmp.close(); return; }
-        this.device.queue.copyExternalImageToTexture({ source: bmp }, { texture: this.cTex, origin: [0, 0, layer] }, [CN, CN]);
-        bmp.close();
-        generateMips(this.device, this.cTex, false, layer);
-        // material weights for the same tile, where the bake classified it (fine levels only)
+        // material weights for the same tile, where the bake classified it: its own mask, or the level-11 one over it.
+        // Everything is read and decoded first: the GPU steps below share one set of stage textures, so they must be
+        // queued without a wait between them
         const [L, ij] = k.split("/");
-        let mask = false;
         const lv = +L, [ti, tj] = ij.split("_").map(Number);
-        const opts: ImageBitmapOptions = { colorSpaceConversion: "none", premultiplyAlpha: "none" };
-        if (this.index.mask?.[L]?.[ij]) {
-          const mr = await fetch(`${this.base}/m/${k}.webp`);
-          if (mr.ok) {
-            const mb = await createImageBitmap(await mr.blob(), opts);
-            this.device.queue.copyExternalImageToTexture({ source: mb }, { texture: this.mTex, origin: [0, 0, layer] }, [CN, CN]);
-            mb.close();
-            generateMips(this.device, this.mTex, false, layer);
-            mask = true;
-          }
-        } else if (lv > 11 && lv <= 13 && this.index.mask?.["11"]?.[`${ti >> (lv - 11)}_${tj >> (lv - 11)}`]) {
-          const blob = await this.coarseMask(`11/${ti >> (lv - 11)}_${tj >> (lv - 11)}`);
-          if (blob) {
-            const mb = await createImageBitmap(blob, opts);
+        const own = !!this.index.mask?.[L]?.[ij];
+        let mb: ImageBitmap | null = null;
+        const blobM = own ? await fetch(`${this.base}/m/${k}.webp`).then((q) => (q.ok ? q.blob() : null))
+          : lv > 11 && lv <= 13 && this.index.mask?.["11"]?.[`${ti >> (lv - 11)}_${tj >> (lv - 11)}`] ? await this.coarseMask(`11/${ti >> (lv - 11)}_${tj >> (lv - 11)}`) : null;
+        if (blobM) mb = await createImageBitmap(blobM, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+        const layer = cache.alloc(this.frame);
+        if (layer == null) { bmp.close(); mb?.close(); return; }
+        const q = this.device.queue;
+        q.copyExternalImageToTexture({ source: bmp }, { texture: this.cIn }, [CN, CN]);
+        bmp.close();
+        this.padC();
+        this.bc.encode(this.cStage, this.cTex, layer);
+        const mask = !!mb;
+        if (mb) {
+          q.copyExternalImageToTexture({ source: mb }, { texture: this.mIn }, [CN, CN]);
+          mb.close();
+          if (own) this.padM();
+          else {
             const n = 1 << (lv - 11);
-            // stage, then upsample into the page (queue order keeps the shared stage and uniforms safe)
-            this.device.queue.copyExternalImageToTexture({ source: mb }, { texture: this.mStage }, [CN, CN]);
-            mb.close();
-            this.device.queue.writeBuffer(this.upU, 0, new Uint32Array([layer, ti & (n - 1), n - 1 - (tj & (n - 1)), lv - 11]));
+            q.writeBuffer(this.upU, 0, new Uint32Array([0, ti & (n - 1), n - 1 - (tj & (n - 1)), lv - 11]));
             const enc = this.device.createCommandEncoder();
             const cp = enc.beginComputePass();
             cp.setPipeline(this.upPipe);
             cp.setBindGroup(0, this.upGroup);
-            cp.dispatchWorkgroups(Math.ceil(CN / 8), Math.ceil(CN / 8));
+            cp.dispatchWorkgroups(Math.ceil(PN / 8), Math.ceil(PN / 8));
             cp.end();
-            this.device.queue.submit([enc.finish()]);
-            generateMips(this.device, this.mTex, false, layer);
-            mask = true;
+            q.submit([enc.finish()]);
+            generateMips(this.device, this.mStage);
           }
+          this.bc.encode(this.mStage, this.mTex, layer);
         }
         cache.pages.set(k, { layer, used: this.frame, pinned, mask });
       }
@@ -433,6 +558,20 @@ export class World {
       cache.pending.delete(k);
       this.inflight--;
     }
+  }
+
+  /** Slopes of a just-written height page, and their mips. */
+  private slopePage(layer: number, spacing: number) {
+    const d = this.device;
+    d.queue.writeBuffer(this.nU, 0, new Float32Array([layer, this.meta.height_scale / spacing, 0, 0]));
+    const enc = d.createCommandEncoder();
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: this.nTex.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }] });
+    pass.setPipeline(this.nPipe);
+    pass.setBindGroup(0, this.nGroup);
+    pass.draw(3);
+    pass.end();
+    d.queue.submit([enc.finish()]);
+    generateMips(d, this.nTex, false, layer);
   }
 
   /** A level-11 mask file, kept for the next few pages that share it. */
@@ -530,6 +669,7 @@ export class World {
       this.gU.set([r.a[0], r.a[1], ax / L, ay / L, L, r.width_m / 2, na, nb, cls(r.end_a.marking), cls(r.end_b.marking),
         r.end_a.displaced_m, r.end_b.displaced_m, la, lb, /CONC|PEM/.test(r.surface) ? 1 : 0, 0], 24 + k * 16);
     });
+    this.nearRunways = near.map((q) => q.r);
     this.gU[20] = near.length;
     this.lines.update(cam, cam[2] - this.heightAt(cam[0], cam[1]));
     this.gU.set(this.lines.window, 284);
@@ -647,6 +787,18 @@ export class World {
     const pxK = 2 * Math.tan(ctx.cam.fovY / 2) / vh;       // metres per pixel per metre of distance
     const tpx: [number, number][] = [];
     let coarse = 0;
+    const steps = new Uint8Array(MAX_INST);
+    const lw = this.lines.window, lwM = lw[2] * lw[3];
+    /** what the fragment shader has to look for on this patch: 1 a runway, 2 painted lines or stream ribbons */
+    const flagsOf = (x0: number, y0: number, s: number) => {
+      let f = 0;
+      for (const r of this.nearRunways) {
+        const m = r.width_m / 2 + 8;
+        if (Math.min(r.a[0], r.b[0]) - m < x0 + s && Math.max(r.a[0], r.b[0]) + m > x0 && Math.min(r.a[1], r.b[1]) - m < y0 + s && Math.max(r.a[1], r.b[1]) + m > y0) { f |= 1; break; }
+      }
+      if (lw[2] > 0 && lw[0] < x0 + s && lw[0] + lwM > x0 && lw[1] < y0 + s && lw[1] + lwM > y0) f |= 2;
+      return f;
+    };
     const emit = (L: number, x0: number, y0: number, size: number, quadArea: number) => {
       if (n >= MAX_INST) return;
       const area = quadArea || size;
@@ -686,6 +838,18 @@ export class World {
       const age = (now - (hA.p.born ?? 0)) / 1000;
       out[o + 16] = hB !== hA && age < FADE_S ? 1 - age / FADE_S : 0;
       out[o + 17] = cA.p.mask ? 1 : 0;
+      out[o + 18] = flagsOf(x0, y0, area);
+      // the coarsest interior whose height error stays under stepErrPx (the parent page's too, for the morph)
+      let st = 0;
+      if (L > HD && !this.fullDensity) {
+        const errOf = (t: { L: number; i: number; j: number; p: Page }, q: number) => {
+          const S = this.tileSize(t.L), bx = Math.min(7, Math.max(0, Math.floor((cx + H - t.i * S) / S * 8))), by = Math.min(7, Math.max(0, Math.floor((-H + (t.j + 1) * S - cy) / S * 8)));
+          return t.p.err ? t.p.err[(by * 8 + bx) * 4 + q - 1] : Infinity;
+        };
+        const maxQ = quadArea ? 3 : 4, tol = this.stepErrPx * pf;
+        while (st < maxQ && errOf(hA, st + 1) < tol && (st === 0 || errOf(hB, st) < tol)) st++;
+      }
+      steps[n] = st;
       n++;
     };
     for (let k = 0; k < full.length; k += 4) emit(full[k], full[k + 1], full[k + 2], full[k + 3], 0);
@@ -698,11 +862,24 @@ export class World {
       const q = (k: 0 | 1, f: number) => { const v = tpx.map((t) => t[k]).sort((a, b) => a - b); return +v[Math.min(v.length - 1, Math.floor(f * v.length))].toFixed(2); };
       this.texelsPerPx = { want_p50: q(0, 0.5), want_max: q(0, 1), got_p50: q(1, 0.5), got_p95: q(1, 0.95), got_max: q(1, 1) };
     }
-    if (n) this.device.queue.writeBuffer(this.instBuf, 0, out, 0, n * INST_FLOATS);
+    // group the instances by mesh and step: one draw each
+    this.batches = [];
+    this.tris = 0;
+    if (n) {
+      const sorted = new Float32Array(n * INST_FLOATS);
+      let k = 0;
+      for (let mesh = 0; mesh < 2; mesh++) for (let st = 0; st < STEPS.length; st++) {
+        const first = k;
+        for (let q = mesh ? this.nFull : 0, e = mesh ? n : this.nFull; q < e; q++) if (steps[q] === st) sorted.set(out.subarray(q * INST_FLOATS, (q + 1) * INST_FLOATS), k++ * INST_FLOATS);
+        if (k > first) { this.batches.push({ mesh, step: st, first, n: k - first }); this.tris += (k - first) * this.meshes[mesh].ranges[st].n / 3; }
+      }
+      this.device.queue.writeBuffer(this.instBuf, 0, sorted);
+    }
     this.pump();
   }
 
   texelsPerPx: Record<string, number> = {};
+  private tris = 0;
   frames = 0;
   coarseFrames = 0;
   private vel = [0, 0, 0];
@@ -711,7 +888,7 @@ export class World {
   private prevT = 0;
 
   get stats() {
-    return { nodes: this.nFull + this.nQuad, tris: (this.nFull * GRID * GRID + this.nQuad * GRID * GRID / 4) * 2,
+    return { nodes: this.nFull + this.nQuad, tris: this.tris,
       hPages: this.h.pages.size, cPages: this.c.pages.size, cDemand: this.demand.size, detailFit: +this.fit.toFixed(2), inflight: this.inflight, queued: this.wants.size, loaded: this.loaded, stalls: this.stalls, texelsPerPx: this.texelsPerPx };
   }
 
@@ -720,15 +897,11 @@ export class World {
     pass.setPipeline(mode === "shadow" ? this.shadowPipe : this.pipe);
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.group);
-    pass.setIndexBuffer(this.meshes[0].ib, "uint32");
-    if (this.nFull) {
-      pass.setVertexBuffer(0, this.meshes[0].vb);
-      pass.drawIndexed(this.meshes[0].n, this.nFull, 0, 0, 0);
-    }
-    if (this.nQuad) {
-      pass.setVertexBuffer(0, this.meshes[1].vb);
-      pass.setIndexBuffer(this.meshes[1].ib, "uint32");
-      pass.drawIndexed(this.meshes[1].n, this.nQuad, 0, 0, this.nFull);
+    let cur = -1;
+    for (const b of this.batches) {
+      const m = this.meshes[b.mesh];
+      if (cur !== b.mesh) { pass.setVertexBuffer(0, m.vb); pass.setIndexBuffer(m.ib, "uint32"); cur = b.mesh; }
+      pass.drawIndexed(m.ranges[b.step].n, b.n, m.ranges[b.step].first, 0, b.first);
     }
   }
 }

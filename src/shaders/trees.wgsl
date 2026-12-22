@@ -12,6 +12,9 @@ struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: foliag
 @group(1) @binding(5) var smp: sampler;
 @group(2) @binding(0) var<uniform> D: Draw;
 
+// mesh coordinates are stored as snorm16 over this (trees.ts posScale)
+fn posScale(vi: VarInfo) -> f32 { return (vi.crown.w + vi.info.x) * 1.05; }
+
 const IMP_N: f32 = 8.0;   // impostor frames per side
 const IMP_SHADE_FLOOR: f32 = 0.3;   // impostor sunlight never below this share in shade (fsImp)
 const LEAF_GAIN: f32 = 1.6;   // in-engine canopy shading compensation (render-from-above vs ortho canopy)
@@ -39,7 +42,7 @@ fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f
 // the fine map leaves on canopy foliage, calibrated from 400 m nadir (fine map) against 1500 m.
 const CANOPY_VIS: f32 = 0.5;
 fn canopyShadow(world: vec3f, n: vec3f) -> f32 {
-  let s = shadowAt(world, n);
+  let s = shadowAt1(world, n);
   let d = dot(world - F.camPos, F.camFwd);
   var c = 0u;
   if (d > F.cascadeSplits.x) { c = 1u; }
@@ -85,48 +88,63 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter:
 }
 
 // ---------------------------------------------------------------- mesh LODs
+// Only what must be interpolated: the GPU writes every vertex's outputs to memory and reads them back per tile, and at
+// 60 m over forest that is ~2 M leaf-card vertices (17 floats each cost ~10 ms a frame; WORKPLAN 12.2). Tint, crown
+// normal and crown depth follow from the instance and the position, so the fragment shader works them out.
 struct MVO {
-  @builtin(position) pos: vec4f,
-  @location(0) world: vec3f,
+  @invariant @builtin(position) pos: vec4f,
+  @location(0) rel: vec3f,                       // from the tree's base, world axes (m)
   @location(1) nrm: vec3f,
   @location(2) uv: vec2f,
-  @location(3) tint: vec3f,
-  @location(4) ao: f32,
-  @location(5) @interpolate(flat) atlas: u32,
-  @location(6) cn: vec3f,
+  @location(3) @interpolate(flat) idx: u32,      // instance
 };
 
-@vertex fn vsMesh(@location(0) p: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @builtin(instance_index) ii: u32) -> MVO {
+@vertex fn vsMesh(@location(0) p0: vec4f, @location(1) nrm: vec4f, @location(2) v: f32, @builtin(instance_index) ii: u32) -> MVO {
   let idx = visible[D.base + ii];
   let a = inst[idx * 3u];
   let b = inst[idx * 3u + 1u];
-  let c = inst[idx * 3u + 2u];
-  let vi = vars[D.variant];
-  let local = p * vec3f(b.x, b.x, b.y);
-  let an = aniso(c);
-  let rl = rotZ(local, a.w);
-  let world = a.xyz + vec3f(rl.xy * an, rl.z);
+  let an = aniso(inst[idx * 3u + 2u]);
+  let cs = vec2f(cos(a.w), sin(a.w));
+  let l = p0.xyz * posScale(vars[D.variant]) * vec3f(b.x, b.x, b.y);
+  let rel = vec3f(vec2f(cs.x * l.x - cs.y * l.y, cs.y * l.x + cs.x * l.y) * an, l.z);
+  let q = nrm.xyz / vec3f(b.x, b.x, b.y);
   var o: MVO;
-  o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
-  o.world = world;
-  let nr = rotZ(normalize(nrm / vec3f(b.x, b.x, b.y)), a.w);
-  o.nrm = normalize(vec3f(nr.xy / an, nr.z));
-  o.uv = uv;
+  o.pos = F.viewProj * vec4f(a.xyz + rel - F.camPos, 1.0);
+  o.rel = rel;
+  o.nrm = normalize(vec3f(vec2f(cs.x * q.x - cs.y * q.y, cs.y * q.x + cs.x * q.y) / an, q.z));
+  o.uv = vec2f(p0.w, v);
+  o.idx = idx;
+  return o;
+}
+
+// what the instance adds at a point of its mesh
+struct Leaf { world: vec3f, tint: vec3f, ao: f32, cn: vec3f };
+fn leafAt(i: MVO) -> Leaf {
+  let a = inst[i.idx * 3u];
+  let b = inst[i.idx * 3u + 1u];
+  let c = inst[i.idx * 3u + 2u];
+  let crown = vars[D.variant].crown.xyz;
+  let radii = max(vars[D.variant].radii.xyz, vec3f(0.1));
+  let an = aniso(c);
+  let cs = vec2f(cos(a.w), sin(a.w));
+  var o: Leaf;
+  o.world = a.xyz + i.rel;
+  let r = i.rel.xy / an;
+  let p = vec3f(vec2f(cs.x * r.x + cs.y * r.y, cs.x * r.y - cs.y * r.x) / b.x, i.rel.z / b.y);   // mesh space
+  let e = (p - crown) / radii;
+  o.ao = mix(0.38, 1.0, pow(saturate(length(e)), 1.6));                                          // crownAO
+  // outward normal of the crown's ellipsoid at this point (world): the crown as a volume facing the sun
+  let q = e / radii;
+  o.cn = vec3f(vec2f(cs.x * q.x - cs.y * q.y, cs.y * q.x + cs.x * q.y) / an, q.z);
   // LOD1 reads brighter than LOD0 by an amount that depends on the view: straight down it wants ~0.6, at 150 m
   // oblique ~0.8 (WORKPLAN 4.8); lodGain[1] (0.7) is the middle, moved by the depression angle of this tree
   var gain = D.gain;
   if (gain < 0.99) {
-    let dv = world - F.camPos;
+    let dv = a.xyz - F.camPos;
     let down = saturate(-dv.z / max(length(dv), 1.0));
     gain += 0.14 - 0.24 * smoothstep(0.35, 0.95, down);
   }
   o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * gain;
-  o.ao = crownAO(p, vi);
-  o.atlas = u32(vi.info.y);
-  // outward normal of the crown's ellipsoid at this point (world): the crown as a volume facing the sun
-  let cl = (p - vi.crown.xyz) / max(vi.radii.xyz, vec3f(0.1));
-  let cw = rotZ(cl / max(vi.radii.xyz, vec3f(0.1)), a.w);
-  o.cn = vec3f(cw.xy / an, cw.z);
   return o;
 }
 
@@ -151,24 +169,43 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   // Crown volume (6B.0): from above, real crowns are lit on the sun side and dark on the far side (a cone or a dome
   // shades itself); a cloud of sky-facing leaf cards lit one by one is evenly bright, a flat disc beside the photo's
   // crowns (Boulder ponderosa at 400 m). The leaf normal leans toward the crown's outward normal.
-  let cn = i.cn;
-  let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.world, i.uv, i.atlas), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
-  let t = textureSample(texA, smp, i.uv, i.atlas);
+  let lf = leafAt(i);
+  let cn = lf.cn;
+  let layer = u32(vars[D.variant].info.y);
+  let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.rel, i.uv, layer), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
+  let t = textureSample(texA, smp, i.uv, layer);
   // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
   let bark = i.uv.x > 0.5;
   var tc = t.rgb;
   if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85; }   // bark: greyer, real trunks are muted
   else { tc = leafColour(tc); }
-  let base = tc * select(i.tint, vec3f(1.0), bark) * i.ao;
-  let V = normalize(F.camPos - i.world);
-  let sh = canopyShadow(i.world, normalize(i.nrm));
+  let base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
+  let V = normalize(F.camPos - lf.world);
+  let sh = canopyShadow(lf.world, normalize(i.nrm));
   var o: FOut;
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
   let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
-  o.c = vec4f(foliage(base, nmap, V, i.world, sh, vars[D.variant].info.w, 1.0), ac);
+  o.c = vec4f(foliage(base, nmap, V, lf.world, sh, vars[D.variant].info.w, 1.0), ac);
   return o;
 }
+// Coverage first, colour second (WORKPLAN 12.2). Leaf cards lie 5-10 deep and alpha-to-coverage keeps the GPU from
+// dropping the hidden ones, so every layer paid for the full leaf shading. The cut-outs are laid down first with this
+// (one lookup, no colour written), then fsMesh / fsImp run at equal depth: once per visible sample.
+@fragment fn fsMeshZ(i: MVO) -> FOut {
+  let a = textureSample(texA, smp, i.uv, u32(vars[D.variant].info.y)).a;
+  var o: FOut;
+  o.c = vec4f(0.0, 0.0, 0.0, saturate((a - 0.45) / max(fwidth(a), 1e-4) + 0.5));
+  return o;
+}
+@fragment fn fsImpZ(i: IVO) -> FOut {
+  var a = 0.0;
+  for (var k = 0u; k < 4u; k++) { a += textureSample(texA, smp, frameUV(i.frames[k], i.quv), i.variant).a * i.fw[k]; }
+  var o: FOut;
+  o.c = vec4f(0.0, 0.0, 0.0, saturate((a - 0.42) / max(fwidth(a), 1e-4) + 0.5));
+  return o;
+}
+
 // Crown transmittance (6B.0): a needle crown lets a share of the sun through its clumps (ponderosa ~0.4, Douglas fir
 // ~0.25); alpha-tested cards in a shadow map of 0.3-1 m texels cast it as a solid disc, so dense western stands went
 // black between the lit tops (Boulder 400 m: shadows at 0.12 of the median luma, the photo's at 0.4). Foliage
@@ -176,9 +213,9 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // the shadow filter turns the holes into partial shade. Bark always casts. Broadleaf species: 0.
 fn hash3(p: vec3f) -> f32 { return fract(sin(dot(floor(p * 7.0), vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
 @fragment fn fsMeshShadow(i: MVO) {
-  if (textureSample(texA, smp, i.uv, i.atlas).a < 0.45) { discard; }
+  if (textureSample(texA, smp, i.uv, u32(vars[D.variant].info.y)).a < 0.45) { discard; }
   let tr = vars[D.variant].info.z;
-  if (tr > 0.0 && i.uv.x < 0.5 && hash3(i.world) < tr) { discard; }
+  if (tr > 0.0 && i.uv.x < 0.5 && hash3(inst[i.idx * 3u].xyz + i.rel) < tr) { discard; }
 }
 
 // ---------------------------------------------------------------- impostors
@@ -197,7 +234,7 @@ fn billboardBasis(d: vec3f) -> mat2x3f {   // (right, up) for a viewer in direct
 }
 
 struct IVO {
-  @builtin(position) pos: vec4f,
+  @invariant @builtin(position) pos: vec4f,
   @location(0) world: vec3f,
   @location(1) quv: vec2f,
   @location(2) tint: vec3f,
@@ -323,15 +360,16 @@ struct BVO {
   @location(2) ao: f32,
   @location(3) @interpolate(flat) atlas: u32,
 };
-@vertex fn vsBake(@location(0) p: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f) -> BVO {
+@vertex fn vsBake(@location(0) p0: vec4f, @location(1) nrm: vec4f, @location(2) v: f32) -> BVO {
   let d = BK.dir.xyz;
   let bb = billboardBasis(d);
+  let p = p0.xyz * posScale(vars[BK.variant.x]);
   let q = p - BK.centreR.xyz;
   let R = BK.centreR.w;
   var o: BVO;
   o.pos = vec4f(dot(q, bb[0]) / R, dot(q, bb[1]) / R, 0.5 - dot(q, d) / (2.0 * R), 1.0);
-  o.nrm = nrm;
-  o.uv = uv;
+  o.nrm = nrm.xyz;
+  o.uv = vec2f(p0.w, v);
   let vi = vars[BK.variant.x];
   o.ao = crownAO(p, vi);
   o.atlas = BK.variant.y;

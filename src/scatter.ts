@@ -67,6 +67,22 @@ export async function treeVariants(): Promise<TreeVariant[]> {
   }));
 }
 
+/** The variants this region can draw: the forms the scatter names itself, and those its LANDFIRE palettes resolve to (as
+ *  scatter_worker conifForm / dryForm do). 60 variants with their atlases and impostors were 1.3 GB of GPU memory; a
+ *  region uses about half, and the replaced models none at all. */
+export function regionVariants(all: TreeVariant[], ft?: { palettes?: string[]; palette_defs?: Record<string, Record<string, unknown>>; palette_share?: Record<string, number>; fallback?: Record<string, string[]> }, extra?: string | null): TreeVariant[] {
+  const have = new Set(all.map((v) => v.form));
+  const use = new Set(["broad", "round", "tall", "open", "pine", "cedar", "sapling", "shrub"]);
+  if (extra) use.add(extra);
+  for (const p of Object.keys(ft?.palette_share ?? ft?.palette_defs ?? {})) for (const k of ["conifer", "shrub", "tree"]) {
+    for (const f of Object.keys((ft!.palette_defs?.[p]?.[k] as Record<string, number>) ?? {})) {
+      const r = [f, ...(ft!.fallback?.[f] ?? [])].find((g) => have.has(g));
+      if (r) use.add(r);
+    }
+  }
+  return all.filter((v) => use.has(v.form));
+}
+
 export class Scatter implements Drawable {
   trees!: Trees;
   visible = true;
@@ -89,7 +105,7 @@ export class Scatter implements Drawable {
   private base: string;
   constructor(private device: GPUDevice, private world: World) { this.base = world.base; }
 
-  async load(variants: TreeVariant[], holes: number[][], frameLayout: GPUBindGroupLayout, frameGroup: GPUBindGroup, share?: Trees) {
+  async load(variants: TreeVariant[], holes: number[][], frameLayout: GPUBindGroupLayout, frameGroup: GPUBindGroup, share?: Trees, all: TreeVariant[] = variants) {
     const v = this.world.meta.layers.veg;
     if (!v) throw new Error("region has no vegetation layer (run tools/veg_tiles.py)");
     this.veg = v as unknown as Veg;
@@ -131,6 +147,7 @@ export class Scatter implements Drawable {
     const ftMeta = (this.world.meta as unknown as { forest_type?: { half_m: number; px_m: number; treed?: number; palettes?: string[];
       palette_defs?: Record<string, { conifer?: Record<string, number> }>; fallback?: Record<string, string[]> } }).forest_type;
     const ftypeOn = !!ftMeta && new URLSearchParams(location.search).get("ftype") !== "0";
+    const rec = (v: TreeVariant) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, leaf_lum: v.leaf_lum_lin, leaf_rgb: v.leaf_rgb_lin, open: /_open(_|$)/.test(v.name) });
     const init: ScatterInit = {
       type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset,
       vegPx: this.veg.px, ref: this.veg.forest_ref_lin, tints: ftypeOn ? regionTints(this.veg.forest_ref_lin, (this.world.meta as unknown as { forest_type?: { treed?: number } }).forest_type?.treed) : TINTS, holes,
@@ -148,7 +165,8 @@ export class Scatter implements Drawable {
       // ?understory=0 hides the low-growth layer (tools/tree_detect.py u/)
       shrubTiles: new URLSearchParams(location.search).get("understory") === "0" ? [] :
         Object.keys((this.world.meta.layers as Record<string, { tiles?: Record<string, number> }>).understory?.tiles ?? {}),
-      variants: variants.map((v) => ({ kind: v.kind, form: v.form, height_m: v.height_m, crown_radius_m: v.crown_radius_m, cover_radius_m: v.crown_cover_radius_m ?? v.crown_radius_m, leaf_lum: v.leaf_lum_lin, leaf_rgb: v.leaf_rgb_lin, open: /_open(_|$)/.test(v.name) })),
+      species: all.map(rec),
+      variants: variants.map(rec),
     };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });

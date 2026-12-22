@@ -9,7 +9,7 @@ import { StaticMesh } from "./meshes";
 import { Terrain, frustumPlanes } from "./terrain";
 import { Water } from "./water";
 import { Trees } from "./trees";
-import { Scatter, treeVariants } from "./scatter";
+import { Scatter, regionVariants, treeVariants } from "./scatter";
 import { Cars } from "./cars";
 import { Obstacles } from "./obstacles";
 import { BuildingTiles } from "./buildings";
@@ -101,7 +101,10 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // default since 2026-12-15 (WORKPLAN 1.2): the region carries its own buildings and forest everywhere.
   const trees: Trees[] = [], buildings: StaticMesh[] = [], terrains: Terrain[] = [];
   // one tree library for every AOI and the scatter (src/scatter.ts): meshes and impostors built once
-  const library = await treeVariants();
+  const species = await treeVariants();
+  // AOI builds look trees up by name in the whole library; a plain region loads only what it can draw
+  const library = params.get("aois") || name === "knhk" || params.get("ftype") === "0" ? species
+    : regionVariants(species, (world.meta as unknown as { forest_type?: Parameters<typeof regionVariants>[1] }).forest_type, params.get("conif"));
   const holes: number[][] = [];
   const heroRects: number[][] = [];
   // the default applies to the knhk region only (its AOI retires in Phase 4); built regions carry their own content
@@ -192,7 +195,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     try {
       const sc = new Scatter(gpu.device, world);
       const share = trees[0];
-      await sc.load(library, heroRects, renderer.frameLayout, renderer.mainGroup, share);
+      await sc.load(library, heroRects, renderer.frameLayout, renderer.mainGroup, share, species);
       renderer.drawables.push(sc);
       scatter = sc;
     } catch (e) { console.warn("scatter", e); }
@@ -511,7 +514,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
           busy_ms: { p50: r1(pct(busy, 0.5)), p90: r1(pct(busy, 0.9)) },
           cpu_ms: { mean: r1(cpuMs.reduce((a, b) => a + b, 0) / cpuMs.length), p95: r1(pct(cpuMs, 0.95)) },
           gpu_ms: Object.fromEntries(Object.entries(gpuSum).map(([k, v]) => [k, r1(v / gpuN)])),
-          world: world.stats, scatter: scatter?.stats, buildings: bldgTiles?.stats,
+          world: { ...world.stats }, scatter: scatter && { ...scatter.stats }, buildings: bldgTiles && { ...bldgTiles.stats },
           gpu_mb: { textures: r1(gpuBytes.textures / 2 ** 20), buffers: r1(gpuBytes.buffers / 2 ** 20) },
           js_heap_mb: mem ? r1(mem.usedJSHeapSize / 2 ** 20) : null,
         };
@@ -521,6 +524,32 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       focused: document.hasFocus(), ua: navigator.userAgent, captured: new Date().toISOString(), frames, shots: outp };
     await post(`${tag}/perf.json`, JSON.stringify(meta, null, 1));
     return meta;
+  };
+  /** What does a feature cost? Interleaved A/B on one shot: each variant is applied, timed as GPU throughput over
+   *  `n` frames, undone, round after round, so heat and background load hit every variant alike (the fanless M1
+   *  drifts by 30 % and more over a perf run). Returns the median ms per frame of each, base first (WORKPLAN 12.2). */
+  const ablate = async (shot: string | null, variants: Record<string, [() => void, () => void]>, rounds = 7, n = 8) => {
+    const restore = fixConditions();
+    const t: Record<string, number[]> = {};
+    try {
+      if (shot) await placeShot(SHOTS()[shot]);
+      const all: [string, () => void, () => void][] = [["base", () => {}, () => {}], ...Object.entries(variants).map(([k, v]) => [k, ...v] as [string, () => void, () => void])];
+      benchPause = true;
+      const gz = groundAt(cam.pos[0], cam.pos[1]);
+      const run = async (k: number) => {
+        const t0 = performance.now();
+        for (let i = 0; i < k; i++) renderer.render(cam, settings, gz, 1 / 60);
+        await gpu.device.queue.onSubmittedWorkDone();
+        return (performance.now() - t0) / k;
+      };
+      for (let r = 0; r < rounds; r++) for (const [name, on, off] of all) {
+        on();
+        await run(2);
+        (t[name] ??= []).push(await run(n));
+        off();
+      }
+    } finally { benchPause = false; restore(); }
+    return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, +v.sort((a, b) => a - b)[v.length >> 1].toFixed(2)]));
   };
   /** Snapshot gallery (renders/snapshots/<region>/, wiped and rebuilt by tools/snapshots.py): a small curated set per
    *  region. Terrain names come from the current shot set; in flight mode (?fly=approach) the names are jet views
@@ -745,7 +774,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

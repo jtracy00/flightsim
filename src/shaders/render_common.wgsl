@@ -58,6 +58,22 @@ fn shadowAt(world: vec3f, n: vec3f) -> f32 {
   return mix(1.0, sh, fade);
 }
 
+// One bilinear compare tap (2 x 2 texels) instead of four: for foliage, whose own leaf detail hides the filter's width.
+fn shadowAt1(world: vec3f, n: vec3f) -> f32 {
+  let d = dot(world - F.camPos, F.camFwd);
+  var c = 0u;
+  if (d > F.cascadeSplits.x) { c = 1u; }
+  if (d > F.cascadeSplits.y) { c = 2u; }
+  if (d > F.cascadeSplits.z) { return 1.0; }
+  let texel = F.cascadeTexel[c];
+  let nl = select(n, -n, dot(n, F.sunDir) < 0.0);
+  let s = F.shadowVP[c] * vec4f(world + nl * texel * 1.2 + F.sunDir * texel * 0.5 - F.camPos, 1.0);
+  let uv = s.xy * vec2f(0.5, -0.5) + 0.5;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || s.z > 1.0) { return 1.0; }
+  let sh = textureSampleCompareLevel(shadowMap, shadowSmp, uv, c, s.z);
+  return mix(1.0, sh, saturate((F.cascadeSplits.z - d) / (0.1 * F.cascadeSplits.z)));
+}
+
 // Lambert + GGX under sun + sky ambient. albedo linear, f0 scalar reflectance at normal incidence.
 fn shade(albedo: vec3f, n: vec3f, v: vec3f, world: vec3f, rough: f32, f0: f32, shadow: f32) -> vec3f {
   let L = F.sunDir;

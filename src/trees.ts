@@ -4,6 +4,7 @@
 // built once and can be shared by another Trees with the same variant list (\`share\`).
 import { buffer, fetchArrayBuffer, fetchBitmap, generateMips, mipCount, shader } from "./gpu";
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
+import { bc7 } from "./bc7";
 import { parseGLB, Geometry } from "./glb";
 import type { Meta, TreeVariant } from "./meta";
 import type { Drawable, FrameContext } from "./renderer";
@@ -24,6 +25,9 @@ interface TreeAssets {
   meshes: { firstIndex: number; count: number; baseVertex: number }[]; quad: { firstIndex: number; count: number; baseVertex: number };
   atlas: GPUTexture; atlasN: GPUTexture; impA: GPUTexture; impN: GPUTexture;
 }
+
+/** Mesh coordinates are stored over this (m); trees.wgsl posScale: the same from VarInfo. */
+const posScale = (bound: number, centreZ: number) => (bound + centreZ) * 1.05;
 
 export class Trees implements Drawable {
   total = 0;
@@ -58,6 +62,7 @@ export class Trees implements Drawable {
   private drawGroup!: GPUBindGroup;
   private meshGroup!: GPUBindGroup;
   private impGroup!: GPUBindGroup;
+  variantPipe!: (edit: (s: string) => string, mesh?: boolean) => GPURenderPipeline;
   private pipes: Record<string, GPURenderPipeline> = {};
 
 
@@ -114,23 +119,36 @@ export class Trees implements Drawable {
     const geoms = glbs as Geometry[];
     let nVert = 4, nIdx = 6;
     for (const g of geoms) { nVert += g.positions.length / 3; nIdx += g.indices.length; }
-    const V = new Float32Array(nVert * 8), I = new Uint32Array(nIdx);
+    // 16 bytes a vertex: position snorm16 over the variant's posScale with u beside it, normal snorm8, v as a
+    // float (bark repeats up the trunk: v runs to 150); 32 bytes as plain floats
+    const V = new ArrayBuffer(nVert * 16), V16 = new Int16Array(V), V8 = new Int8Array(V), VF = new Float32Array(V), I = new Uint32Array(nIdx);
     const meshes: { firstIndex: number; count: number; baseVertex: number }[] = [];
+    const bound = vars.map((v, i) => {
+      const P = geoms[i * 2].positions, cz = v.height_m / 2;
+      let R = 0;
+      for (let k = 0; k < P.length; k += 3) R = Math.max(R, Math.hypot(P[k], P[k + 1], P[k + 2] - cz));
+      return R * 1.02;
+    });
+    const sn = (v: number, m: number) => Math.round(Math.max(-1, Math.min(1, v)) * m);
     let vo = 0, io = 0;
-    for (const g of geoms) {
-      const n = g.positions.length / 3;
+    geoms.forEach((g, gi) => {
+      const n = g.positions.length / 3, k = 1 / posScale(bound[gi >> 1], vars[gi >> 1].height_m / 2);
       for (let i = 0; i < n; i++) {
-        V.set(g.positions.subarray(i * 3, i * 3 + 3), (vo + i) * 8);
-        V.set(g.normals.subarray(i * 3, i * 3 + 3), (vo + i) * 8 + 3);
-        V.set(g.uvs.subarray(i * 2, i * 2 + 2), (vo + i) * 8 + 6);
+        const o = vo + i;
+        for (let c = 0; c < 3; c++) {
+          V16[o * 8 + c] = sn(g.positions[i * 3 + c] * k, 32767);
+          V8[o * 16 + 8 + c] = sn(g.normals[i * 3 + c], 127);
+        }
+        V16[o * 8 + 3] = sn(g.uvs[i * 2], 32767);
+        VF[o * 4 + 3] = g.uvs[i * 2 + 1];
       }
       I.set(g.indices, io);
       meshes.push({ firstIndex: io, count: g.indices.length, baseVertex: vo });
       vo += n; io += g.indices.length;
-    }
+    });
     I.set([0, 1, 2, 2, 1, 3], io);
     const quad = { firstIndex: io, count: 6, baseVertex: 0 };
-    const vb = buffer(d, V, GPUBufferUsage.VERTEX);
+    const vb = buffer(d, new Uint8Array(V), GPUBufferUsage.VERTEX);
     const ib = buffer(d, I, GPUBufferUsage.INDEX);
 
     // ---- leaf atlases (one layer per atlas name), alpha-coverage-preserving mips
@@ -139,16 +157,17 @@ export class Trees implements Drawable {
       // the glbs embed a 2x2 placeholder; the real leaf/needle/bark atlases sit beside them
       const bitmaps = await Promise.all(atlasNames.map((a) => fetchBitmap(`/assets/trees/${a}${suffix}.png`)));
       const aw = Math.max(...bitmaps.map((b) => b.width)), ah = Math.max(...bitmaps.map((b) => b.height));
-      const tex = d.createTexture({
-        size: [aw, ah, atlasNames.length], format, mipLevelCount: mipCount(aw, ah),
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-      });
+      const srgb = format.endsWith("srgb"), mips = mipCount(aw, ah), bc = bc7(d);
+      const tex = bc.array(aw, ah, atlasNames.length, mips, srgb, "tree atlas" + suffix), stage = bc.stage(aw, ah, mips, srgb);
       for (let i = 0; i < bitmaps.length; i++) {
         let bmp = bitmaps[i];
         if (bmp.width !== aw || bmp.height !== ah) bmp = await createImageBitmap(bmp, { resizeWidth: aw, resizeHeight: ah, premultiplyAlpha: "none", colorSpaceConversion: "none" });
-        d.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex, origin: [0, 0, i] }, [aw, ah]);
+        d.queue.copyExternalImageToTexture({ source: bmp }, { texture: stage }, [aw, ah]);
+        generateMips(d, stage, coverage);
+        bc.encode(stage, tex, i);
+        bmp.close(); bitmaps[i].close();
       }
-      generateMips(d, tex, coverage);
+      void d.queue.onSubmittedWorkDone().then(() => stage.destroy());
       return tex;
     };
     const atlas = await upload("", "rgba8unorm-srgb", true);
@@ -158,24 +177,13 @@ export class Trees implements Drawable {
     // ---- per-variant info
     const vinfo = new Float32Array(this.nv * 12);
     vars.forEach((v, i) => {
-      const g = geoms[i * 2];
       const cz = v.height_m / 2;
-      let R = 0;
-      for (let k = 0; k < g.positions.length; k += 3) {
-        R = Math.max(R, Math.hypot(g.positions[k], g.positions[k + 1], g.positions[k + 2] - cz));
-      }
-      vinfo.set([...v.crown_centre_m, R * 1.02, ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), v.crown_transmittance ?? 0, v.canopy_scatter ?? 1], i * 12);
+      vinfo.set([...v.crown_centre_m, bound[i], ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), v.crown_transmittance ?? 0, v.canopy_scatter ?? 1], i * 12);
     });
     const varBuf = buffer(d, vinfo, GPUBufferUsage.STORAGE);
 
-    const impA = d.createTexture({
-      size: [IMP_SIZE, IMP_SIZE, this.nv], format: "rgba8unorm", mipLevelCount: 5, label: "impostor albedo",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    const impN = d.createTexture({
-      size: [IMP_SIZE, IMP_SIZE, this.nv], format: "rgba8unorm", mipLevelCount: 5, label: "impostor normal",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
+    const impA = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv, 5, false, "impostor albedo");
+    const impN = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv, 5, false, "impostor normal");
     const assets: TreeAssets = { nv: this.nv, vb, ib, varBuf, vinfo, meshes, quad, atlas, atlasN, impA, impN };
     this.bakeImpostors(assets, frameLayout, frameGroup);
     return assets;
@@ -195,7 +203,7 @@ export class Trees implements Drawable {
     });
     const l2 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: all, buffer: { type: "uniform", hasDynamicOffset: true } }] });
     const l3 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: all, buffer: { type: "uniform", hasDynamicOffset: true } }] });
-    const smp = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4 });
+    const smp = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4, addressModeV: "repeat" });
     const grp = (inst: GPUBuffer, vis: GPUBuffer, varBuf: GPUBuffer, a: GPUTexture, b: GPUTexture) => d.createBindGroup({
       layout: l1, entries: [
         { binding: 0, resource: { buffer: inst } }, { binding: 1, resource: { buffer: vis } },
@@ -205,9 +213,9 @@ export class Trees implements Drawable {
     });
     const mod = shader(d, SCENE_PRELUDE + treesWGSL, "trees.wgsl");
     const meshVB: GPUVertexBufferLayout[] = [{
-      arrayStride: 32, attributes: [
-        { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" },
-        { shaderLocation: 2, offset: 24, format: "float32x2" },
+      arrayStride: 16, attributes: [
+        { shaderLocation: 0, offset: 0, format: "snorm16x4" }, { shaderLocation: 1, offset: 8, format: "snorm8x4" },
+        { shaderLocation: 2, offset: 12, format: "float32" },
       ],
     }];
     return { l1, l2, l3, grp, mod, meshVB };
@@ -245,13 +253,14 @@ export class Trees implements Drawable {
     const bkBuf = buffer(d, bk, GPUBufferUsage.UNIFORM);
     const bkGroup = d.createBindGroup({ layout: l3, entries: [{ binding: 0, resource: { buffer: bkBuf, size: 48 } }] });
     const depth = d.createTexture({ size: [IMP_SIZE, IMP_SIZE], format: DEPTH_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-    const enc = d.createCommandEncoder();
+    const bc = bc7(d), stA = bc.stage(IMP_SIZE, IMP_SIZE, 5, false), stN = bc.stage(IMP_SIZE, IMP_SIZE, 5, false);
     for (let v = 0; v < this.nv; v++) {
-      const view = (t: GPUTexture) => t.createView({ dimension: "2d", baseArrayLayer: v, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 });
+      const enc = d.createCommandEncoder();
+      const view = (t: GPUTexture) => t.createView({ baseMipLevel: 0, mipLevelCount: 1 });
       const pass = enc.beginRenderPass({
         colorAttachments: [
-          { view: view(A.impA), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] },
-          { view: view(A.impN), loadOp: "clear", storeOp: "store", clearValue: [0.5, 0.5, 1, 0] },
+          { view: view(stA), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] },
+          { view: view(stN), loadOp: "clear", storeOp: "store", clearValue: [0.5, 0.5, 1, 0] },
         ],
         depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
       });
@@ -268,11 +277,13 @@ export class Trees implements Drawable {
         pass.drawIndexed(mesh.count, 1, mesh.firstIndex, mesh.baseVertex);
       }
       pass.end();
+      d.queue.submit([enc.finish()]);
+      generateMips(d, stA);
+      generateMips(d, stN);
+      bc.encode(stA, A.impA, v);
+      bc.encode(stN, A.impN, v);
     }
-    d.queue.submit([enc.finish()]);
-    generateMips(d, A.impA);
-    generateMips(d, A.impN);
-    depth.destroy();
+    void d.queue.onSubmittedWorkDone().then(() => { stA.destroy(); stN.destroy(); depth.destroy(); });
   }
 
   setLodGain(g: [number, number, number]) {
@@ -352,8 +363,29 @@ export class Trees implements Drawable {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2.5 },
     });
+    /** look-dev: the main mesh pipeline from an edited shader, to time one term (sim.ablate) */
+    this.variantPipe = (edit, mesh = true) => {
+      const m = shader(d, edit(SCENE_PRELUDE + treesWGSL), "trees.wgsl");
+      return d.createRenderPipeline({ layout, vertex: { module: m, entryPoint: mesh ? "vsMesh" : "vsImp", buffers: mesh ? meshVB : [] },
+        fragment: { module: m, entryPoint: mesh ? "fsMesh" : "fsImp", targets: [{ format: HDR_FORMAT }] },
+        primitive: { topology: "triangle-list", cullMode: "none" },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+        multisample: { count: MSAA, alphaToCoverageEnabled: true } });
+    };
     this.pipes.mesh = main("vsMesh", "fsMesh", meshVB);
     this.pipes.imp = main("vsImp", "fsImp", []);
+    const zp = (vs: string, fs: string, buffers: GPUVertexBufferLayout[], z: boolean) => d.createRenderPipeline({
+      layout, label: `${fs} ${z ? "coverage" : "colour"}`,
+      vertex: { module: mod, entryPoint: vs, buffers },
+      fragment: { module: mod, entryPoint: fs, targets: [{ format: HDR_FORMAT, writeMask: z ? 0 : GPUColorWrite.ALL }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: z, depthCompare: z ? "greater" : "equal" },
+      multisample: { count: MSAA, alphaToCoverageEnabled: z },
+    });
+    this.pipes.meshZ = zp("vsMesh", "fsMeshZ", meshVB, true);
+    this.pipes.meshC = zp("vsMesh", "fsMesh", meshVB, false);
+    this.pipes.impZ = zp("vsImp", "fsImpZ", [], true);
+    this.pipes.impC = zp("vsImp", "fsImp", [], false);
     this.pipes.meshShadow = shadowP("vsMesh", "fsMeshShadow", meshVB);
     this.pipes.impShadow = shadowP("vsImp", "fsImpShadow", []);
   }
@@ -430,18 +462,30 @@ export class Trees implements Drawable {
     pass.setBindGroup(0, g);
     pass.setVertexBuffer(0, this.assets.vb);
     pass.setIndexBuffer(this.assets.ib, "uint32");
-    pass.setPipeline(shadow ? this.pipes.meshShadow : this.pipes.mesh);
-    pass.setBindGroup(1, this.meshGroup);
-    for (let k = 0; k < 2 * this.nv; k++) {
-      const q = p * this.nDraw + k;
+    const meshes = (pipe: GPURenderPipeline) => {
+      pass.setPipeline(pipe);
+      pass.setBindGroup(1, this.meshGroup);
+      for (let k = 0; k < 2 * this.nv; k++) {
+        const q = p * this.nDraw + k;
+        pass.setBindGroup(2, this.drawGroup, [q * SLOT]);
+        pass.drawIndexedIndirect(this.argsBuf, q * 20);
+      }
+    };
+    // every variant's impostors in one draw (the shader reads the variant per instance)
+    const imps = (pipe: GPURenderPipeline) => {
+      const q = p * this.nDraw + 2 * this.nv;
+      pass.setPipeline(pipe);
+      pass.setBindGroup(1, this.impGroup);
       pass.setBindGroup(2, this.drawGroup, [q * SLOT]);
       pass.drawIndexedIndirect(this.argsBuf, q * 20);
-    }
-    // every variant's impostors in one draw (the shader reads the variant per instance)
-    const q = p * this.nDraw + 2 * this.nv;
-    pass.setPipeline(shadow ? this.pipes.impShadow : this.pipes.imp);
-    pass.setBindGroup(1, this.impGroup);
-    pass.setBindGroup(2, this.drawGroup, [q * SLOT]);
-    pass.drawIndexedIndirect(this.argsBuf, q * 20);
+    };
+    if (shadow) { meshes(this.pipes.meshShadow); imps(this.pipes.impShadow); return; }
+    const z = this.zFirst;
+    if (z & 1) meshes(this.pipes.meshZ);
+    if (z & 2) imps(this.pipes.impZ);
+    meshes(z & 1 ? this.pipes.meshC : this.pipes.mesh);
+    imps(z & 2 ? this.pipes.impC : this.pipes.imp);
   }
+  /** coverage before colour: 1 meshes, 2 impostors (trees.wgsl fsMeshZ) */
+  zFirst = 0;
 }
