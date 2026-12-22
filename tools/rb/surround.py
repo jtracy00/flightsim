@@ -193,7 +193,9 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
     path = d / f"colour_{ring}.raw"
     meta_path = path.with_suffix(".json")
     if meta_path.exists():
-        return json.loads(meta_path.read_text())
+        have = json.loads(meta_path.read_text())
+        if primary is None or have.get("primary_year") == primary:
+            return have                                    # (another year's flight around the region: fetch again)
     cx, cy = r.centre
     X0, Y1 = cx - half, cy + half
     n = int(round(2 * half / res))
@@ -202,7 +204,7 @@ def fetch_ring_pc(r, ring: str, half: float, res: float, primary: int | None, wo
     for q in sorted(cat, key=lambda q: (q["year"] != primary, -q["year"], -int(q["date"]))):
         by_cell.setdefault(q["cell"], q)
     ring_box = shapely.box(X0, Y1 - n * res, X0 + n * res, Y1)
-    quads = sorted((q for q in by_cell.values() if q["footprint"].intersects(ring_box)),
+    quads = sorted((q for q in by_cell.values() if q["footprint"].buffer(-15).intersection(ring_box).area > 1),
                    key=lambda q: (q["year"] != primary, -q["year"]))
     print(f"colour {ring} (Planetary Computer): {n} px at {res} m, {len(quads)} quads, years "
           f"{sorted({q['year'] for q in quads}, reverse=True)}", flush=True)

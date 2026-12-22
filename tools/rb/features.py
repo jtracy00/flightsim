@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .spec import ROOT, Region
 
@@ -124,6 +124,38 @@ class Mosaic:
         out = [ndi.map_coordinates(self.a[..., b].astype(np.float32), [r.ravel(), c.ravel()], order=order, mode="nearest").reshape(np.shape(r))
                for b in bands]
         return np.stack(out, -1) if band is None else out[0]
+
+    def onto(self, o: "Mosaic", bands) -> np.ndarray:
+        """These bands (0..1, their sum) on another mosaic's pixel grid, bilinear; both grids are axis-aligned, so rows
+        and columns interpolate apart (coordinate grids of the whole mosaic took 1.5 GB)."""
+        H, W = o.a.shape[:2]
+        r, _ = self.rc(np.zeros(H), o.oy - (np.arange(H) + 0.5) * o.px)
+        _, c = self.rc(o.ox + (np.arange(W) + 0.5) * o.px, np.zeros(W))
+        a = sum(self.a[..., b].astype(np.float32) for b in bands) / 255.0
+        r, c = np.clip(r, 0, a.shape[0] - 1), np.clip(c, 0, a.shape[1] - 1)
+        i, j = np.minimum(r.astype(int), a.shape[0] - 2), np.minimum(c.astype(int), a.shape[1] - 2)
+        f, g = (r - i).astype(np.float32)[:, None], (c - j).astype(np.float32)
+        a = a[:, j] * (1 - g) + a[:, j + 1] * g
+        return a[i] * (1 - f) + a[i + 1] * f
+
+
+def wide_blur(a: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian blur of a wide sigma (12+ px), on 4 x 4 block means: the same to a fraction of a level, ~20x faster
+    (these blurs were 58 % of the features stage, WORKPLAN 12.4)."""
+    from scipy import ndimage as ndi
+    H, W = a.shape
+    h, w = (H + 3) // 4, (W + 3) // 4
+    b = np.pad(a, ((0, h * 4 - H), (0, w * 4 - W)), mode="edge").reshape(h, 4, w, 4).mean((1, 3), dtype=np.float32)
+    b = ndi.gaussian_filter(b, sigma / 4)
+    # back up, bilinear (block centres sit at 4 k + 1.5)
+    def ax(n, m):
+        u = np.clip((np.arange(n) - 1.5) / 4, 0, m - 1)
+        i = np.minimum(u.astype(int), max(m - 2, 0))
+        return i, np.minimum(i + 1, m - 1), (u - i).astype(np.float32)
+    i0, i1, f = ax(H, h)
+    j0, j1, g = ax(W, w)
+    c = b[:, j0] * (1 - g) + b[:, j1] * g
+    return c[i0] * (1 - f)[:, None] + c[i1] * f[:, None]
 
 
 def lum(rgb: np.ndarray) -> np.ndarray:
@@ -326,10 +358,7 @@ def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, 
     from scipy import ndimage as ndi
     L_ = lum(cm.a.astype(np.float32))
     # asphalt at the photo's resolution (mask is 1.25 m: upsample nearest-ish by sampling)
-    rr, cc = np.mgrid[0:cm.a.shape[0], 0:cm.a.shape[1]]
-    wx = cm.ox + (cc + 0.5) * cm.px
-    wy = cm.oy - (rr + 0.5) * cm.px
-    asph = mm.sample(wx, wy, band=0, order=1) / 255.0
+    asph = mm.onto(cm, (0,))
     lot = (asph > 0.45) & ~road_corr
     lot = ndi.binary_opening(lot, iterations=2)
     if lot.sum() * cm.px ** 2 < 200:
@@ -412,8 +441,11 @@ def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, 
         v = mu2 - mu
         return float(v @ d), float(v @ nrm)
     near = [[] for _ in segs]
+    # only lines whose centres are within reach (every pair of a desert tile's 8,000 candidates took 100 s)
+    from scipy.spatial import cKDTree
+    close = [sorted(q) for q in cKDTree(np.array([q[3] for q in segs])).query_ball_point([q[3] for q in segs], 14.6)] if segs else []
     for i in range(len(segs)):
-        for j in range(len(segs)):
+        for j in close[i]:
             if i == j:
                 continue
             r_ = rel(i, j)
@@ -432,7 +464,7 @@ def stalls(cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, y0: float, 
     for i in keep:
         a, b, d, mu, ln = segs[i]
         nrm = np.array([-d[1], d[0]])
-        pos = sorted(g for j in kept if j != i for r_ in [rel(i, j)] if r_ and abs(r_[0]) <= 1.2 and 0 < r_[1] <= 14.5 for g in [r_[1]])
+        pos = sorted(g for j in close[i] if j in kept and j != i for r_ in [rel(i, j)] if r_ and abs(r_[0]) <= 1.2 and 0 < r_[1] <= 14.5 for g in [r_[1]])
         if not pos or pos[0] <= 3.3:
             continue
         g = pos[0]
@@ -462,18 +494,16 @@ def cars(cm: Mosaic, mm: Mosaic, x0: float, y0: float, x1: float, y1: float, sta
     from scipy import ndimage as ndi
     rgb = cm.a.astype(np.float32)
     L_ = lum(rgb)
-    rr, cc = np.mgrid[0:cm.a.shape[0], 0:cm.a.shape[1]]
-    pave = mm.sample(cm.ox + (cc + 0.5) * cm.px, cm.oy - (rr + 0.5) * cm.px, band=None, order=1) / 255.0
-    del rr, cc
+    pave = mm.onto(cm, (0, 1))
     # asphalt or concrete (driveways), grown 2 m: a car hides the pavement under it, so the mask is patchy there
-    paved = ndi.binary_dilation((pave[..., 0] + pave[..., 1]) > 0.45, iterations=6)
+    paved = ndi.binary_dilation(pave > 0.45, iterations=6)
     wth = L_ - ndi.grey_opening(L_, size=(11, 11))         # 3.4 m: brighter than the pavement around
     bth = ndi.grey_closing(L_, size=(11, 11)) - L_          # darker (dark cars, shadows)
     sat = rgb.max(-1) - rgb.min(-1)
-    sat_x = sat - ndi.median_filter(sat, size=(9, 9))
+    sat_x = sat - np.asarray(Image.fromarray(sat.astype(np.uint8)).filter(ImageFilter.MedianFilter(9)), np.float32)
     # brightness above the pavement's own level (a top-hat alone misses clusters of vehicles wider than it)
     pave_w = (paved & ~ndi.binary_dilation((wth > 28) | (bth > 24) | (sat_x > 28), iterations=3)).astype(np.float32)
-    bg = ndi.gaussian_filter(L_ * pave_w, 15) / np.maximum(ndi.gaussian_filter(pave_w, 15), 1e-3)
+    bg = wide_blur(L_ * pave_w, 15) / np.maximum(wide_blur(pave_w, 15), 1e-3)
     body = paved & ((wth > 28) | (L_ - bg > 34) | (sat_x > 28))
     body = ndi.binary_opening(ndi.binary_closing(body, iterations=1), iterations=1)
     dark = paved & (bth > 24)
@@ -496,7 +526,7 @@ def cars(cm: Mosaic, mm: Mosaic, x0: float, y0: float, x1: float, y1: float, sta
     def ok(ln, wd, fill):
         return CAR_MIN_LEN - 0.4 <= ln <= CAR_MAX_LEN and 1.2 <= wd <= 3.8 and ln / wd >= 1.5 and fill > 0.55
 
-    pv = (pave[..., 0] + pave[..., 1]) > 0.45
+    pv = pave > 0.45
 
     def add(mu, d, ln, wd, col, m, sl):
         # pavement around it (a sidewalk strip or a roof edge has grass or roof around)
@@ -562,10 +592,10 @@ def cars(cm: Mosaic, mm: Mosaic, x0: float, y0: float, x1: float, y1: float, sta
     w = (pave_w > 0) & ~ndi.binary_dilation(body | dark, iterations=2)
     w = w.astype(np.float32)
     fillc = np.zeros_like(rgb)
-    d1, d2 = ndi.gaussian_filter(w, 16), ndi.gaussian_filter(w, 40)
+    d1, d2 = wide_blur(w, 16), wide_blur(w, 40)
     for c in range(3):
-        f1 = ndi.gaussian_filter(rgb[..., c] * w, 16) / np.maximum(d1, 1e-4)
-        f2 = ndi.gaussian_filter(rgb[..., c] * w, 40) / np.maximum(d2, 1e-4)
+        f1 = wide_blur(rgb[..., c] * w, 16) / np.maximum(d1, 1e-4)
+        f2 = wide_blur(rgb[..., c] * w, 40) / np.maximum(d2, 1e-4)
         t = np.clip(d1 / 0.15, 0, 1)
         fillc[..., c] = f1 * t + f2 * (1 - t)
     fillc = np.where((np.maximum(d1, d2) < 1e-3)[..., None], rgb, fillc)
@@ -823,7 +853,7 @@ def bake(r: Region) -> dict:
     def roads_of(k):
         p = rd / f"{k}.json"
         return json.loads(p.read_text())["r"] if p.exists() else []
-    with ProcessPoolExecutor(int(os.environ.get("FEATURES_JOBS", "5"))) as ex:
+    with ProcessPoolExecutor(int(os.environ.get("FEATURES_JOBS", "2"))) as ex:
         for ph in range(4):
             batch = [(i, j) for i, j in tiles if (i % 2) + 2 * (j % 2) == ph]
             for k, res, ed in ex.map(_job, [(r.slug, i, j, roads_of(f"{i}_{j}"), book) for i, j in batch]):

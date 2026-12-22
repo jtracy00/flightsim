@@ -97,13 +97,13 @@ def naip(r: Region) -> dict:
         sizes = list(ex.map(lambda x: net.size_of(net.pc_sign(x["href"])), chosen))
     for x, s in zip(chosen, sizes):
         x["bytes"] = s
-    # level from the resolution covering most of the region (a stray older 0.6 m cell is upsampled)
+    # 0.3 m level wherever any of the region was flown at 0.3 m (the bake decides block by block)
     area = {}
     for x in chosen:
         area[x["gsd"]] = area.get(x["gsd"], 0) + x["geom"].intersection(box).area
     gsd = max(area, key=area.get) if area else None
     return {"years": years, "cover": round(have.area / box.area, 4),
-            "gsd_m": gsd, "finest_level": 13 if gsd and gsd <= 0.35 else 12,
+            "gsd_m": gsd, "finest_level": 13 if any(g <= 0.35 for g in area) else 12,
             "dates": sorted({x["date"] for x in chosen}),
             "quads": [{k: v for k, v in x.items() if k != "geom"} | {"bounds": list(x["geom"].bounds)} for x in chosen],
             "bytes": sum(sizes)}

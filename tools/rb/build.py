@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -86,7 +87,15 @@ def st_fetch_elevation(r: Region) -> dict:
     return out
 
 
+_SEL_LOCK = threading.Lock()
+
+
 def imagery_selection(r: Region) -> dict:
+    with _SEL_LOCK:                                # two stages may ask at once
+        return _imagery_selection(r)
+
+
+def _imagery_selection(r: Region) -> dict:
     p = discover.builds_dir(r.slug) / "imagery_selection.json"
     if p.exists():
         import shapely
@@ -108,14 +117,15 @@ def st_fetch_imagery(r: Region) -> dict:
 
 def _colour_ring(r: Region, ring: str, half: float, res: float) -> dict:
     if res <= 10:                              # the ring next to the region: the region's own flights (2.11)
-        sel_p = discover.builds_dir(r.slug) / "imagery_selection.json"
-        primary = json.loads(sel_p.read_text()).get("primary") if sel_p.exists() else None
+        # chosen here if the photo stage hasn't yet: they run side by side, and reading the file it had not written
+        # left new regions (luke_dev) with other years' photos around them
+        primary = imagery_selection(r).get("primary")
         try:
             return surround.fetch_ring_pc(r, ring, half, res, primary)
         except Exception as e:  # noqa: BLE001
             print(f"colour {ring}: Planetary Computer failed ({e}); USGS service instead", flush=True)
-            for f in (surround.cache_dir(r.slug) / f"colour_{ring}.raw",):
-                f.unlink(missing_ok=True)
+            for x in (".raw", ".json", ".done.json"):       # an earlier ring's records too, or the fallback trusts them
+                (surround.cache_dir(r.slug) / f"colour_{ring}{x}").unlink(missing_ok=True)
     return surround.fetch_ring(r.slug, r.epsg, r.centre, "colour", ring, half, res, workers=6)
 
 
@@ -315,7 +325,7 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
     s10 = json.loads((surround.cache_dir(r.slug) / "colour_s10.json").read_text())
     s10["path"] = str(surround.cache_dir(r.slug) / "colour_s10.raw")
     state = {"epsg": r.epsg, "names": [q["name"] for q in sel["quads"]], "footprints": [list(q["footprint"].exterior.coords) for q in sel["quads"]],
-             "gains": an["gains"], "tone_lut": an.get("tone_lut"), "finest": sel["finest_level"], "centroids": an["centroids"], "centre": r.centre, "half": r.half, "blend_m": elevation.BLEND_M,
+             "gains": an["gains"], "tone_lut": an.get("tone_lut"), "gsds": [q["gsd"] for q in sel["quads"]], "centroids": an["centroids"], "centre": r.centre, "half": r.half, "blend_m": elevation.BLEND_M,
              "haze": hz, "s10": s10, "out": str(reg.region_dir(r.slug)),
              "dem": {**json.loads((surround.cache_dir(r.slug) / "height_region.json").read_text()),
                      "path": str(surround.cache_dir(r.slug) / "height_region.raw")}}
@@ -438,8 +448,8 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_surroundings": ["webtiles.py", "rb/surround.py"],
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
-        "buildings": ["buildings_tiles.py", "bldg.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py"]}
+        "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py"], "forest_type": ["rb/forest_type.py"],
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],

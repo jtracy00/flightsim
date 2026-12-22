@@ -62,7 +62,7 @@ def catalog(r: Region, margin: float = 200.0) -> list[dict]:
     out = []
     for f in feats:
         p = f["properties"]
-        m = re.search(r"m_(\d{7})_(ne|nw|se|sw)", f["id"])
+        m = re.search(r"m_(\d{7})_(ne|nw|se|sw)", f["id"].lower())      # 2025: "az_m_3311229_SW_12_060_20250609"
         dm = re.search(r"_(\d{8})(?:_|$)", f["id"])
         out.append({"oid": f["id"], "name": f["id"], "year": int(p.get("naip:year") or p["datetime"][:4]),
                     "gsd": float(p.get("gsd", 1.0)), "state": p.get("naip:state", ""),
@@ -71,9 +71,17 @@ def catalog(r: Region, margin: float = 200.0) -> list[dict]:
     return out
 
 
+def gsd_class(gsd: float) -> int:
+    """0: 0.3 m, 1: 0.5-0.6 m, 2: 1 m. Within a class the label says little (NY's "0.5 m" of 2015 is no sharper
+    than its 0.6 m of 2024), so the newer flight wins there."""
+    return 0 if gsd <= 0.35 else 1 if gsd <= 0.65 else 2
+
+
 def choose(r: Region, cat: list[dict]) -> dict:
-    """Primary year: among the years covering (nearly) as much of the square as any year, the finest resolution,
-    then the newest. Each quad cell then takes the primary year's quad, else the finest/closest-year one."""
+    """Primary year: among the years covering (nearly) as much of the square as any year, the finest class, then the
+    newest. Each quad cell takes the finest class there is of it (0.3 m wherever anyone flew it: user rule), of those
+    the primary year's flight, else the newest. nyc had 2015 imagery at 0.5-1 m until 2026-12-22, though half of it was
+    flown at 0.3 m in 2023 and the rest at 0.6 m in 2024: the year was picked for the whole square, by the label."""
     import shapely
     box = shapely.box(*r.box_utm())
     years: dict[int, list] = {}
@@ -86,11 +94,11 @@ def choose(r: Region, cat: list[dict]) -> dict:
     if not info:
         return {"years": [], "quads": [], "cover": 0.0, "gsd_m": None, "primary": None}
     best_cover = max(i["cover"] for i in info)
-    # finest, then newest, among years covering at least 90% of the best cover: older years often have extra
-    # offshore quads (pax: 2023 0.3 m 86.1% vs 2018 88.4%), and cells the primary year lacks are filled from others
-    primary = min((i for i in info if i["cover"] >= 0.9 * best_cover), key=lambda i: (i["gsd"], -i["year"]))["year"]
+    # years covering at least 90% of the best cover: older years often have extra offshore quads (pax: 2023 0.3 m
+    # 86.1% vs 2018 88.4%), and cells the primary year lacks are filled from others
+    primary = min((i for i in info if i["cover"] >= 0.9 * best_cover), key=lambda i: (gsd_class(i["gsd"]), -i["year"]))["year"]
     by_cell: dict[str, dict] = {}
-    for q in sorted(cat, key=lambda q: (q["year"] != primary, q["gsd"], abs(q["year"] - primary), -int(q["date"]))):
+    for q in sorted(cat, key=lambda q: (gsd_class(q["gsd"]), q["year"] != primary, -int(q["date"]))):
         by_cell.setdefault(q["cell"], q)
     quads = [q for q in by_cell.values() if q["footprint"].intersects(box)]
     have = shapely.union_all([q["footprint"] for q in quads]).intersection(box).area / box.area if quads else 0.0
@@ -100,7 +108,7 @@ def choose(r: Region, cat: list[dict]) -> dict:
     gsd = max(area, key=area.get)
     return {"years": sorted(({**i, "cover": round(i["cover"], 4)} for i in info), key=lambda i: -i["year"]),
             "primary": primary, "quads": sorted(quads, key=lambda q: q["name"]), "cover": round(have, 4), "gsd_m": gsd,
-            "finest_level": 13 if gsd <= 0.35 else 12, "dates": sorted({q["date"] for q in quads})}
+            "finest_level": 13 if any(gsd_class(g) == 0 for g in area) else 12, "dates": sorted({q["date"] for q in quads})}
 
 
 # ------------------------------------------------------------------ chunk grid
@@ -565,6 +573,9 @@ def _bake_block(job):
     Y1 = cyw + y1w + M * RGB_RES
     blk = shapely.box(X0, Y1 - n * RGB_RES, X0 + n * RGB_RES, Y1)
     present = [qi for qi, g in enumerate(_W["inner"]) if g.intersects(blk)]
+    # 0.3 m tiles only where a 0.3 m flight reaches the block itself (elsewhere they would be a blown-up 0.6 m)
+    own = blk.buffer(-M * RGB_RES)
+    finest = 13 if any(gsd_class(_W["gsds"][qi]) == 0 and _W["inner"][qi].intersection(own).area > 1 for qi in present) else 12
     acc = np.zeros((n, n, 4), np.float32)
     wsum = np.zeros((n, n), np.float32)
     if present:
@@ -621,7 +632,7 @@ def _bake_block(job):
         ntile = 2 ** (L - BLOCK_L)
         if L == 11:                                       # raw RGBN at 1.25 m for the building detector (NDVI)
             px11 = np.ascontiguousarray(a[m:m + 256 * ntile, m:m + 256 * ntile])
-        if L > _W.get("finest", 13):                       # coarser imagery: no tiles finer than its GSD
+        if L > finest:                       # coarser imagery: no tiles finer than its GSD
             f = a.astype(np.uint16)
             a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
             allowed = (allowed[0::2, 0::2] + allowed[1::2, 0::2] + allowed[0::2, 1::2] + allowed[1::2, 1::2]) / 4
