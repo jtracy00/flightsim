@@ -843,7 +843,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       const i = document.createElement("input");
       Object.assign(i, { type: "range", min, max, step, value: String(get()) });
       i.style.flex = "1";
-      const v = document.createElement("span"); v.style.width = "40px"; v.style.textAlign = "right";
+      const v = document.createElement("span"); v.style.width = "46px"; v.style.whiteSpace = "nowrap"; v.style.textAlign = "right";
       v.textContent = show(get());
       i.oninput = () => { set(Number(i.value)); v.textContent = show(Number(i.value)); };
       // keep the arrow keys for flying: let go of the slider once it is set

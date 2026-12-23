@@ -39,11 +39,13 @@ against photos like the trees.
 15. The photo's own shadows taken out (paused 2026-12-23)
 16. Weather, sky and light (built 2026-12-23)
 17. Night: ground lights (built)
-18. Seasons (planned)
+18. Seasons (built 2026-12-23)
 
 ---
 
 ## Open threads (read this first in a new session)
+
+- **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (bare trees +30 %), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
 **Where we are (2026-12-23)**
@@ -2494,8 +2496,26 @@ left is spread over lamplight on every surface, water reflections and the light 
 - The sky is still lighter than in the photos. The edge of nyc's road data can still be made out from high up.
 - Not looked at by night: boulder, luke_dev.
 
-## Phase 18: Seasons (planned)
-- **Do**: sun path by date; leaf-off broadleaf trees; autumn colour by species; dormant and green grass and crops; snow lying on ground, roofs
-  and trees; ice on small water. Takes over the leaf-off part of 7.2 and the snow line of 6B.4.
-- One region, recoloured and re-dressed while flying, not a build per season: the storage goal allows only one photo set.
-- **Done when**: matched sheets against public-domain photos for winter, spring and autumn in pax and boulder.
+## Phase 18: Seasons (built 2026-12-23)
+One region, recoloured and re-dressed while flying. With no date the sim is as before (checked: forest_150m pixel for pixel the same as
+the committed picture; region_1500m the same from the old and the new code).
+
+- **Use**: `?date=MM-DD&time=15.5&snow=0-1` (standard time), or the date, hour and snow sliders. Picking the weather "snow" with no date
+  set lays snow and takes it away again after. Shots may carry `date`, `time_h`, `snow`.
+- **Ground**: build stage `season` (tools/rb/season.py) measures how the place itself changes from Landsat (USGS, public domain):
+  five maps (winter, buds, fresh leaf, turning, peak) at 40 m, as a ratio to the summer photo, about 1 MB per region. Built for pax, boulder, nyc;
+  a region without one uses pax's mean change. 20 s to 2 min, no tile is rebuilt:
+  `tools/.venv/bin/python -I tools/region.py build <slug> --stages season`.
+- **Trees**: each has its own days by species and by chance; colour by species (oak russet, tulip poplar gold, maple red to orange, aspen and
+  cottonwood gold in the dry west); leaves fall card by card on to bare-twig textures (tools/blender/trees `bare`), near and far. Days by
+  latitude and height: pax peaks 3 Nov and greens 20 Apr, boulder 10 Oct and 14 May.
+- **Snow**: on ground, roofs, roads (ploughed, streaks and banks left), and a little on trees; patchy when thin, gone first from south slopes; closed
+  woods stay dark from above, as on the satellite; a snow line by date and latitude; snow throws light back into the shade; the exposure
+  opens so it comes out white. Ice on creeks, ponds and lakes, from the banks out.
+- **Matched to**: reference/seasons (22 pictures with a ledger: Landsat by season, Shenandoah, Colorado, Camp David);
+  sheet renders/season_photo_vs_sim.jpg by tools/season_compare.py. Autumn woods red/green 1.96 against 2.32 in the photo, blue/green 0.20 against 0.20.
+  Boulder under snow 61 % white against 68 %; pax 11 % against 15 %. From 25 km the sim is bluer than the satellite pictures: those have the
+  air's own light taken out, the sim's do not.
+- **Cost** (boulder suburb, 1920x1200, this Mac): summer 39 ms, autumn 42, bare trees 52, snow 56. One sees through bare trees, so more is drawn.
+- **Not done**: no eye-level spring photo was found, spring is held to the satellite only; cars and masts carry no snow; the season maps of the dev
+  areas are not built; crops change with the satellite's mean, not field by field through ploughing and harvest.
