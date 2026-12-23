@@ -44,6 +44,8 @@ export interface Settings {
   renderScale: number;
   /** share of the sky under cumulus, 0-1 (0 or absent: no clouds) */
   clouds?: number;
+  /** ground elevation the cloud layer stands over, m (cumulus forms ~1300 m over the ground, a mile up in Denver too) */
+  cloudGround?: number;
   /** fixed drawing-buffer size in pixels (repeatable captures); default: the canvas's CSS size x renderScale */
   size?: [number, number];
 }
@@ -334,7 +336,7 @@ export class Renderer {
       sunDir: s.sunDir, exposure: s.exposure, camFwd: cam.forward, isShadow: false, camRight: cam.right,
       tanHalfFovY: Math.tan(cam.fovY / 2), camUp: cam.up, aspect: cam.aspect, viewport: [w, h],
       apMaxKm: 150, haze: s.haze, cascadeSplits: [...splits, 0],
-      cascadeTexel: [...texel, 0], treeLod: [0.05, 0.012, 0.0006, 0],
+      cascadeTexel: [...texel, s.cloudGround ?? 0], treeLod: [0.05, 0.012, 0.0006, 0],
     };
     if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
     const cover = base.cascadeSplits[3] = s.clouds ?? 0;

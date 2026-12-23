@@ -11,6 +11,6 @@ struct Frame {
   camUp: vec3f, aspect: f32,
   viewport: vec2f, apMaxKm: f32, haze: f32,
   cascadeSplits: vec4f,             // view distances (m) where cascades 0,1,2 end
-  cascadeTexel: vec4f,              // world size of a shadow texel per cascade (m)
+  cascadeTexel: vec4f,              // world size of a shadow texel per cascade (m); w: the ground the clouds stand over (m)
   treeLod: vec4f,                   // screen-size thresholds: mesh LOD0, mesh LOD1, cull; w = impostor fade
 };

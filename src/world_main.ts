@@ -652,7 +652,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       return done;
     }
     const list = names ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
-    const restore = fixConditions();
+    const sky = settings.clouds, restore = fixConditions();
+    settings.clouds = sky;                           // the gallery shows the sky as flown
     try {
       for (const n of list) {
         const { base, sunset, file } = split(n);
@@ -827,6 +828,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     cam.setHorizontalFov(hfov);
     const gz = groundAt(cam.pos[0], cam.pos[1]);
     const c0 = performance.now();
+    settings.cloudGround = Math.max(0, Math.round(world.heightAt(0, 0) / 50) * 50);
     renderer.render(cam, settings, gz, dt);
     drawn++;
     cpuMs.push(performance.now() - c0);

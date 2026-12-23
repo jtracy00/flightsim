@@ -20,8 +20,9 @@ struct Prev { vp: mat4x4f, cam: vec3f, frame: f32, keep: f32 };            // la
 @group(0) @binding(15) var histD: texture_2d<f32>;
 @group(0) @binding(12) var outN: texture_storage_3d<rgba8unorm, write>;
 
-const BASE = 1300.0;            // m; render_common.wgsl CLOUD_* must match
-const TOP = 2250.0;
+// 1300-2250 m over the region's ground (render_common.wgsl cloudShade must match)
+fn cBase() -> f32 { return F.cascadeTexel.w + 1300.0; }
+fn cTop() -> f32 { return F.cascadeTexel.w + 2250.0; }
 const PER = 24576.0;
 const DRIFT = vec2f(6.4, 4.8);
 const EXT = 0.055;              // extinction of the densest cloud, 1/m
@@ -70,9 +71,9 @@ fn perlin(p: vec3f, f: i32) -> f32 {
 
 // ---------------------------------------------------------------- density
 fn dens(p: vec3f, fine: bool) -> f32 {
-  let h = (p.z - BASE) / (TOP - BASE);
+  let h = (p.z - cBase()) / (cTop() - cBase());
   if (h <= 0.0 || h >= 1.0) { return 0.0; }
-  let q = vec3f(p.xy - DRIFT * F.time, p.z);
+  let q = vec3f(p.xy - DRIFT * F.time, p.z - F.cascadeTexel.w);
   // where clouds stand: streets and clusters of several kilometres
   let w = textureSampleLevel(noiseT, rep, vec3f(q.xy / PER, 0.31), 0.0).g * 0.6 + textureSampleLevel(noiseT, rep, vec3f(q.yx / (PER / 3.0), 0.77), 0.0).b * 0.4;
   let cover = F.cascadeSplits.w;
@@ -109,7 +110,7 @@ fn hg(c: f32, g: f32) -> f32 { let k = 1.0 + g * g - 2.0 * g * c; return (1.0 - 
   let pd = F.invViewProj * vec4f(ndc, 0.5, 1.0);
   let dir = normalize(pd.xyz / pd.w);
   let dz = select(dir.z, select(-1e-4, 1e-4, dir.z >= 0.0), abs(dir.z) < 1e-4);
-  let ta = (BASE - F.camPos.z) / dz; let tb = (TOP - F.camPos.z) / dz;
+  let ta = (cBase() - F.camPos.z) / dz; let tb = (cTop() - F.camPos.z) / dz;
   let t0 = max(min(ta, tb), 0.0);
   let t1 = min(max(ta, tb), min(far, 75000.0));
   if (t1 <= t0) { textureStore(outC, id.xy, vec4f(0.0, 0.0, 0.0, 1.0)); return; }
@@ -133,7 +134,7 @@ fn hg(c: f32, g: f32) -> f32 { let k = 1.0 + g * g - 2.0 * g * c; return (1.0 - 
     var tau = 0.0; var ls = 35.0; var lp = 0.0;
     for (var k = 0; k < 5; k++) { lp += ls; tau += dens(p + S * lp, k < 2) * ls; ls *= 1.7; }
     tau *= EXT;
-    let h = saturate((p.z - BASE) / (TOP - BASE));
+    let h = saturate((p.z - cBase()) / (cTop() - cBase()));
     let sun = ph.x * exp(-tau) + 0.55 * ph.y * exp(-tau * 0.35) + 0.42 * ph.z * exp(-tau * 0.12);
     let amb = atmo.skyAmbient.rgb / PI * mix(0.45, 1.0, sqrt(h)) + atmo.groundAmbient.rgb / PI * 0.45 * (1.0 - h);
     let a = 1.0 - exp(-d * EXT * st);
@@ -169,10 +170,10 @@ fn hg(c: f32, g: f32) -> f32 { let k = 1.0 + g * g - 2.0 * g * c; return (1.0 - 
   let n = f32(textureDimensions(outS).x);
   let xy = (vec2f(id.xy) + 0.5) / n * PER + DRIFT * F.time;
   let S = F.sunDir;
-  let len = (TOP - BASE) / max(S.z, 0.1);
+  let len = (cTop() - cBase()) / max(S.z, 0.1);
   var tau = 0.0;
   for (var k = 0; k < 20; k++) {
-    tau += dens(vec3f(xy, BASE) + vec3f(S.xy, max(S.z, 0.1)) * (len * (f32(k) + 0.5) / 20.0), false) * len / 20.0;
+    tau += dens(vec3f(xy, cBase()) + vec3f(S.xy, max(S.z, 0.1)) * (len * (f32(k) + 0.5) / 20.0), false) * len / 20.0;
   }
   textureStore(outS, id.xy, vec4f(0.16 + 0.84 * exp(-tau * EXT * 0.22), 0.0, 0.0, 1.0));
 }
