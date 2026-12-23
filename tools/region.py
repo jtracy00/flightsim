@@ -391,7 +391,7 @@ def seal_assets() -> dict:
         hashes = list(ex.map(lambda f: sha256(ASSETS / f), files))
     out = {"version": ASSETS_VERSION, "sealed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tools_rev": git_rev(),
            "sets": {"trees": "tools/make_trees.py (procedural, no outside data)",
-                    "ground": "tools/ground_textures.py from ambientCG Asphalt031, Concrete034, Grass004, Ground078, Ground037 (CC0)"},
+                    "ground": "tools/ground_textures.py from Poly Haven asphalt_04, grass_ground, forest_leaves_03, dry_ground_rocks, withered_grass, gravelly_sand, gravel_ground_01 and ambientCG Concrete034 (CC0)"},
            "files": dict(zip(files, hashes))}
     (ASSETS / "assets.json").write_text(json.dumps(out, indent=1))
     print(f"assets v{ASSETS_VERSION}: {len(files)} files, {sum((ASSETS / f).stat().st_size for f in files) / 1e6:.1f} MB")

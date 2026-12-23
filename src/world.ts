@@ -204,9 +204,11 @@ export class World {
   private nQuad = 0;
   private ranges: number[] = [];
   private params!: GPUBuffer;
+  private pvTex!: GPUTexture;
+  private wnTex!: GPUTexture;
   /** close-range detail + runways (binding 6) */
   private gParams!: GPUBuffer;
-  private gU = new Float32Array(4 * 5 + 4 + 16 * 16 + 16);
+  private gU = new Float32Array(4 * 8 + 4 + 16 * 16 + 20);
   /** WORKPLAN 6.1/6.6: road paint, stall lines and stream ribbons near the camera; water type raster */
   private sea!: Ocean;
   lines!: GroundLines;
@@ -242,7 +244,7 @@ export class World {
     this.device.queue.writeBuffer(this.params, 24 * 4, m);
   }
   /** detail texture strength (0 off, 1 full) and runway paint gain */
-  setDetail(k: number, paint = this.gU[22]) { this.gU[21] = k; this.gU[22] = paint; }
+  setDetail(k: number, paint = this.gU[34]) { this.gU[33] = k; this.gU[34] = paint; }
   /** 0 shaded, 1 raw colour, 2 water mask */
   setDebug(mode: number) { this.dbg[0] = mode; this.device.queue.writeBuffer(this.params, 16, this.dbg); }
   private dbg = new Float32Array([0, 0, 1, 1]);   // mode, holes, albedo gain, canopy relief strength
@@ -359,7 +361,15 @@ export class World {
       generateMips(d, gCol, false, k);
       generateMips(d, gNrm, false, k);
     }));
-    this.gU[21] = 1; this.gU[22] = 1;
+    this.gU[33] = 1; this.gU[34] = 1;
+    // relief between the scans and the photo: grass tussocks, clods, stones (heights, slopes)
+    const gRel = d.createTexture({ size: [GN, GN, 2], format: "rgba8unorm", mipLevelCount: GM, label: "ground relief",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    await Promise.all([0, 1].map(async (k) => {
+      const bmp = await createImageBitmap(await (await fetch(`/assets/ground/relief_${k}.png`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      d.queue.copyExternalImageToTexture({ source: bmp }, { texture: gRel, origin: [0, 0, k] }, [GN, GN]);
+      generateMips(d, gRel, false, k);
+    }));
     this.gParams = d.createBuffer({ size: this.gU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: "ground params" });
     // water type, flow and shore distance (tools/rb/water.py): one RGBA8 raster over the region square
     const wi = (this.meta as unknown as { water_info?: { file: string; half_m: number; px_m: number } }).water_info;
@@ -368,7 +378,7 @@ export class World {
       const bmp = await createImageBitmap(await (await fetch(`${this.base}/${wi.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       wiTex = d.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "water info" });
       d.queue.copyExternalImageToTexture({ source: bmp }, { texture: wiTex }, [bmp.width, bmp.height]);
-      this.gU.set([wi.half_m, wi.px_m, bmp.width, 1], 280);
+      this.gU.set([wi.half_m, wi.px_m, bmp.width, 1], 304);
       bmp.close();
       const nf = (wi as { nhd_file?: string }).nhd_file;
       if (nf && this.meta.files_extra?.includes(nf)) {
@@ -388,7 +398,7 @@ export class World {
       const bmp = await createImageBitmap(await (await fetch(`${this.base}/${fi.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       fiTex = d.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "fields" });
       d.queue.copyExternalImageToTexture({ source: bmp }, { texture: fiTex }, [bmp.width, bmp.height]);
-      this.gU.set([fi.half_m, fi.px_m, bmp.width, 1], 288);
+      this.gU.set([fi.half_m, fi.px_m, bmp.width, 1], 300);
       bmp.close();
     } else fiTex = d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "fields (none)" });
     // forest floor colour per 10 m (tools/rb/floor.py, WORKPLAN 6B.0)
@@ -401,6 +411,17 @@ export class World {
       this.gU.set([flr.half_m, flr.px_m, bmp.width, 1], 292);
       bmp.close();
     } else flTex = d.createTexture({ size: [1, 1], format: "rgba8unorm-srgb", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "floor (none)" });
+    // where pavement is plausible (tools/rb/paved.py, WORKPLAN 14.3)
+    const pvd = (this.meta as unknown as { paved?: { file: string; half_m: number; px_m: number } }).paved;
+    let pvTex: GPUTexture;
+    if (pvd && this.meta.files_extra?.includes(pvd.file)) {
+      const bmp = await createImageBitmap(await (await fetch(`${this.base}/${pvd.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      pvTex = d.createTexture({ size: [bmp.width, bmp.height], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "paved" });
+      d.queue.copyExternalImageToTexture({ source: bmp }, { texture: pvTex }, [bmp.width, bmp.height]);
+      this.gU.set([pvd.half_m, pvd.px_m, bmp.width, 1], 308);
+      bmp.close();
+    } else pvTex = d.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "paved (none)" });
+    this.pvTex = pvTex; this.wnTex = wnTex;
     this.lines = new GroundLines(d, this.files, this.meta);
     this.runways = this.meta.files_extra?.includes("airfield.json")
       ? await fetch(`${this.base}/airfield.json`).then((r) => r.json()).then((j) => j.runways)
@@ -428,6 +449,8 @@ export class World {
         { binding: 16, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 17, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
         { binding: 18, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
+        { binding: 19, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
+        { binding: 20, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
     const wrap = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -452,6 +475,8 @@ export class World {
         { binding: 16, resource: flTex.createView() },
         { binding: 17, resource: this.nTex.createView({ dimension: "2d-array" }) },
         { binding: 18, resource: this.sea.tex.createView({ dimension: "2d-array" }) },
+        { binding: 19, resource: gRel.createView({ dimension: "2d-array" }) },
+        { binding: 20, resource: pvTex.createView() },
       ],
     });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout1] });
@@ -708,6 +733,28 @@ export class World {
     return 0;
   }
 
+  /** What the grass reads (src/grass.ts): the page arrays, and for the n x n finest photo tiles around a point the
+   *  resident pages that cover them. Per tile 8 floats: colour page layer (-1 none), texel x of the tile's SW corner,
+   *  texel y, texels per metre (negative without material weights); height page layer, column, row, samples per metre. */
+  get pageArrays() { return { h: this.hTex, c: this.cTex, m: this.mTex, ground: this.gParams, paved: this.pvTex, water: this.wnTex, scale: this.meta.height_scale, offset: this.meta.height_offset }; }
+  nearTiles(x: number, y: number, n: number, out: Float32Array): { x0: number; y0: number; size: number } {
+    const S = this.tileSize(CMAX), H = this.meta.root / 2, [ci, cj] = this.tileOf(CMAX, x, y), r = n >> 1;
+    for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+      const x0 = -H + (ci - r + a) * S, y0 = -H + (cj - r + b) * S, o = (b * n + a) * 8;
+      out[o] = out[o + 4] = -1;
+      for (const [cache, top, at, apron] of [[this.c, CMAX, 0, 1], [this.h, LMAX - HD, 4, 1]] as const) {
+        for (let L = top; L > PIN_LEVELS; L--) {
+          const [i, j] = this.tileOf(L, x0 + S / 2, y0 + S / 2), p = cache.pages.get(key(L, i, j));
+          if (!p) continue;
+          const T = this.tileSize(L), k = this.meta.cells / T;
+          out.set([p.layer, (x0 - (-H + i * T)) * k + apron, ((-H + (j + 1) * T) - y0) * k + apron, at === 0 && !p.mask ? -k : k], o + at);
+          break;
+        }
+      }
+    }
+    return { x0: -H + (ci - r) * S, y0: -H + (cj - r) * S, size: S };
+  }
+
   // ---------------------------------------------------------------- CDLOD selection
   /** The 16 runways nearest the camera, in the layout of `Rwy` in world.wgsl. */
   private writeRunways(cam: ArrayLike<number>) {
@@ -723,12 +770,12 @@ export class World {
       const ax = r.b[0] - r.a[0], ay = r.b[1] - r.a[1], L = Math.hypot(ax, ay);
       const [na, la] = des(r.end_a.id), [nb, lb] = des(r.end_b.id);
       this.gU.set([r.a[0], r.a[1], ax / L, ay / L, L, r.width_m / 2, na, nb, cls(r.end_a.marking), cls(r.end_b.marking),
-        r.end_a.displaced_m, r.end_b.displaced_m, la, lb, /CONC|PEM/.test(r.surface) ? 1 : 0, 0], 24 + k * 16);
+        r.end_a.displaced_m, r.end_b.displaced_m, la, lb, /CONC|PEM/.test(r.surface) ? 1 : 0, 0], 36 + k * 16);
     });
     this.nearRunways = near.map((q) => q.r);
-    this.gU[20] = near.length;
+    this.gU[32] = near.length;
     this.lines.update(cam, cam[2] - this.heightAt(cam[0], cam[1]));
-    this.gU.set(this.lines.window, 284);
+    this.gU.set(this.lines.window, 296);
     this.device.queue.writeBuffer(this.gParams, 0, this.gU);
   }
 

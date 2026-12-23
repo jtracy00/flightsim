@@ -1,6 +1,7 @@
 // World mode (?world=knhk): the streamed Phase 1 world around NAS Patuxent River. Everything loads from
 // local files under /regions/<slug>/ (baked offline by the tools, described by its manifest.json; tools/region.py);
 // nothing is fetched from the internet.
+import { Grass } from "./grass";
 import { Camera, V3, norm } from "./camera";
 import { GPU } from "./gpu";
 import { Renderer, Settings } from "./renderer";
@@ -208,6 +209,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // the image; the jet and cockpit (setupFlight, below) still come after.
   renderer.drawables.splice(renderer.drawables.indexOf(world), 1);
   renderer.drawables.push(world);
+  // grass at the camera's feet, after the terrain (it reads the terrain's tiles of this frame)
+  const grass = new Grass(gpu.device, world, renderer.frameLayout);
+  renderer.drawables.push(grass);
 
   let hfov = 75;
   const setPreset = (p: string) => {

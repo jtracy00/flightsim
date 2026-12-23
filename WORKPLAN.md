@@ -45,18 +45,20 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 **Where we are (2026-12-23)**
 - **Phases 12 and 13 are done.** 12: 56-60 fps, regions 2-5x smaller at 0.3 m, common-sense buildings and trees checked on every build, East
   Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
-  bridges, stucco Arizona. **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
+  bridges, stucco Arizona. 14: close-up ground.
+  **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
   needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
   forced, the sim reads the loose tiles (water streaks) until the region is packed again.
-- Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?forest=`.
+- Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?forest=`, `?grass=0..3` (3D grass
+  reach and density; default 1, 0 = off).
   `tools/rb/shade.py` `ON = False`: taking shadows out of the photo, tried and parked (13.7).
 - Without true colour yet: `fallon_dev`, `knhk`, `pax_north` (not rebuilt; fallon_dev has no `_veg` lidar tiles and would switch to a 2019 0.6 m photo).
 - Seen, not fixed: most real driveway cars in Arizona are missed (they stay in the photo); unmatched cars leave white smears in lots; pax
   outlines sit slightly inside the eaves; a leaned roof's print stays on the street beside it in nyc; a few small "buildings" in Prospect Park's
   woods near (3840, -4190); barges typed as midrise wear windows; the Gowanus viaduct is short; One World Trade wears stone, not glass; some frames
   of 31-35 ms (p95) at pax region_1500m, forest_150m, forest_canopy_60m, water_300m.
-- Parked: Fallon's missing shrubs, then close-up desert ground (6B.3 "Not done"), then the R4 and R6 builds.
+- Parked: Fallon's missing shrubs, then the R4 and R6 builds.
 - 6B.0 (western conifers) is done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without
   aerial perspective, since NAIP has none?).
 - Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
@@ -2244,7 +2246,7 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 - pax after the rebuild: pack 200.9 -> 191.9 MB; 16 763 buildings and 2.1 M trees, none broken; 57-60 fps in all 23 views (clouds off).
 
 ### 13.13 Next, best value first
-1. Close-up ground detail for low flight (grass, gravel, leaf litter below ~60 m), chosen by the material classes already in the tiles.
+1. ~~Close-up ground detail for low flight~~ (done, Phase 14).
 2. The photo's baked-in shadows (13.7): the shadow geometry is solved; fill large shadows by matching texture from sunlit ground of the same class.
 3. Elevated highways, arch and truss bridges from the same lidar trace as the long bridges.
 4. Moving traffic and boats with wakes on the traced roads and channels.
@@ -2252,6 +2254,33 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 6. Ships at anchor in the 10 m surroundings read as pale sandbars (New York harbour south of the region, near (-1800, -5700)): in
    `bake_surroundings`, fill small "land" that stands no higher than the water in the elevation data. Then the crown radius above.
 7. Glass for towers, better car matching in Arizona, viaduct ends.
+
+## Phase 14: Close-up ground (added 2026-12-23)
+
+### 14.1 Ground materials
+- Eight CC0 scans (was five): asphalt, concrete, green grass, dry grass, leaf litter, stony soil, sand, gravel, plus a synthetic 24 m relief tile
+  (`tools/ground_textures.py`). The tile's material class picks the family, the photo's colour picks within it (green or dry, soil, sand or
+  gravel), and the photo keeps the overall colour. Everything fades out by pixel footprint, so views from height don't change.
+- Soil is never purple: `earth()` moves mauve photo tints to an earth hue at the same brightness.
+
+### 14.2 3D grass (`src/grass.ts`, `src/shaders/grass.wgsl`)
+- Tufts grown on the GPU each frame on world-fixed cells, in three rings out to 90 m; coloured from the photo; none on pavement, runways or
+  water (the photo's or the mapped one). They shrink away between 18 and 35 m above ground: from higher they are under a pixel and still cost 4 ms.
+- Moving the camera 5 cm changes the grass band by 7.4 levels a frame against 3.6 without grass, measured before contrast was cut with distance;
+  not measured again since. No shadows cast by the blades.
+
+### 14.3 Where pavement can be (`tools/rb/paved.py`, stage "paved")
+- `webtiles.classify` calls any grey ground asphalt, so desert soil, levee banks and forest shade came out as smooth pavement. `paved.png` (5 m)
+  allows it only within 15 m of a road, 25 m of a building, 600 m of a runway, or in solid paved areas touching those; steep ground is never
+  paved. Up to 2 min a region (pax), no repack needed.
+- Water seen only by the photo now needs ground flatter than ~5 degrees (it drew puddles down a Boulder hillside).
+
+### 14.4 Results (M1, pax)
+- 60 fps at 2-30 m (p95 18.7 ms); a 150 m/s pass at 30 m: nothing late, nothing popping. forest_canopy_60m 56 fps, p95 35 ms, as before.
+- Built for pax, pax_dev, luke_dev, boulder and nyc; `region.py verify` passes on all five. Other regions need `--stages paved,finalize`.
+- Shot sets: `&shots=ground` in pax, boulder, luke_dev, nyc.
+- Not done: a dark bare strip under Boulder's forest edge (edge_4m) is photo shade (13.7); overruns and sidewalks are still smooth close up; street and
+  sidewalk edges are soft at 2 m, the photo's 0.3 m showing.
 
 ## Phase 7: Acceptance across biomes and conditions
 

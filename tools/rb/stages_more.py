@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import bridges, discover, features, fields, floor, forest_type, obstacles, roads, water
+from . import bridges, discover, features, fields, floor, forest_type, obstacles, paved, roads, water
 from .spec import ROOT_DIR, Region
 from .spec import fspaths as _fsp  # noqa: E402  (FS_CACHE / FS_REGIONS)
 
@@ -204,4 +204,4 @@ def st_finalize(r: Region) -> dict:
 
 
 STAGES = [("lidar", st_lidar), ("veg", st_veg), ("buildings", st_buildings), ("airfields", st_airfields),
-          ("roads", st_roads), ("forest_type", forest_type.st_forest_type), ("trees", st_trees), ("water", water.st_water), ("features", features.st_features), ("obstacles", obstacles.st_obstacles), ("bridges", bridges.st_bridges), ("fields", fields.st_fields), ("floor", floor.st_floor), ("pack", st_pack), ("finalize", st_finalize)]
+          ("roads", st_roads), ("forest_type", forest_type.st_forest_type), ("trees", st_trees), ("water", water.st_water), ("features", features.st_features), ("obstacles", obstacles.st_obstacles), ("bridges", bridges.st_bridges), ("fields", fields.st_fields), ("floor", floor.st_floor), ("paved", paved.st_paved), ("pack", st_pack), ("finalize", st_finalize)]

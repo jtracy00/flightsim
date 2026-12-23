@@ -37,13 +37,14 @@ struct Rwy {
   d: vec4f,   // letter at A, at B (0 none, 10 L, 11 C, 12 R), 1 if concrete
 };
 struct GroundP {
-  tile: array<vec4f, 5>,      // x: tile size m, yzw: mean linear colour of the flattened detail texture
+  tile: array<vec4f, 8>,      // x: tile size m, yzw: mean linear colour of the flattened detail texture
   n: vec4f,                   // x: runways in use, y: detail strength, z: paint gain
   rw: array<Rwy, 16>,
   wi: vec4f,                  // water_info.png: half size m, px m, pixels per side, 1 if present
   ln: vec4f,                  // ground lines window: SW corner x, y, cell m (0: none), cells per side
   fi: vec4f,                  // fields.png: half size m, px m, pixels per side, 1 if present
   fl: vec4f,                  // floor.png: half size m, px m, pixels per side, 1 if present
+  pv: vec4f,                  // paved.png: half size m, px m, pixels per side, 1 if present
 };
 @group(1) @binding(6) var<uniform> G: GroundP;
 @group(1) @binding(7) var gCol: texture_2d_array<f32>;
@@ -213,6 +214,8 @@ fn wlook(t: i32, shore: f32) -> WLook {
 @group(1) @binding(18) var seaT: texture_2d_array<f32>;
 const SEA_L = vec3f(231.0, 53.0, 11.3);
 const SEA_WIND = vec2f(0.80, 0.60);
+@group(1) @binding(19) var gRel: texture_2d_array<f32>;   // tussocks, clods and stones: heights, slopes (tools/ground_textures.py)
+@group(1) @binding(20) var pMap: texture_2d<f32>;         // where pavement is plausible (tools/rb/paved.py)
 struct Sea { m: vec2f, v: vec2f };        // slope at the pixel, and the variance of the slopes inside it
 fn sea(rel: vec2f, dx: vec2f, dy: vec2f, w: vec3f, drift: vec2f) -> Sea {
   var o: Sea;
@@ -390,6 +393,41 @@ fn deshadow(o: vec3f, keep: f32) -> vec3f {
 
 struct Ground { alb: vec3f, rough: f32, s: vec2f };
 
+// Relief between the scans (a few cm) and the photo (0.3 m), 14.1. Two copies of the 24 m tile, one turned and larger, swap
+// over in patches. h: grass, soil (0 at the mean, ~+-3 deviations at +-1), dry patches, slow tone; sg, ss: their slopes
+struct Relief { h: vec4f, sg: vec2f, ss: vec2f };
+const REL_M: f32 = 24.0;
+fn relief(p: vec2f, dx: vec2f, dy: vec2f) -> Relief {
+  let ca = 0.7986; let sa = 0.6018;   // 37 degrees
+  let rot = mat2x2f(ca, sa, -sa, ca);
+  let s1 = 1.0 / REL_M; let s2 = s1 * 0.71;
+  let w = smoothstep(0.35, 0.65, vn(p / 17.0 + 3.7));
+  var r: Relief;
+  var h = vec4f(0.0); var s = vec4f(0.0);
+  if (w < 0.999) {
+    h = (textureSampleGrad(gRel, gSmp, p * s1, 0, dx * s1, dy * s1) * 2.0 - 1.0) * (1.0 - w);
+    s = (textureSampleGrad(gRel, gSmp, p * s1, 1, dx * s1, dy * s1) * 2.0 - 1.0) * 1.5 * (1.0 - w);
+  }
+  if (w > 0.001) {
+    let q = rot * p * s2 + vec2f(0.31, 0.57); let qx = rot * dx * s2; let qy = rot * dy * s2;
+    h += (textureSampleGrad(gRel, gSmp, q, 0, qx, qy) * 2.0 - 1.0) * w;
+    let t = (textureSampleGrad(gRel, gSmp, q, 1, qx, qy) * 2.0 - 1.0) * 1.5 * w;
+    s += vec4f(ca * t.x + sa * t.y, ca * t.y - sa * t.x, ca * t.z + sa * t.w, ca * t.w - sa * t.z);
+  }
+  r.h = h; r.sg = s.xy; r.ss = s.zw;
+  return r;
+}
+// Soil is never purple: where the photo's colour stretch leaves blue at or over green, take it down to an earth hue at the
+// same brightness (grass.wgsl does the same to its blades)
+fn earth(o: vec3f) -> vec3f {
+  let b = min(o.b, o.g * 0.86);
+  let g = max(o.g, 0.5 * (o.r + b));
+  let q = vec3f(o.r, g, b);
+  return q * lum3(o) / max(lum3(q), 1e-4);
+}
+// how dry the grass in the photo is: 0 green, 1 straw
+fn dryness(o: vec3f) -> f32 { return 1.0 - smoothstep(0.98, 1.16, o.g / max(o.r, 1e-4)); }
+
 // o: photo albedo; m: material weights; slab: 1 where concrete fills its ~10 m neighbourhood (aprons, pads)
 fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f) -> Ground {
   let lo = lum3(o);
@@ -440,37 +478,46 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
     conc *= 1.0 - 0.22 * joint * oct(0.03, fw * 2.0);
     g.alb += conc * m.g; g.rough += mix(0.8, d.rough, 0.5) * m.g; g.s += d.s * 0.6 * m.g;
   }
+  // the ground's own relief, below ~0.6 m; from higher up the pixels average it away and the photo is left as it is
+  let rk = k * oct(0.7, fw);
+  var R: Relief;
+  if (rk > 0.0 && m.b + m.a + wo > 0.01) { R = relief(p, dx, dy); }
   if (m.b > 0.01) {
-    // grass: mowing, dry and lush patches from noise; blades and clumps from the scan
-    let d = gdet(2, p, dx, dy);
+    // grass: tussocks light at the tips and dark between, dry stems and green blades each from their own scan
+    let dry = saturate(dryness(o) + R.h.z * 0.8 * rk);
     var gr = o;
-    if (fw < 4.0) {
-      let dry = smoothstep(0.55, 0.8, fbm(p * 0.07 + 3.1));
-      gr = mix(gr, lo * vec3f(1.18, 1.0, 0.55), dry * 0.25 * oct(4.0, fw));
-      if (fw < 2.0) {
-        let lush = smoothstep(0.58, 0.85, fbm(p * 0.16 + 7.7));
-        gr = mix(gr, gr * vec3f(0.85, 0.96, 0.8), lush * 0.4 * oct(2.0, fw));
-        gr *= 1.0 + (fbm(p * 0.5) - 0.5) * 0.18 * oct(1.5, fw);
-      }
-    }
-    gr = applyDet(gr, d.r, 0.6, k);
-    g.alb += gr * m.b; g.rough += 0.95 * m.b; g.s += d.s * 1.0 * m.b;
+    if (dry < 0.98) { let d = gdet(2, p, dx, dy); gr = applyDet(o, d.r, 0.45, k); g.s += d.s * (1.0 - dry) * m.b; }
+    if (dry > 0.02) { let d = gdet(5, p, dx, dy); gr = mix(gr, applyDet(o, d.r, 0.35, k), dry); g.s += d.s * dry * m.b; }
+    // the mix shows in colour too: straw between the green, green between the straw, the photo's hue on average
+    let tint = R.h.z * rk;
+    gr *= vec3f(1.0 + 0.16 * tint, 1.0, 1.0 + 0.04 * tint);
+    // from above, haze and gaps make a lawn read minty; up close leaves are yellower and thatch shades them (blades: grass.wgsl)
+    gr *= mix(vec3f(1.0), mix(vec3f(0.90, 0.92, 0.72), vec3f(0.92, 0.90, 0.84), dry), rk);
+    gr *= max(1.0 + (0.42 * R.h.x + 0.12 * R.h.w) * rk, 0.3);
+    g.alb += gr * m.b; g.rough += 0.95 * m.b; g.s += R.sg * 0.5 * rk * m.b;
   }
   if (m.a > 0.01) {
     // under canopy: from above the photo is the canopy itself; only very close does litter show through
+    let kf = k * oct(0.5, fw);
     let d = gdet(3, p, dx, dy);
-    var ff = o;
-    if (fw < 3.0) { ff *= 1.0 + (fbm(p * 0.45) - 0.5) * 0.35 * oct(3.0, fw); }
-    ff = applyDet(ff, d.r, 0.35, k * oct(0.4, fw));
-    g.alb += ff * m.a; g.rough += 0.97 * m.a; g.s += d.s * 0.8 * oct(0.4, fw) * m.a;
+    var ff = applyDet(o, d.r, 0.5, kf);
+    ff *= max(1.0 + (0.4 * R.h.y + 0.35 * R.h.z) * rk, 0.25);
+    ff *= vec3f(1.0 + 0.15 * R.h.z * rk, 1.0, 1.0 - 0.12 * R.h.z * rk);
+    g.alb += ff * m.a; g.rough += 0.97 * m.a; g.s += (d.s * 0.9 * oct(0.4, fw) + R.ss * rk) * m.a;
   }
   if (wo > 0.01) {
-    // other (bare soil, sand, sparse cover)
-    let d = gdet(4, p, dx, dy);
-    var o2 = o;
-    if (fw < 0.5) { o2 *= 1.0 + (fbm(p * 1.2) - 0.5) * 0.14 * oct(0.5, fw); }
-    let ot = applyDet(o2, d.r, 0.4, k);
-    g.alb += ot * wo; g.rough += 0.9 * wo; g.s += d.s * 0.8 * wo;
+    // other (bare soil, sand, sparse cover): cracked soil, stony sand where the photo is pale and warm, gravel where it is grey
+    let grey = smoothstep(1.32, 1.12, o.r / max(o.b, 1e-4));
+    let oe = earth(o);
+    let sand = smoothstep(0.16, 0.26, lo) * (1.0 - grey);
+    var o2 = vec3f(0.0); var ds = vec2f(0.0);
+    if (grey > 0.02) { let d = gdet(7, p, dx, dy); o2 += applyDet(oe, d.r, 0.3, k) * grey; ds += d.s * grey; }
+    if (sand > 0.02) { let d = gdet(6, p, dx, dy); o2 += applyDet(oe, d.r, 0.4, k) * sand; ds += d.s * sand; }
+    let soil = 1.0 - grey - sand;
+    if (soil > 0.02) { let d = gdet(4, p, dx, dy); o2 += applyDet(oe, d.r, 0.4, k) * soil; ds += d.s * soil; }
+    else { o2 /= max(grey + sand, 0.5); }
+    o2 *= max(1.0 + (0.30 * R.h.y + 0.12 * R.h.w) * rk, 0.25);
+    g.alb += o2 * wo; g.rough += 0.9 * wo; g.s += (ds * 0.9 + R.ss * 0.9 * rk) * wo;
   }
   g.alb /= tot; g.rough /= tot; g.s /= tot;
   return g;
@@ -690,11 +737,21 @@ fn fs(i: VOut) -> FOut {
     let texm = dm * 0.5;
     var mwr = mw;
     if (i.hasMat < 0.5) { mwr = vec4f(0.0); }
+    // nothing is paved on a bank steeper than ~1 in 4: grey earth there was classed as asphalt from its colour (Arizona levees, 14.1)
+    var pv = smoothstep(0.955, 0.98, ng.z);
+    // and nothing is paved far from everything built: grey desert soil and dark shade in woods were classed as asphalt too (14.3)
+    if (G.pv.w > 0.5) {
+      let puv = vec2f(i.world.x + G.pv.x, G.pv.x - i.world.y) / (2.0 * G.pv.x);
+      if (all(puv > vec2f(0.0)) && all(puv < vec2f(1.0))) { pv = min(pv, textureSampleLevel(pMap, csmp, puv, 0.0).r); }
+    }
+    mwr = vec4f(mwr.rg * pv, mwr.ba);
     let rmat = select(vec4f(1.0, 0.0, 0.0, 0.0), vec4f(0.0, 1.0, 0.0, 0.0), rw.concrete > 0.5);
     mwr = mix(mwr, rmat, rw.inside);
     let mag = max(saturate((0.3 / pfw - 2.0) / 4.0) * saturate(mwr.r + mwr.g + mwr.b), rw.inside);
     if (mag > 0.0) {
-    let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(1.6 / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
+    // (only on pavement as far as 5 m: grass and soil have real patches of a metre or two in the photo, 14.1)
+    let keepM = mix(0.55, 1.6, max(saturate(mwr.r + mwr.g), rw.inside));
+    let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(keepM / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
     alb = mix(alb, oLow, mag);
     }
     let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
@@ -745,7 +802,10 @@ fn fs(i: VOut) -> FOut {
   // the photo's water test (low NIR, NIR ~ green) also fires on shaded rock and soil: on Boulder's forested
   // 30-50 degree slopes it drew grey ponds among the trees (6B.0). Standing water is level: none on ground
   // steeper than ~15 degrees (the mesh normal, before any detail; NHD water and stream ribbons are separate)
-  var wmask = smoothstep(0.35, 0.75, c.a) * smoothstep(0.94, 0.975, ng.z);
+  // where no water is mapped at all the photo alone must not put any on a slope of more than ~5 degrees: shade at a forest's
+  // edge drew puddles down a hillside (Boulder edge_4m, 14.3)
+  let level = select(smoothstep(0.94, 0.975, ng.z), smoothstep(0.988, 0.997, ng.z), wi.t == 0 && wi.nhd < 0.01);
+  var wmask = smoothstep(0.35, 0.75, c.a) * level;
   if (wi.t == 7) { wmask = 0.0; }
   // NHD outlines add the water the photo's NDWI misses (dark, weedy ponds), but not under overhanging canopy
   // (only a confident forest class: sun glint on open water classifies as ~0.55 forest, real crowns >= 0.9)
@@ -754,7 +814,7 @@ fn fs(i: VOut) -> FOut {
   let rib = lh.ribbon * mix(1.0, smoothstep(350.0, 120.0, dcam), saturate(mw.a * i.hasMat * 1.5));
   wmask = max(wmask, rib);
   // wet bank: a band of land ~1-2 m wide along the water darkens and turns glossy (not on pavement)
-  let wet = saturate(smoothstep(0.12, 0.45, wnear) * smoothstep(0.94, 0.975, ng.z) * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
+  let wet = saturate(smoothstep(0.12, 0.45, wnear) * level * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
   // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly

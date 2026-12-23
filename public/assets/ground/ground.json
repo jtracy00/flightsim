@@ -1,12 +1,12 @@
 {
  "layers": [
   {
-   "source": "ambientCG Asphalt031 (CC0)",
-   "tile_m": 1.2,
+   "source": "Poly Haven asphalt_04 (CC0)",
+   "tile_m": 4.04,
    "mean_lin": [
-    0.19535,
-    0.19532,
-    0.19525
+    0.24078,
+    0.22493,
+    0.2128
    ]
   },
   {
@@ -19,31 +19,62 @@
    ]
   },
   {
-   "source": "ambientCG Grass004 (CC0)",
-   "tile_m": 1.4,
+   "source": "Poly Haven grass_ground (CC0)",
+   "tile_m": 2.51,
    "mean_lin": [
-    0.12694,
-    0.16134,
-    0.03429
+    0.15855,
+    0.11901,
+    0.04914
    ]
   },
   {
-   "source": "ambientCG Ground078 (CC0)",
-   "tile_m": 1.6,
+   "source": "Poly Haven forest_leaves_03 (CC0)",
+   "tile_m": 2.3,
    "mean_lin": [
-    0.32785,
-    0.18108,
-    0.07062
+    0.07193,
+    0.04692,
+    0.01872
    ]
   },
   {
-   "source": "ambientCG Ground037 (CC0)",
-   "tile_m": 2.1,
+   "source": "Poly Haven dry_ground_rocks (CC0)",
+   "tile_m": 4.0,
    "mean_lin": [
-    0.33062,
-    0.30624,
-    0.11135
+    0.31618,
+    0.18541,
+    0.08592
+   ]
+  },
+  {
+   "source": "Poly Haven withered_grass (CC0)",
+   "tile_m": 2.0,
+   "mean_lin": [
+    0.42571,
+    0.30464,
+    0.20197
+   ]
+  },
+  {
+   "source": "Poly Haven gravelly_sand (CC0)",
+   "tile_m": 2.48,
+   "mean_lin": [
+    0.29192,
+    0.16167,
+    0.07608
+   ]
+  },
+  {
+   "source": "Poly Haven gravel_ground_01 (CC0)",
+   "tile_m": 3.0,
+   "mean_lin": [
+    0.2978,
+    0.23628,
+    0.15109
    ]
   }
- ]
+ ],
+ "relief": {
+  "tile_m": 24.0,
+  "slope_max": 1.5
+ }
 }
