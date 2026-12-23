@@ -24,6 +24,9 @@ export interface AudioView {
 export class JetAudio {
   private ctx?: AudioContext;
   muted = false;
+  /** the sky's part (set by the page): rain falling at the listener 0-1; the last lightning stroke, its number and distance (m) */
+  sky = { rain: 0, stroke: -1, dist: 0 };
+  private heard = -1;
   /** overall volume 0..1 */
   volume = 0.7;
   private master!: GainNode;
@@ -124,7 +127,11 @@ export class JetAudio {
     chain(dLfo, dAmt); dAmt.connect(deedle.frequency);
     chain(deedle, dLP, deedleG, comp);
 
-    return { white, brown, comp, whine, turb, turbG, roarLP, roarG, roarHi, roarHiG, abLP, abG, crackG, extDelay, extPan, extG, pitLP, pitG,
+    // rain: hiss on the ground or drumming on the canopy
+    const rainF = filt("bandpass", 2600, 0.35), rainG = gain(0);
+    chain(src(white, 0.8), rainF, rainG, comp);
+
+    return { rainF, rainG, white, brown, comp, whine, turb, turbG, roarLP, roarG, roarHi, roarHiG, abLP, abG, crackG, extDelay, extPan, extG, pitLP, pitG,
       windBP, windG, buffLP, buffG, rollLP, rollG, gearG, gearWarnG, deedleG };
   }
 
@@ -148,6 +155,17 @@ export class JetAudio {
     this.burst(this.p.brown, "lowpass", 400, 0.7, peak * 0.6, 0.15);
   }
 
+  private thunder(dist: number, k: number) {
+    const ctx = this.ctx!, at = ctx.currentTime + dist / C_SOUND, near = Math.min(1, 1500 / dist);
+    const s = ctx.createBufferSource(); s.buffer = this.p.brown; s.loop = true; s.playbackRate.value = 0.55;
+    const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.setValueAtTime(140 + 1500 * near, at); f.frequency.exponentialRampToValueAtTime(70, at + 5);
+    const g = ctx.createGain(), peak = 1.6 * k * Math.min(1, 3500 / dist);
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(peak, at + 0.05 + (1 - near) * 0.6);
+    for (let n = 1; n < 7; n++) g.gain.linearRampToValueAtTime(peak * Math.exp(-n * 0.5) * (0.5 + Math.random()), at + 0.7 * n + Math.random() * 0.4);
+    g.gain.linearRampToValueAtTime(0, at + 6.5);
+    s.connect(f); f.connect(g); g.connect(this.p.comp); s.start(at, Math.random() * 3); s.stop(at + 6.6);
+  }
+
   // ---------------------------------------------------------------- per frame
   update(jet: F18, view: AudioView) {
     const ctx = this.ctx;
@@ -158,6 +176,13 @@ export class JetAudio {
     const set = (prm: AudioParam, v: number, tc = 0.06) => prm.setTargetAtTime(v, t, tc);
     set(this.master.gain, this.muted ? 0 : this.volume, 0.05);
 
+    set(P.rainF.frequency, view.inside ? 900 : 2800, 0.2);
+    set(P.rainG.gain, this.sky.rain * (view.inside ? 0.30 : 0.16), 0.4);
+    if (this.sky.stroke !== this.heard) {
+      this.heard = this.sky.stroke;
+      // thunder: the crack if it is near, then the roll, as late as the sound takes
+      if (this.heard >= 0 && this.sky.dist < 18000) this.thunder(this.sky.dist, view.inside ? 0.45 : 1);
+    }
     const dead = !!jet.crashed;
     if (dead && !this.prev.crashed) { this.burst(P.brown, "lowpass", 300, 0.6, 2.5, 3.0, 0.6); this.burst(P.white, "lowpass", 2500, 0.5, 1.2, 1.4); }
     this.prev.crashed = jet.crashed;

@@ -7,7 +7,9 @@ const RG: f32 = 6360.0;   // ground radius (sea level)
 const RT: f32 = 6460.0;   // top of atmosphere
 const MIE_G: f32 = 0.8;
 
-struct Medium { scatR: vec3f, scatM: f32, ext: vec3f };
+struct Medium { scatR: vec3f, scatM: vec3f, ext: vec3f };
+// fine haze scatters blue more than red (Angstrom exponent ~1): low suns redden
+const HAZE_C = vec3f(0.80, 1.0, 1.24);
 
 // haze: extra boundary-layer aerosol, in multiples of the standard sea-level aerosol density.
 // Humid summer air in the Southeast US carries several times the clean-air aerosol load.
@@ -18,8 +20,8 @@ fn medium(hKm: f32, haze: f32) -> Medium {
   let od = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   var m: Medium;
   m.scatR = vec3f(5.802, 13.558, 33.1) * 1e-3 * rd;
-  m.scatM = 3.996e-3 * md;
-  m.ext = m.scatR + vec3f(m.scatM + 4.40e-3 * md) + vec3f(0.650, 1.881, 0.085) * 1e-3 * od;
+  m.scatM = 3.996e-3 * md * HAZE_C;
+  m.ext = m.scatR + (3.996e-3 + 0.44e-3) * md * HAZE_C + vec3f(0.650, 1.881, 0.085) * 1e-3 * od;
   return m;
 }
 
@@ -42,6 +44,14 @@ fn phaseM(c: f32) -> f32 {
   let g = MIE_G;
   let k = 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g);
   return k * (1.0 + c * c) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
+}
+
+// The planet in front of the light: 0 below the horizon seen from radius r (the LUT itself holds the horizon's value there,
+// which lit the whole evening air from under the ground), eased over the disc's width.
+fn risen(r: f32, mu: f32) -> f32 {
+  let q = RG / max(r, RG);
+  let h = -sqrt(max(1.0 - q * q, 0.0));
+  return smoothstep(h - 0.0060, h + 0.0060, mu);
 }
 
 // Transmittance LUT parameterisation (Bruneton): uv <-> (radius, cos zenith)

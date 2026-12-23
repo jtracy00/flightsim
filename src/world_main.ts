@@ -1,6 +1,7 @@
 // World mode (?world=knhk): the streamed Phase 1 world around NAS Patuxent River. Everything loads from
 // local files under /regions/<slug>/ (baked offline by the tools, described by its manifest.json; tools/region.py);
 // nothing is fetched from the internet.
+import { WEATHER, Weather, mixWeather } from "./weather";
 import { Grass } from "./grass";
 import { Camera, V3, norm } from "./camera";
 import { GPU } from "./gpu";
@@ -29,13 +30,15 @@ const PRESETS: Record<string, { pos: V3; target: V3; fov: number }> = {
 
 /** One camera of a look-dev shot list. x, y in world metres; z is height above ground (at and look). */
 /** sun: this shot's own sun (degrees), e.g. a nadir shot lit like its ortho (tools/shots.py photo_sun, WORKPLAN 4.7) */
-export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string; sun?: { az: number; el: number } }
+export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string; weather?: string; sun?: { az: number; el: number } }
 /** A shot list written by tools/shots.py (reference/regions/shots/<region>/<set>.json), or the built-in legacy list. */
 export interface ShotSet {
   version: number; world?: string; set: string; centre?: [number, number];
   /** fixed conditions for repeatable sheets: sun (degrees), exposure by height, buffer size, animation time */
   sun?: { az: number; el: number }; exposure?: { ground: number; air: number; split_m: number };
-  size?: [number, number]; time?: number; clouds?: number;
+  size?: [number, number]; time?: number;
+  /** share of the sky under fair-weather cumulus, or a named sky (src/weather.ts); neither: a clear sky */
+  clouds?: number; weather?: string;
   shots: Record<string, Shot>;
 }
 
@@ -72,6 +75,12 @@ function trackGpuBytes(device: GPUDevice) {
   return t;
 }
 
+/** A named sky, or fair weather with this share of cloud. */
+function weatherOf(name: string | undefined, cover = 0): Weather {
+  if (name && WEATHER[name]) return { ...WEATHER[name] };
+  return cover > 0 ? { ...WEATHER.fair, cover } : { ...WEATHER.clear };
+}
+
 /** Hero AOIs loaded when ?aois= isn't given. */
 const AOIS_DEFAULT = "knhk_hero";
 
@@ -88,8 +97,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const settings: Settings = {
     // base exposure: 6 suits altitude, the ground-level look checks used 10; bright scenes are metered down (composite.wgsl meter)
     exposure: Number(params.get("exposure") ?? 6),
-    // cumulus cover, 0-1 (?clouds=); shot sheets compared with photos and earlier renders have a clear sky unless their set asks
-    clouds: Number(params.get("clouds") ?? 0.4),
+    // the sky: ?weather=fair, storm ... (src/weather.ts) or just the share under cumulus (?clouds=0-1); shot sheets compared with photos and earlier renders have a clear sky unless their set asks
+    weather: weatherOf(params.get("weather") ?? undefined, params.get("clouds") == null ? 0.52 : Number(params.get("clouds"))),
     haze: Number(params.get("haze") ?? 8),
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
     shadows: params.get("shadows") !== "0",
@@ -408,12 +417,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
   };
   const fixConditions = () => {
-    const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime, clouds: settings.clouds };
-    settings.clouds = shots.clouds ?? 0;
+    const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime, weather: settings.weather };
+    settings.weather = weatherOf(shots.weather, shots.clouds);
     if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.size) settings.size = shots.size;
     renderer.frozenTime = shots.time ?? 0;
-    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.clouds = keep.clouds; hfov = keep.hfov; renderer.frozenTime = keep.time; };
+    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.weather = keep.weather; hfov = keep.hfov; renderer.frozenTime = keep.time; };
   };
   /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
   const placeShot = async (q: Shot, wait = settle) => {
@@ -422,6 +431,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     hfov = q.fov ?? 75;
     if (q.sun) settings.sunDir = sunDirOf(q.sun);
     else if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
+    if (shots.weather || q.weather) settings.weather = weatherOf(q.weather ?? shots.weather, shots.clouds);
     if (shots.exposure) settings.exposure = q.exposure ?? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air);
     else if (q.exposure != null) settings.exposure = q.exposure;
     // ground height comes from the finest resident tile: re-place until it stops changing (finer tiles arrive)
@@ -656,8 +666,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       return done;
     }
     const list = names ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
-    const sky = settings.clouds, restore = fixConditions();
-    settings.clouds = sky;                           // the gallery shows the sky as flown
+    const sky = settings.weather, restore = fixConditions();
+    settings.weather = sky;                          // the gallery shows the sky as flown
     try {
       for (const n of list) {
         const { base, sunset, file } = split(n);
@@ -777,6 +787,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     flight.setLook(0, -0.16); flight.setHead(0, 0, 0); hfov = 75;
     return `renders/pit_${tag}.png`;
   };
+  // the weather moves from what it is to a named sky over some seconds, in steps (each remakes the cloud and shadow maps)
+  let weatherTo: { from: Weather; to: Weather; t: number; secs: number } | undefined;
+  const setWeather = (name: string, secs = 0) => {
+    const to = weatherOf(name);
+    if (secs <= 0) { settings.weather = to; weatherTo = undefined; } else weatherTo = { from: settings.weather ?? to, to, t: 0, secs };
+  };
   // sun panel (always shown, also in flight where the HUD panel is hidden; ` hides it): azimuth, elevation, exposure
   {
     const box = document.createElement("div");
@@ -805,11 +821,21 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     row("sun az", 0, 360, 1, () => (az + 360) % 360, (v) => { az = v; upd(); });
     row("sun el", -5, 90, 0.5, () => el, (v) => { el = v; upd(); });
     row("exposure", 1, 40, 0.5, () => settings.exposure, (v) => (settings.exposure = v));
-    row("clouds", 0, 1, 0.1, () => settings.clouds ?? 0, (v) => (settings.clouds = v));
+    // named skies: picking one lets the weather change over half a minute; shift-pick at once
+    const wl = document.createElement("label");
+    wl.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
+    const wn = document.createElement("span"); wn.textContent = "weather"; wn.style.width = "62px";
+    const sel = document.createElement("select");
+    sel.style.cssText = "flex:1;background:#20242c;color:#fff;border:1px solid #555;border-radius:3px";
+    for (const k of Object.keys(WEATHER)) sel.add(new Option(k, k));
+    sel.value = params.get("weather") ?? "fair";
+    sel.onchange = () => { setWeather(sel.value, 12); sel.blur(); };
+    wl.append(wn, sel); box.appendChild(wl);
+    row("clouds", 0, 1.4, 0.1, () => settings.weather?.cover ?? 0, (v) => { weatherTo = undefined; settings.weather = { ...(settings.weather ?? WEATHER.fair), cover: v }; });
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {
@@ -832,6 +858,17 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     cam.setHorizontalFov(hfov);
     const gz = groundAt(cam.pos[0], cam.pos[1]);
     const c0 = performance.now();
+    if (flight) {
+      const w = settings.weather, f = renderer.flash, under = w && cam.pos[2] - (settings.cloudGround ?? 0) < w.base;
+      flight.audio.sky.rain = w && under ? w.rain * (1 - 0.5 * w.storm) : 0;
+      if (f && f.glow > 0) { flight.audio.sky.stroke = f.seed; flight.audio.sky.dist = Math.hypot(f.x - cam.pos[0], f.y - cam.pos[1]); }
+    }
+    if (weatherTo) {
+      const w = weatherTo, k0 = Math.floor(w.t * 8); w.t += dt;
+      const f = Math.min(1, w.t / w.secs);
+      if (Math.floor(w.t * 8) !== k0 || f >= 1) settings.weather = mixWeather(w.from, w.to, f * f * (3 - 2 * f));
+      if (f >= 1) weatherTo = undefined;
+    }
     settings.cloudGround = Math.max(0, Math.round(world.heightAt(0, 0) / 50) * 50);
     renderer.render(cam, settings, gz, dt);
     drawn++;

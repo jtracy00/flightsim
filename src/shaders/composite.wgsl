@@ -32,7 +32,89 @@ fn cloudsAt(uv: vec2f, dist: f32) -> vec4f {
     s += q * g; w += g;
     if (e < bd) { bd = e; best = q; }
   }
+  if (w <= 0.02 && bd > 1.5) {      // beside the canopy bow all four met the bow: look a little further out
+    for (var k = 0; k < 16; k++) {
+      let a = f32(k) * 0.7854; let r = select(2.0, 4.0, k > 7);
+      let c = vec2i(clamp(round(p + r * vec2f(cos(a), sin(a))), vec2f(0.0), dim - 1.0));
+      let e = abs(log2(max(textureLoad(cloudD, c, 0).r, 1.0) / max(dist, 1.0)));
+      if (e < bd - 0.5) { bd = e; best = textureLoad(cloudC, c, 0); }
+    }
+  }
   return select(best, s / max(w, 1e-6), w > 0.02);
+}
+
+fn h3(p: vec3f) -> vec3f {
+  var v = vec3u(vec3i(p) + 4096) * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v = v ^ (v >> vec3u(16u));
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return vec3f(v & vec3u(0xffffu)) / 65535.0;
+}
+fn vn3(p: vec3f) -> f32 {
+  let i = floor(p); var f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  var s = 0.0;
+  for (var k = 0; k < 8; k++) { let o = vec3f(f32(k & 1), f32((k >> 1) & 1), f32(k >> 2)); let w = mix(1.0 - f, f, o); s += w.x * w.y * w.z * h3(i + o).x; }
+  return s;
+}
+// one star a cell at most, on a sphere cut into cells; its brightness follows the real counts (each magnitude 2.5 times as many)
+fn stars(d: vec3f, N: f32, share: f32, top: f32) -> vec3f {
+  let p = d * N; let c = floor(p);
+  var s = vec3f(0.0);
+  let px = 2.0 * F.tanHalfFovY / F.viewport.y;
+  for (var k = 0; k < 8; k++) {
+    let o = c + vec3f(f32(k & 1), f32((k >> 1) & 1), f32(k >> 2)) - step(fract(p), vec3f(0.5));
+    let h = h3(o); let g = h3(o + 311.0);
+    if (g.x > share) { continue; }
+    let q = normalize(o + 0.2 + 0.6 * h);
+    let r = distance(q, d) / max(px, 0.0004);
+    let m = top * pow(max(g.y, 0.004), -0.85) * 0.022;
+    let tw = 1.0 + 0.35 * sin(F.time * (5.0 + 9.0 * g.z) + h.x * 40.0) * (1.0 - d.z);
+    s += exp(-r * r * 2.4) * m * tw * mix(vec3f(1.0, 0.80, 0.62), vec3f(0.72, 0.84, 1.0), g.z);
+  }
+  return s;
+}
+// what stands beyond the air: the sun's disc, the moon and the stars, seen through it
+fn heavens(d: vec3f, r: f32) -> vec3f {
+  let air = textureSampleLevel(transLUT, smp, transUV(r, d.z), 0.0).rgb;
+  var o = vec3f(0.0);
+  let S = F.wx[7].xyz; let M = F.wx[6].xyz;
+  // the sun, darker toward its edge, and the glare round it in the eye (0.27 degrees of radius)
+  let a = acos(clamp(dot(d, S), -1.0, 1.0)) / 0.00471;
+  let aa = 2.0 * F.tanHalfFovY / F.viewport.y / 0.00471;
+  if (S.z > -0.02) {
+    let limb = 0.35 + 0.65 * sqrt(max(1.0 - a * a, 0.0));
+    o += air * F.wx[5].rgb * (smoothstep(1.0 + aa, 1.0 - aa, a) * limb * 2.0e4 + 0.9 / (1.0 + a * a * 0.35) + 0.018 * exp(-a / 14.0));
+  }
+  // the moon, a little larger than life, lit from where the sun is
+  let R = 0.0070;
+  let u = normalize(cross(M, vec3f(0.0, 0.0, 1.0))); let v = cross(u, M);
+  let q = vec2f(dot(d, u), dot(d, v)) / R;
+  let q2 = dot(q, q);
+  var hide = 1.0;
+  if (dot(d, M) > 0.0) {
+    if (q2 < 1.1) {
+      let e = smoothstep(1.0, 1.0 - 4.0 * F.tanHalfFovY / F.viewport.y / R, sqrt(q2));
+      let n = u * q.x + v * q.y - M * sqrt(max(1.0 - q2, 0.0));
+      let sea = smoothstep(0.42, 0.62, vn3(vec3f(q * 1.9 + 3.0, 0.5)) * 0.65 + vn3(vec3f(q * 5.0, 7.5)) * 0.35);
+      let ray = vn3(vec3f(q * 14.0, 2.5));
+      let lit = smoothstep(-0.03, 0.22, dot(n, S));
+      o += air * e * mix(1.0, 0.62, sea) * (0.86 + 0.28 * ray) * (lit + 0.012) * mix(vec3f(0.11), vec3f(0.42, 0.41, 0.38), F.wx[5].w);
+      hide = 1.0 - e;
+    }
+    let ma = sqrt(q2);
+    o += air * F.wx[5].w * saturate(0.5 - 0.5 * dot(M, S)) * vec3f(0.75, 0.88, 1.0) * (0.020 / (1.0 + ma * ma * 0.10) + 0.0022 * exp(-ma / 16.0));
+  }
+  if (F.wx[5].w > 0.0) {
+    var st = stars(d, 22.0, 0.22, 1.0) + stars(d.yzx, 80.0, 0.16, 0.20);
+    // the Milky Way: a ragged band of unresolved stars, split by dust
+    let pole = normalize(vec3f(0.55, -0.35, 0.62));
+    let b = dot(d, pole);
+    let cl = vn3(d * 7.0) * 0.6 + vn3(d * 19.0) * 0.4;
+    let dust = smoothstep(0.42, 0.62, vn3(d * 9.0 + 5.0)) * exp(-b * b * 260.0);
+    st += vec3f(0.80, 0.88, 1.0) * 0.0060 * exp(-b * b * 34.0) * (0.35 + 1.1 * cl) * (1.0 - 0.75 * dust);
+    o += st * air * F.wx[5].w * hide;
+  }
+  return o;
 }
 
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
@@ -77,12 +159,19 @@ var<workgroup> mW: array<f32, 256>;
     let g = vec2f(f32(k % 64u) + 0.5, f32(k / 64u) + 0.5) / vec2f(64.0, 40.0);
     let px = vec2i(g * dim);
     let z = textureLoad(depthTex, px, 0);
-    if (z <= 0.0) { continue; }
+    // cloud fills a pixel like ground does, but white: it may stand well over the middle of the scale
+    let q = select(vec4f(0.0, 0.0, 0.0, 1.0), textureLoad(cloudC, vec2i(g * vec2f(textureDimensions(cloudC))), 0), F.cascadeSplits.w > 0.0);
+    let cl = max(q.rgb, vec3f(0.0)) * 0.42;
+    if (z <= 0.0) {
+      if (q.a > 0.35) { continue; }
+      s += log2(max(dot(cl * F.exposure, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)); wsum += 1.0;
+      continue;
+    }
     let ndc = vec2f(g.x * 2.0 - 1.0, 1.0 - g.y * 2.0);
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
     let dist = length(pw.xyz / pw.w);
     if (dist < 30.0) { continue; }
-    let c = applyAP(textureLoad(hdr, px, 0).rgb, g, dist / 1000.0) * F.exposure;
+    let c = applyAP(textureLoad(hdr, px, 0).rgb, g, dist / 1000.0) * q.a * F.exposure + cl * F.exposure;
     let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
     s += log2(max(y, 1e-4));
     wsum += 1.0;
@@ -99,7 +188,8 @@ var<workgroup> mW: array<f32, 256>;
     var lm = 0.0;
     if (mW[0] > 64.0) {
       lm = exp2(mSum[0] / mW[0]);
-      tgt = clamp(METER_REF / lm, 0.25, 1.0);
+      // under a dark deck a camera opens up, part of the way
+      tgt = clamp(METER_REF / lm, 0.25, 1.0 + 0.55 * saturate((0.6 - F.wx[3].w) / 0.45) * F.wx[0].w);
     }
     let g0 = meterBuf[1];
     let g = select(mix(g0, tgt, saturate(meterBuf[3])), tgt, g0 <= 0.0);
@@ -138,15 +228,10 @@ fn toSRGB(c: vec3f) -> vec3f {
   let r = RG + max(F.camPos.z, 0.0) / 1000.0;
   var sky = textureSampleLevel(skyLUT, smp, skyViewUV(r, dir.z, lightViewCos(dir, F.sunDir)), 0.0).rgb;
   if (fsky > 0.0) {
-    let cs = dot(dir, F.sunDir);
-    let cosR = 0.999989;           // 0.27 deg solar radius
-    if (cs > cosR - 2e-5 && raySphere(vec3f(0.0, 0.0, r), dir, RG) < 0.0) {
-      let edge = smoothstep(cosR - 2e-5, cosR + 2e-6, cs);
-      let tr = textureSampleLevel(transLUT, smp, transUV(r, F.sunDir.z), 0.0).rgb;
-      sky += tr * edge * 2.0e4;
-    }
+    if (raySphere(vec3f(0.0, 0.0, r), dir, RG) < 0.0) { sky += heavens(dir, r); }
   }
   var zdist = 1.0e9;
+  if (nsky > 0u && F.cascadeSplits.w > 0.0) { let q = cloudsAt(i.uv, 1.0e9); sky = sky * q.a + q.rgb; }   // the clouds behind an edge are not those in front of it
   if (nsky == ns) {
     c = sky;
   } else {
@@ -154,18 +239,25 @@ fn toSRGB(c: vec3f) -> vec3f {
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
     let dist = length(pw.xyz / pw.w) / 1000.0;
     c = applyAP(c, i.uv, dist);
-    c = mix(c, sky, fsky);
     zdist = dist * 1000.0;
-  }
-  if (F.cascadeSplits.w > 0.0) {
-    let q = cloudsAt(i.uv, zdist);
-    c = c * q.a + q.rgb;
+    if (F.cascadeSplits.w > 0.0) { let q = cloudsAt(i.uv, zdist); c = c * q.a + q.rgb; }
+    c = mix(c, sky, fsky);
   }
   // emissive light (afterburner plumes): already depth-tested; dimmed by the same haze as what is behind it
   // its alpha hides what is behind (power wires; 0 for light)
   let em = textureLoad(emisTex, px, 0);
   c = c * (1.0 - saturate(em.a)) + em.rgb;
-  var t = aces(c * F.exposure * max(meterBuf[1], 0.01));
+  c = max(c, vec3f(0.0));
+  // eyes and film lose colour in the dark, blue last
+  c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - saturate(dot(em.rgb, vec3f(4.0)))));
+  let x = c * F.exposure * max(meterBuf[1], 0.01);
+  var t = aces(x);
+  // the curve bends each channel by itself, which turns a red sun's orange into yellow: near the horizon keep the light's own hue
+  let mx = max(max(x.r, x.g), max(x.b, 1e-6));
+  let hue = x / mx * aces(vec3f(mx)).x;
+  let white = smoothstep(2.0, 60.0, mx);
+  let lowS = smoothstep(0.26, 0.06, F.wx[7].z);
+  t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.62 * lowS);
   // dither against banding in the sky gradient
   let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
   t = toSRGB(t) + n / 255.0;

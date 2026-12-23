@@ -311,7 +311,7 @@ export async function setupFlight(renderer: Renderer, cam: Camera, canvas: HTMLC
       followGround();
       if (!paused) jet.advance(Math.min(dt, 0.05));
       ac.pose = { pos: jet.enu(), quat: jet.quat(), surf: api.override ? { ...jet.surf, ...api.override } : jet.surf, vapor: { ...vapor(paused ? 0 : Math.min(dt, 0.05)), ...api.vaporOverride } };
-      { const e = ac.pose.pos; ac.groundZ = opts.groundAt(e[0], e[1]); }
+      { const e = ac.pose.pos; ac.groundZ = opts.groundAt(e[0], e[1]); ac.airspeed = jet.air.V; }
       placeCamera(dt);
       if (pit) { pit.active = camMode === "cockpit"; pit.update(dt); }
       weatherStatus();

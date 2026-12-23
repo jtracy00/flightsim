@@ -1,6 +1,6 @@
 // Atmosphere LUT passes (compute). Prepended: frame.wgsl, atmo_common.wgsl.
 
-struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f };
+struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };
 
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var transOut: texture_storage_2d<rgba16float, write>;
@@ -14,10 +14,12 @@ struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f };
 @group(0) @binding(9) var<storage, read_write> atmoOut: Atmo;
 @group(0) @binding(10) var apTOut: texture_storage_3d<rgba16float, write>;
 
+// the night sky's own faint light, brightest low down
+const AIRGLOW = vec3f(0.0008, 0.0012, 0.0021);
 fn camR() -> f32 { return RG + max(F.camPos.z, 0.0) / 1000.0; }
 
 fn trans(r: f32, mu: f32) -> vec3f {
-  return textureSampleLevel(transIn, smp, transUV(r, mu), 0.0).rgb;
+  return textureSampleLevel(transIn, smp, transUV(r, mu), 0.0).rgb * risen(r, mu);
 }
 fn multiScat(r: f32, sunCos: f32) -> vec3f {
   let uv = vec2f(sunCos * 0.5 + 0.5, saturate((r - RG) / (RT - RG)));
@@ -80,7 +82,7 @@ fn multiscatter(@builtin(global_invocation_id) id: vec3u) {
         let ext = max(m.ext, vec3f(1e-7));
         let sT = exp(-m.ext * dt);
         let sunT = trans(pr, dot(p / pr, sun));
-        let scat = m.scatR + vec3f(m.scatM);
+        let scat = m.scatR + m.scatM;
         let S = sunT * scat / (4.0 * PI);
         L += T * (S - S * sT) / ext;
         f += T * (scat - scat * sT) / ext;
@@ -100,6 +102,7 @@ fn multiscatter(@builtin(global_invocation_id) id: vec3u) {
 
 // Single + multiple scattering along a ray from o (km) in direction d, up to tLimit km.
 var<private> scatT: vec3f;
+var<private> msK: f32 = 1.0;     // light scattered many times, dimmed under a closed deck
 
 fn scatter(o: vec3f, d: vec3f, sun: vec3f, tLimit: f32, n: i32) -> vec4f {
   let tG = raySphere(o, d, RG);
@@ -119,11 +122,12 @@ fn scatter(o: vec3f, d: vec3f, sun: vec3f, tLimit: f32, n: i32) -> vec4f {
     let ext = max(m.ext, vec3f(1e-7));
     let sT = exp(-m.ext * dt);
     let sc = dot(p / pr, sun);
-    let S = trans(pr, sc) * (m.scatR * pR + m.scatM * pM) + multiScat(pr, sc) * (m.scatR + vec3f(m.scatM));
+    let S = trans(pr, sc) * (m.scatR * pR + m.scatM * pM) + multiScat(pr, sc) * (m.scatR + m.scatM) * msK;
     L += T * (S - S * sT) / ext;
     T *= sT;
   }
   scatT = T;
+  L *= F.wx[5].rgb;
   return vec4f(L, dot(T, vec3f(1.0 / 3.0)));
 }
 
@@ -138,7 +142,7 @@ fn skyview(@builtin(global_invocation_id) id: vec3u) {
   let s = F.sunDir.z;
   let sun = vec3f(sqrt(max(1.0 - s * s, 0.0)), 0.0, s);
   let L = scatter(vec3f(0.0, 0.0, r), d, sun, 1e9, 32);
-  textureStore(skyOut, id.xy, vec4f(L.rgb, 1.0));
+  textureStore(skyOut, id.xy, vec4f(L.rgb + AIRGLOW * F.wx[5].w * exp(-4.0 * max(pv.x, 0.0)) + AIRGLOW * 0.6 * F.wx[5].w, 1.0));
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -151,6 +155,7 @@ fn aerial(@builtin(global_invocation_id) id: vec3u) {
   let sl = (f32(id.z) + 0.5) / f32(size.z);
   let dist = F.apMaxKm * sl * sl;
   let n = clamp(i32(id.z) + 2, 2, 24);
+  msK = mix(1.0, min(F.wx[3].w * 1.6, 1.0), 1.0 - smoothstep(F.wx[0].x, F.wx[0].y, F.camPos.z - F.cascadeTexel.w));
   let res = scatter(vec3f(0.0, 0.0, camR()), d, F.sunDir, dist, n);
   textureStore(apOut, id, res);
   textureStore(apTOut, id, vec4f(scatT, 1.0));
@@ -173,7 +178,14 @@ fn ambient() {
       E += L * cos(th) * sin(th) * dth * dph;
     }
   }
-  let sunG = trans(r, F.sunDir.z) * max(F.sunDir.z, 0.0);
-  atmoOut.skyAmbient = vec4f(E / PI, 1.0);
-  atmoOut.groundAmbient = vec4f(0.12 * (sunG + E) / PI, 1.0);
+  let sunG = trans(r, F.sunDir.z) * F.wx[5].rgb * max(F.sunDir.z, 0.0);
+  atmoOut.clear = vec4f(E / PI, 1.0);
+  // under cloud the blue above is hidden and the deck glows with what sun soaks through it, near grey
+  let deck = saturate((F.wx[0].z - 0.2) / 0.9) * (1.0 - smoothstep(mix(F.wx[0].x, F.wx[0].y, 0.5), F.wx[0].y, F.camPos.z - F.cascadeTexel.w));
+  let k = saturate((1.0 - F.wx[3].w) * 1.15) * deck;
+  let soak = (sunG + 0.9 * E) * mix(0.62, 0.30, smoothstep(0.5, 0.05, F.wx[3].w)) * vec3f(0.90, 1.0, 1.10);
+  let fl = vec3f(0.72, 0.80, 1.0) * F.wx[3].x * 0.35 * exp(-distance(F.camPos.xy, F.wx[3].yz) / 7000.0);
+  let sky = mix(E, soak, k);
+  atmoOut.skyAmbient = vec4f(sky / PI + fl, k);
+  atmoOut.groundAmbient = vec4f(0.12 * (sunG * mix(1.0, F.wx[3].w, deck) + sky) / PI + fl * 0.2, 1.0);
 }

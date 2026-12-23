@@ -43,6 +43,8 @@ export class Aircraft implements Drawable {
   pose?: JetPose;
   /** world height of the ground under the jet, and its albedo (concrete ~0.3) */
   groundZ = -1e4;
+  /** m/s, for rain running back over the canopy */
+  airspeed = 0;
   groundAlbedo = 0.28;
   visible = true;
   /** hide the canopy glass and pilot head when the camera is inside the cockpit */
@@ -324,7 +326,7 @@ export class Aircraft implements Drawable {
     jd.set([this.time, pose.surf.ab[0], pose.surf.ab[1], this.cockpitCam ? 1 : 0], 16);
     jd.set([pose.surf.nozzle[0], pose.surf.nozzle[1], pose.surf.rpm[0], pose.surf.rpm[1]], 20);
     jd.set([1 / OWN_SHADOW, Rb, this.ids.nozzleL ?? -1, this.ids.nozzleR ?? -1], 24);
-    jd.set([this.groundZ, this.groundAlbedo, c[2], 0], 28);
+    jd.set([this.groundZ, this.groundAlbedo, c[2], this.airspeed], 28);
     jd.set([this.markings ? this.decalCount : 0, 0, 0, 0], 32);
     jd.set([...this.zebra, 0], 36);
     const vp = pose.vapor;

@@ -1,5 +1,8 @@
 // Frame orchestration: atmosphere LUTs -> sun shadow cascades -> scene (4x MSAA HDR) -> composite.
 import { Clouds } from "./clouds";
+import { Precip } from "./precip";
+import { lightFor } from "./light";
+import { Flash, WEATHER, Weather, active, highSun, lightning, meanSun } from "./weather";
 import { mat4 } from "wgpu-matrix";
 import { Atmosphere } from "./atmosphere";
 import { Camera, V3, cross, dot, norm } from "./camera";
@@ -43,8 +46,10 @@ export interface Settings {
   sunDir: V3;
   shadows: boolean;
   renderScale: number;
-  /** share of the sky under cumulus, 0-1 (0 or absent: no clouds) */
-  clouds?: number;
+  /** clouds, rain, wind (src/weather.ts); absent: a clear sky */
+  weather?: Weather;
+  /** where the moon stands (default: south-east, 38 degrees up) */
+  moonDir?: V3;
   /** ground elevation the cloud layer stands over, m (cumulus forms ~1300 m over the ground, a mile up in Denver too) */
   cloudGround?: number;
   /** fixed drawing-buffer size in pixels (repeatable captures); default: the canvas's CSS size x renderScale */
@@ -67,10 +72,15 @@ export class Renderer {
   private emis?: GPUTexture;
   private emisResolve?: GPUTexture;
   private clouds!: Clouds;
+  readonly precip: Precip;
+  /** the lightning of the last frame (sound, checks) */
+  flash?: Flash;
+  private lastCam?: V3;
+  private camVel: V3 = [0, 0, 0];
   private compPipe: GPURenderPipeline;
   private compGroup: GPUBindGroup[] = [];
   private meterPipe: GPUComputePipeline;
-  private meterGroup?: GPUBindGroup;
+  private meterGroup: GPUBindGroup[] = [];
   /** metering state (composite.wgsl meter()): metered luminance, exposure gain, pixels metered, adapt rate */
   readonly meterBuf: GPUBuffer;
   private size = [0, 0];
@@ -103,6 +113,7 @@ export class Renderer {
     this.shadowBufs = [0, 1, 2].map(() => d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     this.atmo = new Atmosphere(d, this.frameBuf);
     this.clouds = new Clouds(d, this.frameBuf, this.atmo);
+    this.precip = new Precip(d, this.frameLayout);
     this.shadowTex = d.createTexture({
       size: [SHADOW_SIZE, SHADOW_SIZE, 3], format: DEPTH_FORMAT, label: "shadow cascades",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
@@ -174,18 +185,19 @@ export class Renderer {
         { binding: 11, resource: this.clouds.dist[k].createView() },
       ],
     }));
-    this.meterGroup = d.createBindGroup({
+    this.meterGroup = [0, 1].map((k) => d.createBindGroup({
       layout: this.meterPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.frameBuf } },
-        { binding: 1, resource: this.resolve.createView() },
-        { binding: 2, resource: this.depth.createView() },
+        { binding: 1, resource: this.resolve!.createView() },
+        { binding: 2, resource: this.depth!.createView() },
         { binding: 4, resource: this.atmo.ap.createView() },
         { binding: 6, resource: this.atmo.sampler },
         { binding: 7, resource: this.atmo.apT.createView() },
         { binding: 9, resource: { buffer: this.meterBuf } },
+        { binding: 10, resource: this.clouds.colour[k].createView() },
       ],
-    });
+    }));
   }
 
   /** Sun-aligned orthographic light frames covering three slices of the view frustum. Cascade 0 refits every
@@ -300,7 +312,10 @@ export class Renderer {
     });
   }
 
-  render(cam: Camera, s: Settings, groundZ: number, dt: number) {
+  render(cam: Camera, set: Settings, groundZ: number, dt: number) {
+    // the sun, or at night the moon, is the one light everything below works with
+    const lt = lightFor(set.sunDir, set.moonDir ?? [0.682, -0.394, 0.616]), wt = set.weather ?? WEATHER.clear;
+    const s = { ...set, sunDir: lt.dir, haze: set.haze * wt.haze };
     const canvas = this.gpu.context.canvas as HTMLCanvasElement;
     const w = s.size ? s.size[0] : Math.max(1, Math.floor(canvas.clientWidth * s.renderScale));
     const h = s.size ? s.size[1] : Math.max(1, Math.floor(canvas.clientHeight * s.renderScale));
@@ -332,15 +347,25 @@ export class Renderer {
     this.lastSplits = splits;
     const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > 300);
 
+    const fl = this.flash = lightning(wt, this.time, cam.pos);
+    if (this.lastCam && dt > 1e-4) {
+      const v = cam.pos.map((p, i) => (p - this.lastCam![i]) / dt) as V3;
+      const jump = Math.hypot(...v) > 700;                 // a preset or a capture's next view, not flight
+      for (let i = 0; i < 3; i++) this.camVel[i] = jump ? 0 : this.camVel[i] + (v[i] - this.camVel[i]) * 0.5;
+    }
+    this.lastCam = [...cam.pos] as V3;
+    this.precip.update(wt, fl, cam.pos, this.camVel, groundZ, s.cloudGround ?? 0, dt, this.time, this.frozenTime != null);
     const base: FrameData = {
       viewProj: vp, invViewProj: inv, shadowVP: svp, camPos: cam.pos, time: this.time,
       sunDir: s.sunDir, exposure: s.exposure, camFwd: cam.forward, isShadow: false, camRight: cam.right,
       tanHalfFovY: Math.tan(cam.fovY / 2), camUp: cam.up, aspect: cam.aspect, viewport: [w, h],
       apMaxKm: 150, haze: s.haze, cascadeSplits: [...splits, 0],
       cascadeTexel: [...texel, s.cloudGround ?? 0], treeLod: [0.05, 0.012, 0.0006, 0],
+      wx: new Float32Array([wt.base, wt.top, wt.cover, wt.sheet, wt.storm, wt.alto, wt.cirrus, wt.dens, wt.rain, wt.snow, wt.wet, wt.fog,
+        fl.glow, fl.x, fl.y, meanSun(wt), wt.wind[0], wt.wind[1], wt.fogH, 0, ...lt.E, lt.night, ...lt.moon, 0, ...lt.sun, highSun(wt)]),
     };
     if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
-    const cover = base.cascadeSplits[3] = s.clouds ?? 0;
+    const cover = base.cascadeSplits[3] = active(wt) ? 1 : 0;
     this.device.queue.writeBuffer(this.frameBuf, 0, packFrame(base));
     const fwd = norm([-s.sunDir[0], -s.sunDir[1], -s.sunDir[2]]);
     const upRef: V3 = Math.abs(fwd[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
@@ -366,7 +391,7 @@ export class Renderer {
     const ctx: FrameContext = { cam, time: this.time, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
       cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup };
     for (const dr of this.drawables) dr.prepare?.(enc, ctx);
-    this.clouds.shadow(enc, cover, s.sunDir);
+    this.clouds.shadow(enc, wt, s.sunDir);
 
     if (s.shadows) {
       for (let k = 0; k < 3; k++) {
@@ -396,6 +421,7 @@ export class Renderer {
       depthStencilAttachment: { view: this.depth!.createView(), depthReadOnly: true },
     });
     for (const dr of this.drawables) dr.drawEmissive?.(ep, this.mainGroup);
+    this.precip.draw(ep, this.mainGroup);
     ep.end();
 
     if (cover > 0) this.clouds.march(enc, vp as Float32Array, cam.pos, this.ts("clouds") as GPUComputePassTimestampWrites | undefined);
@@ -404,7 +430,7 @@ export class Renderer {
     this.device.queue.writeBuffer(this.meterBuf, 12, new Float32Array([this.frozenTime != null ? 1 : 1 - Math.exp(-dt / 0.5)]));
     const mp = enc.beginComputePass({ label: "meter" });
     mp.setPipeline(this.meterPipe);
-    mp.setBindGroup(0, this.meterGroup!);
+    mp.setBindGroup(0, this.meterGroup[this.clouds.now]);
     mp.dispatchWorkgroups(1);
     mp.end();
     const cp = enc.beginRenderPass({

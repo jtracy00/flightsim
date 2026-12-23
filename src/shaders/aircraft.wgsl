@@ -8,7 +8,7 @@ struct Jet {
   misc: vec4f,           // time, ab L, ab R, cockpit camera
   noz: vec4f,            // nozzle open L, R, rpm L, R
   sh: vec4f,             // 1/shadow size, bounds radius, nozzle part L, nozzle part R
-  gnd: vec4f,            // ground height (world z), ground albedo, -, -
+  gnd: vec4f,            // ground height (world z), ground albedo, camera z, airspeed
   mk: vec4f,             // decal count, -, -, -
   dbg: vec4f,            // zebra: on, stripes per radian, mode (see zebra()), -
   vap: vec4f,            // condensation: LEX vortex, wing sheet, vapour cone, alpha
@@ -202,7 +202,7 @@ fn ownShadowAt(world: vec3f, n: vec3f) -> f32 {
 fn groundRadiance(wz: f32) -> vec3f {
   let agl = max(wz - J.gnd.x, 0.0);
   let rho = mix(J.gnd.y, 0.12, smoothstep(10.0, 600.0, agl));
-  let lit = sunLight(J.gnd.x) * max(F.sunDir.z, 0.0) * rho / PI * mix(0.75, 1.0, smoothstep(2.0, 40.0, agl));
+  let lit = jetSun(J.gnd.x) * max(F.sunDir.z, 0.0) * rho / PI * mix(0.75, 1.0, smoothstep(2.0, 40.0, agl));
   return lit + atmo.skyAmbient.rgb * rho * 0.5;
 }
 
@@ -522,7 +522,7 @@ fn light(i: VO, m: Mat, n: vec3f) -> vec3f {
   let v = normalize(-i.world);
   let wz = i.world.z + F.camPos.z;
   let L = F.sunDir;
-  let E = sunLight(wz);
+  let E = jetSun(wz);
   let ndl = max(dot(n, L), 0.0);
   let ndv = max(dot(n, v), 1e-3);
   let sh = ownShadowAt(i.world, n) * smoothstep(-0.02, 0.06, dot(normalize(i.nrm), L) + 0.04);
@@ -597,7 +597,7 @@ fn zebra(i: VO, n: vec3f, id: u32) -> vec3f {
   // sun glint
   let hh = normalize(F.sunDir + v);
   let sh = ownShadowAt(i.world, n);
-  refl += sunLight(i.world.z + F.camPos.z) * pow(max(dot(n, hh), 0.0), 900.0) * 6.0 * Fr * sh;
+  refl += jetSun(i.world.z + F.camPos.z) * pow(max(dot(n, hh), 0.0), 900.0) * 6.0 * Fr * sh;
   // transmission: gold-tinted coating absorbs a little; alpha = 1 - transmission
   let T = (1.0 - Fr) * 0.48;
   let tint = vec3f(1.0, 0.93, 0.78);
@@ -617,12 +617,35 @@ fn zebra(i: VO, n: vec3f, id: u32) -> vec3f {
   let Fr = 0.039 + 0.961 * pow(1.0 - ndv, 5.0);
   let r = reflect(-v, n);
   // reflected ray: mostly back into the dim pit; up-going rays see sky through the opposite side
-  let pit = atmo.skyAmbient.rgb * 0.05 + sunLight(i.world.z + F.camPos.z) * max(F.sunDir.z, 0.0) * 0.012;
+  let pit = atmo.skyAmbient.rgb * 0.05 + jetSun(i.world.z + F.camPos.z) * max(F.sunDir.z, 0.0) * 0.012;
   let refl = mix(pit, skyRadiance(normalize(vec3f(r.xy, max(r.z, 0.02)))) * 0.5, smoothstep(-0.1, 0.4, r.z));
   let toSun = max(dot(-v, F.sunDir), 0.0);
   let scratch = 0.6 + 0.8 * vn3(i.body * vec3f(5.0, 260.0, 260.0));
-  let haze = sunLight(i.world.z + F.camPos.z) * (pow(toSun, 12.0) * 0.010 + pow(toSun, 200.0) * 0.06) * scratch;
-  return vec4f(refl * Fr + haze * vec3f(1.0, 0.95, 0.85), 0.0);
+  let haze = jetSun(i.world.z + F.camPos.z) * (pow(toSun, 12.0) * 0.010 + pow(toSun, 200.0) * 0.06) * scratch;
+  // rain on the glass (Phase 16): beads that sit at rest, threads that run aft with the air
+  var wetA = 0.0; var wetL = vec3f(0.0);
+  if (F.wx[2].x > 0.0 && F.camPos.z - F.cascadeTexel.w < F.wx[0].x + 200.0) {
+    var here = F.wx[2].x;
+    if (F.wx[1].x > 0.0) { here *= textureSampleLevel(cloudT, repSmp, (F.camPos.xy - F.wx[4].xy * F.time) / 49152.0, 0.0).g; }
+    let run = saturate(J.gnd.w / 60.0);
+    // around the hoop and along the body; streaks slide aft (-x)
+    let u = atan2(i.body.y, -i.body.z - 0.5) * 0.55; let x = i.body.x;
+    for (var k = 0; k < 2; k++) {
+      let sc = select(vec2f(38.0, 70.0), vec2f(75.0, 120.0), k == 1) * mix(vec2f(1.6), vec2f(0.32, 1.15), run);
+      let q = vec2f(x + F.time * run * select(1.3, 2.1, k == 1), u + 0.0015 * sin(x * 23.0 + floor(u * 90.0)) * run) * sc + f32(k) * 17.3;
+      let c = floor(q); let h = vec2f(h21(c), h21(c + 31.7)); let life = fract(F.time * 0.35 + h21(c + 5.1) * 7.0);
+      if (h.x > here * 0.6) { continue; }
+      let r = (fract(q) - 0.25 - 0.5 * h) / mix(0.24, 0.13, h.y);
+      let d2 = dot(r, r);
+      if (d2 < 1.0) {
+        let b = (1.0 - d2) * mix(1.0 - life * life, 1.0, run);
+        // a bead is a small lens: bright low (the sky, upside down), dark rim
+        let up = dot(normalize(F.camUp), n);
+        wetA = max(wetA, b * 0.42 * (1.0 - smoothstep(-0.05, 0.20, v.z))); wetL += (1.0 - smoothstep(-0.05, 0.20, v.z)) * skyRadiance(normalize(vec3f(-v.xy, 0.35 + 0.4 * r.y))) * b * (0.55 + 0.35 * r.y);
+      }
+    }
+  }
+  return vec4f(refl * Fr + haze * vec3f(1.0, 0.95, 0.85) + wetL * 0.42, wetA * 0.5);
 }
 
 // ---------------------------------------------------------------- afterburner plume (volumetric, ray-marched)
@@ -889,7 +912,7 @@ fn hgPhase(c: f32, g: f32) -> f32 { let g2 = g * g; return (1.0 - g2) / (4.0 * P
 /** in-scattered light per unit opacity for droplets (forward-peaked) at world height wz, view direction rdW */
 fn vaporLight(rdW: vec3f, wz: f32) -> vec3f {
   let ph = hgPhase(dot(rdW, F.sunDir), 0.6) * 0.75 + 0.25 / (4.0 * PI);
-  return sunLight(wz) * ph * 2.2 * step(0.0, F.sunDir.z + 0.05) + atmo.skyAmbient.rgb * 0.9;
+  return jetSun(wz) * ph * 2.2 * step(0.0, F.sunDir.z + 0.05) + atmo.skyAmbient.rgb * 0.9;
 }
 
 @fragment fn fsVapor(i: VPO) -> @location(0) vec4f { return vaporMarch(i, true); }

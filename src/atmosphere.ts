@@ -28,7 +28,7 @@ export class Atmosphere {
     this.sky = tex(192, 108, 1, "skyview");
     this.ap = tex(32, 32, 32, "aerial");
     this.apT = tex(32, 32, 32, "aerial transmittance");
-    this.atmoBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE });
+    this.atmoBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.STORAGE });
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", addressModeW: "clamp-to-edge" });
     const mod = shader(device, frameWGSL + atmoCommon + atmoWGSL, "atmosphere.wgsl");
     for (const e of ["transmittance", "multiscatter", "skyview", "aerial", "ambient"]) {

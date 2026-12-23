@@ -170,7 +170,7 @@ fn pitMaterial(i: PO) -> PMat {
   let wz = i.world.z + F.camPos.z;
   let L = F.sunDir;
   // sunlight reaches the pit through the canopy acrylic (~85% at normal-ish incidence)
-  let E = sunLight(wz) * 0.85;
+  let E = jetSun(wz) * 0.85;
   let ndl = max(dot(n, L), 0.0);
   let ndv = max(dot(n, v), 1e-3);
   let sh = ownShadowAt(i.world, n);
@@ -188,7 +188,7 @@ fn pitMaterial(i: PO) -> PMat {
   let diffuse = m.albedo / PI * E * ndl * sh;
   // sky through the canopy from above, light bounced off the sunlit pit interior from all around
   let sky = atmo.skyAmbient.rgb * (0.55 + 0.45 * n.z) * 0.85;
-  let bounce = sunLight(wz) * max(L.z, 0.0) * 0.045 * 0.85;
+  let bounce = jetSun(wz) * max(L.z, 0.0) * 0.045 * 0.85;
   let amb = m.albedo * (sky + bounce) * ao;
   let r = reflect(-v, n);
   let env = envRadiance(r) * envBRDF(vec3f(m.f0), m.rough, ndv) * saturate(ao * 1.3 - 0.15);
@@ -196,7 +196,7 @@ fn pitMaterial(i: PO) -> PMat {
   var glass = vec3f(0.0);
   if (m.clear > 0.0) {
     let Fg = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-    glass = (envRadiance(r) * saturate(ao * 1.3 - 0.15) * Fg + sunLight(wz) * 0.85 * pow(max(dot(n, h), 0.0), 2000.0) * 40.0 * Fg * sh) * m.clear;
+    glass = (envRadiance(r) * saturate(ao * 1.3 - 0.15) * Fg + jetSun(wz) * 0.85 * pow(max(dot(n, h), 0.0), 2000.0) * 40.0 * Fg * sh) * m.clear;
   }
   // flood lights (night): warm-white fill from above the consoles
   let flood = m.albedo * P.misc.y * 3.0 * NIT * ao * ao;   // ~3 nit-equivalent fill on white at full: floods are a dim wash, legends and displays dominate

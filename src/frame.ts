@@ -3,7 +3,7 @@ import frameWGSL from "./shaders/frame.wgsl?raw";
 import atmoCommon from "./shaders/atmo_common.wgsl?raw";
 import renderCommon from "./shaders/render_common.wgsl?raw";
 
-export const FRAME_FLOATS = 116;
+export const FRAME_FLOATS = 148;
 export const HDR_FORMAT: GPUTextureFormat = "rgba16float";
 export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
 export const SHADOW_SIZE = 2048;
@@ -32,6 +32,8 @@ export interface FrameData {
   cascadeSplits: number[];
   cascadeTexel: number[];
   treeLod: number[];
+  /** weather, light and moon: 8 vec4 (frame.wgsl wx) */
+  wx: Float32Array;
 }
 
 export function packFrame(d: FrameData): Float32Array {
@@ -48,6 +50,7 @@ export function packFrame(d: FrameData): Float32Array {
   f.set(d.cascadeSplits, 104);
   f.set(d.cascadeTexel, 108);
   f.set(d.treeLod, 112);
+  f.set(d.wx, 116);
   return f;
 }
 

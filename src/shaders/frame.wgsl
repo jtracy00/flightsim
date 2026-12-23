@@ -1,4 +1,4 @@
-// Per-pass constants. Must match writeFrame() in src/frame.ts (116 floats).
+// Per-pass constants. Must match writeFrame() in src/frame.ts (148 floats).
 // All matrices take camera-relative positions (world - camPos).
 struct Frame {
   viewProj: mat4x4f,
@@ -13,4 +13,9 @@ struct Frame {
   cascadeSplits: vec4f,             // view distances (m) where cascades 0,1,2 end
   cascadeTexel: vec4f,              // world size of a shadow texel per cascade (m); w: the ground the clouds stand over (m)
   treeLod: vec4f,                   // screen-size thresholds: mesh LOD0, mesh LOD1, cull; w = impostor fade
+  // the weather (src/weather.ts), heights over the ground the clouds stand on, m:
+  // 0: low deck base, top, cover, sheet   1: storm, mid layer, ice cloud, density   2: rain, snow, wet ground, fog at the ground (1/m)
+  // 3: flash, its x, y, mean sunlight under the sky   4: wind x, y, fog height, 0   5: the light's strength (rgb), night
+  // 6: to the moon, 0   7: to the sun (sunDir is the moon at night), sunlight through the mid and high layers
+  wx: array<vec4f, 8>,
 };

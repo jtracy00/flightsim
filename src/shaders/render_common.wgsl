@@ -1,7 +1,7 @@
 // Shared by every scene shader: frame constants, sun and sky light, shadows, noise.
 // (prepended after frame.wgsl and atmo_common.wgsl)
 
-struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f };
+struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };   // skyAmbient.w: share of the sky behind cloud
 
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var shadowMap: texture_depth_2d_array;
@@ -18,28 +18,36 @@ fn camRadiusKm() -> f32 { return RG + max(F.camPos.z, 0.0) / 1000.0; }
 // Sun illuminance arriving at elevation z (m).
 fn sunLight(z: f32) -> vec3f {
   let r = RG + max(z, 0.0) / 1000.0;
-  return textureSampleLevel(transLUT, linSmp, transUV(r, F.sunDir.z), 0.0).rgb;
+  return textureSampleLevel(transLUT, linSmp, transUV(r, F.sunDir.z), 0.0).rgb * risen(r, F.sunDir.z) * F.wx[5].rgb;
 }
 
 // Sky radiance in direction dir as seen from the camera (no sun disc).
 fn skyRadiance(dir: vec3f) -> vec3f {
   let uv = skyViewUV(camRadiusKm(), dir.z, lightViewCos(dir, F.sunDir));
-  return textureSampleLevel(skyLUT, linSmp, uv, 0.0).rgb;
+  let L = textureSampleLevel(skyLUT, linSmp, uv, 0.0).rgb;
+  // a closed deck is what reflections see: grey, brighter overhead
+  return mix(L, atmo.skyAmbient.rgb * (0.75 + 0.5 * max(dir.z, 0.0)), atmo.skyAmbient.w);
 }
 
 fn ambientFor(n: vec3f) -> vec3f {
   return atmo.skyAmbient.rgb * (0.5 + 0.5 * n.z) + atmo.groundAmbient.rgb * (0.5 - 0.5 * n.z);
 }
 
-// Sunlight left by the clouds (clouds.wgsl cBase, cTop, PER, DRIFT): the shadow map holds the layer seen from its base plane
-// along the sun, so a point looks up where its own sun ray crosses that plane.
+// Sunlight left by the clouds (clouds.wgsl shadow, PER): the shadow map holds the low deck seen from its base plane along
+// the sun, so a point looks up where its own sun ray crosses that plane. Low suns see too much cloud for that: the sky's mean.
 fn cloudShade(world: vec3f) -> f32 {
-  if (F.cascadeSplits.w <= 0.0 || F.sunDir.z < 0.03) { return 1.0; }
-  let k = (1300.0 + F.cascadeTexel.w - world.z) / max(F.sunDir.z, 0.1);
-  let q = world.xy + F.sunDir.xy * k - vec2f(6.4, 4.8) * F.time;
-  let t = textureSampleLevel(cloudT, repSmp, q / 24576.0, 0.0).r;
-  return mix(t, 1.0, max(smoothstep(1300.0, 2250.0, world.z - F.cascadeTexel.w), smoothstep(0.12, 0.03, F.sunDir.z)));
+  if (F.cascadeSplits.w <= 0.0) { return 1.0; }
+  if (F.wx[0].z <= 0.01) { return F.wx[7].w; }
+  let h = world.z - F.cascadeTexel.w;
+  let q = world.xy + F.sunDir.xy * (F.wx[0].x - h) / max(F.sunDir.z, 0.1) - F.wx[4].xy * F.time;
+  let t = textureSampleLevel(cloudT, repSmp, q / 49152.0, 0.0).r * F.wx[7].w;
+  return mix(mix(F.wx[3].w, t, smoothstep(0.03, 0.12, F.sunDir.z)), F.wx[7].w, smoothstep(F.wx[0].x, min(F.wx[0].y, F.wx[0].x + 2500.0), h));
 }
+
+// Sunlight at the jet, clouds over it included (its shaders have their own shadow map and are never far from the camera).
+fn jetSun(z: f32) -> vec3f { return sunLight(z) * cloudShade(vec3f(F.camPos.xy, z)); }
+// Sunlight the surroundings bounce about: what the sky lets through on average.
+fn sunFill(z: f32) -> vec3f { return sunLight(z) * F.wx[3].w; }
 
 // Sunlight arriving at a point: scene shadows and clouds. 1 = lit.
 fn shadowAt(world: vec3f, n: vec3f) -> f32 {

@@ -254,7 +254,7 @@ fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint
     S.m = (A.m * (1.0 - k) + B.m * k) * n1; S.v = (A.v * (1.0 - k) + B.v * k);
   } else { S = sea(rel.xy, dx, dy, w, vec2f(0.0)); }
   // ripples shorter than the patches carry (under ~9 cm), and the sun's own width
-  let var2 = S.v + vec2f(0.0035 * wind * wind + 0.00004);
+  let var2 = S.v + vec2f(0.0035 * wind * wind + 0.00004 + 0.006 * F.wx[2].x);     // drops pock the surface
   let vh = V.xy / max(length(V.xy), 1e-3);
   let sv = sqrt(dot(var2, vh * vh));
   // sky: three facets across the slopes toward and away from the eye, by how much of each it sees
@@ -817,6 +817,17 @@ fn fs(i: VOut) -> FOut {
   let wet = saturate(smoothstep(0.12, 0.45, wnear) * level * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
+  // rain (Phase 16): soaked ground is darker, paving shines and holds puddles in its hollows
+  let paved = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
+  var rainW = F.wx[2].z;
+  if (rainW > 0.0 && F.wx[1].x > 0.0) { rainW *= mix(0.25, 1.0, textureSampleLevel(cloudT, repSmp, (i.world.xy - F.wx[4].xy * F.time) / 49152.0, 0.0).g); }
+  alb *= mix(1.0, mix(0.66, 0.58, paved), rainW);
+  rough = mix(rough, 0.38, rainW * paved);
+  var pool = 0.0;
+  if (rainW > 0.0) {
+    let lowN = vn(i.world.xy * 0.045) * 0.55 + vn(i.world.xy * 0.21 + 9.0) * 0.45;
+    pool = smoothstep(0.64 - 0.08 * paved, 0.72 - 0.05 * paved, lowN) * rainW * smoothstep(0.985, 0.998, ng.z) * mix(0.45 * (1.0 - saturate(mw.a * i.hasMat)), 1.0, paved);
+  }
   // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly
   // in their shade, which texels of metres smear to grey (Boulder and pax from 1500 m: 6 points too few dark pixels
   // in the forest, 6B.0). Same fade as the trees' CANOPY_VIS; FLOOR_VIS is the sun the floor keeps there
@@ -828,10 +839,25 @@ fn fs(i: VOut) -> FOut {
   // every forest beyond 4 km stood at a fifth of its sunlight, a navy block beside the surroundings)
   let sh = shadowAt(i.world, n) * mix(1.0, FLOOR_VIS, smoothstep(0.3, 2.0, ftx) * saturate(mw.a * i.hasMat) * (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))));
   var land = shade(alb, n, V, i.world, rough, 0.03, sh);
+  var film = vec4f(0.0);
+  if (rainW > 0.0) {
+    var wn = mix(n, vec3f(0.0, 0.0, 1.0), 0.6 + 0.4 * pool);
+    let fine = saturate((0.05 - pfw) / 0.04) * F.wx[2].x;
+    if (fine > 0.0) {
+      // rings where drops strike
+      let q = i.world.xy * 3.3; let c0 = floor(q); let h = h21(c0 + floor(F.time * 1.7 + h21(c0) * 9.0)); let r = fract(q) - 0.3 - 0.4 * vec2f(h, h21(c0 + h));
+      let ph = fract(F.time * 1.7 + h21(c0) * 9.0); let d = length(r);
+      wn = normalize(wn + vec3f(r / max(d, 0.01), 0.0) * sin((d - ph * 0.45) * 60.0) * exp(-pow((d - ph * 0.45) * 14.0, 2.0)) * (1.0 - ph) * 0.16 * fine);
+    }
+    let R = reflect(-V, normalize(wn));
+    let fr = 0.02 + 0.98 * pow(1.0 - saturate(dot(wn, V)), 5.0);
+    film = vec4f(skyRadiance(normalize(vec3f(R.xy, max(R.z, 0.02)))), fr * max(pool, 0.38 * rainW * paved));
+  }
+
   // shadowed ground also sees sunlit surroundings (facades across a street, crowns around a clearing), which
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
   // to the street photos (WORKPLAN 5B.4)
-  land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
+  land += alb * (1.0 - sh) * sunFill(i.world.z) * max(F.sunDir.z, 0.0) / PI * 0.09 * vec3f(1.0, 0.96, 0.9);
   // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), off the forest floor
   // (under a canopy the surroundings are leaves; WORKPLAN 5B.6)
   land += alb * (1.0 - sh) * dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5
@@ -839,8 +865,9 @@ fn fs(i: VOut) -> FOut {
   // ... where the leaves pass and scatter sunlight down: shade under a canopy is lit green-yellow from above, not
   // by blue sky alone (Boulder from above: the render's shade pixels B/G 1.2-1.5, the photo's 0.65-0.76; 6B.0)
   // (only where the map resolves crowns: past that FLOOR_VIS stands for the floor's whole shade, fill included)
-  land += alb * (1.0 - sh) * sunLight(i.world.z) * max(F.sunDir.z, 0.0) / PI * FLOOR_FILL * saturate(mw.a * i.hasMat)
+  land += alb * (1.0 - sh) * sunFill(i.world.z) * max(F.sunDir.z, 0.0) / PI * FLOOR_FILL * saturate(mw.a * i.hasMat)
         * (1.0 - smoothstep(0.3, 2.0, ftx)) * vec3f(0.95, 1.0, 0.7);
+  land = mix(land * (1.0 - 0.25 * pool), film.rgb, film.a);
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one
