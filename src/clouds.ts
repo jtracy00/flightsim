@@ -6,7 +6,7 @@ import atmoCommon from "./shaders/atmo_common.wgsl?raw";
 import type { Weather } from "./weather";
 import cloudsWGSL from "./shaders/clouds.wgsl?raw";
 
-const NOISE = 128, MAP = 512, SHADOW = 1024;
+const NOISE = 128, MIPS = 6, MAP = 1024, SHADOW = 1024;
 
 export class Clouds {
   /** r: sunlight at the cloud base, g: rain; one period of the pattern */
@@ -19,33 +19,52 @@ export class Clouds {
   colour: GPUTexture[] = [];
   dist: GPUTexture[] = [];
   now = 0;
+  /** screen pixels per cloud ray, each way (renderer settings.cloudScale) */
+  scale = 2;
   private frameNo = 0;
   private prev: GPUBuffer;
   private last?: { vp: Float32Array; cam: number[]  };
   private noise: GPUTexture;
   private pMarch: GPUComputePipeline;
+  private pCarry: GPUComputePipeline;
   private pShadow: GPUComputePipeline;
   private gMarch: GPUBindGroup[] = [];
   private gShadow: GPUBindGroup;
-  private key = "";
+  private key = ""; private mapKey = "";
 
   constructor(private d: GPUDevice, private frame: GPUBuffer, private atmo: { trans: GPUTexture; ap: GPUTexture; apT: GPUTexture; sky: GPUTexture; atmoBuf: GPUBuffer; sampler: GPUSampler }) {
     const T = GPUTextureUsage;
-    this.noise = d.createTexture({ size: [NOISE, NOISE, NOISE], dimension: "3d", format: "rgba16float", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label: "cloud noise" });
+    this.noise = d.createTexture({ size: [NOISE, NOISE, NOISE], mipLevelCount: MIPS, dimension: "3d", format: "rgba16float", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label: "cloud noise" });
     this.shadowTex = d.createTexture({ size: [SHADOW, SHADOW], format: "rgba16float", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label: "cloud shadow" });
-    this.map = d.createTexture({ size: [MAP, MAP], format: "rgba16float", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label: "cloud map" });
-    this.rep = d.createSampler({ addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat", magFilter: "linear", minFilter: "linear" });
+    this.map = d.createTexture({ size: [MAP, MAP], format: "rgba16float", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING | T.COPY_SRC, label: "cloud map" });
+    this.rep = d.createSampler({ addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
     this.prev = d.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: "cloud last view" });
     const mod = shader(d, frameWGSL + atmoCommon + cloudsWGSL, "clouds.wgsl");
     const pipe = (entryPoint: string) => d.createComputePipeline({ layout: "auto", label: `cloud ${entryPoint}`, compute: { module: mod, entryPoint } });
-    this.pMarch = pipe("march");
+    // the two march passes share one layout
+    const V = GPUShaderStage.COMPUTE, tex = (binding: number, sampleType: GPUTextureSampleType = "float", viewDimension: GPUTextureViewDimension = "2d", multisampled = false) => ({ binding, visibility: V, texture: { sampleType, viewDimension, multisampled } });
+    const lay = d.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: V, buffer: {} }, tex(1, "depth", "2d", true), tex(2), { binding: 3, visibility: V, sampler: {} }, tex(4, "float", "3d"), { binding: 5, visibility: V, sampler: {} },
+      tex(6, "float", "3d"), tex(7, "float", "3d"), { binding: 8, visibility: V, buffer: { type: "read-only-storage" } },
+      { binding: 9, visibility: V, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: V, storageTexture: { format: "rg32float" } },
+      { binding: 13, visibility: V, buffer: {} }, tex(14, "unfilterable-float"), tex(15, "unfilterable-float"), tex(16), tex(17), tex(18)] });
+    const shared = d.createPipelineLayout({ bindGroupLayouts: [lay] });
+    this.pMarch = d.createComputePipeline({ layout: shared, label: "cloud march", compute: { module: mod, entryPoint: "march" } });
+    this.pCarry = d.createComputePipeline({ layout: shared, label: "cloud carry", compute: { module: mod, entryPoint: "carry" } });
     this.pShadow = pipe("shadow");
     this.pMap = pipe("wmap");
     const pn = pipe("noise");
     const enc = d.createCommandEncoder(), p = enc.beginComputePass({ label: "cloud noise" });
     p.setPipeline(pn);
-    p.setBindGroup(0, d.createBindGroup({ layout: pn.getBindGroupLayout(0), entries: [{ binding: 12, resource: this.noise.createView() }] }));
+    p.setBindGroup(0, d.createBindGroup({ layout: pn.getBindGroupLayout(0), entries: [{ binding: 12, resource: this.noise.createView({ mipLevelCount: 1 }) }] }));
     p.dispatchWorkgroups(NOISE / 4, NOISE / 4, NOISE / 4);
+    const ph = pipe("halve");
+    p.setPipeline(ph);
+    for (let m = 1; m < MIPS; m++) {
+      const view = (baseMipLevel: number) => this.noise.createView({ baseMipLevel, mipLevelCount: 1 }), n = Math.max(1, (NOISE >> m) / 4);
+      p.setBindGroup(0, d.createBindGroup({ layout: ph.getBindGroupLayout(0), entries: [{ binding: 12, resource: view(m) }, { binding: 19, resource: view(m - 1) }] }));
+      p.dispatchWorkgroups(n, n, n);
+    }
     p.end();
     d.queue.submit([enc.finish()]);
     this.gShadow = d.createBindGroup({ layout: this.pShadow.getBindGroupLayout(0), entries: [
@@ -59,7 +78,7 @@ export class Clouds {
   /** (Re)make the low-resolution targets for a w x h view with this depth buffer. */
   resize(w: number, h: number, depth: GPUTexture) {
     for (const t of [...this.colour, ...this.dist]) t.destroy();
-    const T = GPUTextureUsage, size = [Math.ceil(w / 3), Math.ceil(h / 3)];
+    const T = GPUTextureUsage, size = [Math.ceil(w / this.scale), Math.ceil(h / this.scale)];
     const make = (format: GPUTextureFormat, label: string) => [0, 1].map(() => this.d.createTexture({ size, format, usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label }));
     this.colour = make("rgba16float", "clouds");
     this.dist = make("rg32float", "cloud ray length");
@@ -82,7 +101,8 @@ export class Clouds {
     if (key === this.key || (w.cover <= 0.01 && w.storm <= 0.01)) return;
     this.key = key;
     const p = enc.beginComputePass({ label: "cloud shadow" });
-    p.setPipeline(this.pMap); p.setBindGroup(0, this.gMap); p.dispatchWorkgroups(MAP / 8, MAP / 8);
+    const mk = key.split(",").slice(0, 9).join();
+    if (mk !== this.mapKey) { this.mapKey = mk; p.setPipeline(this.pMap); p.setBindGroup(0, this.gMap); p.dispatchWorkgroups(MAP / 8, MAP / 8); }
     p.setPipeline(this.pShadow); p.setBindGroup(0, this.gShadow); p.dispatchWorkgroups(SHADOW / 8, SHADOW / 8);
     p.end();
   }
@@ -99,7 +119,9 @@ export class Clouds {
     this.last = { vp: vp.slice() as Float32Array, cam: [...cam] };
     const p = enc.beginComputePass({ label: "clouds", timestampWrites });
     p.setPipeline(this.pMarch); p.setBindGroup(0, this.gMarch[this.now]);
-    p.dispatchWorkgroups(Math.ceil(this.colour[0].width / 8), Math.ceil(this.colour[0].height / 8));
+    const W = this.colour[0].width, H = this.colour[0].height, q = keep > 0 ? 16 : 8;
+    p.dispatchWorkgroups(Math.ceil(W / q), Math.ceil(H / q));
+    if (keep > 0) { p.setPipeline(this.pCarry); p.dispatchWorkgroups(Math.ceil(W / 8), Math.ceil(H / 8)); }
     p.end();
   }
 }

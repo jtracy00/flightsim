@@ -5,7 +5,7 @@
 type V3 = [number, number, number];
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** strength of the sun by its height, degrees: log2 steps between the keys */
-const LIFT: [number, number][] = [[8, 0], [4, 0.35], [2, 0.8], [0, 1.6], [-2, 2.7], [-4, 3.9], [-6, 5.0], [-8, 5.6], [-10, 5.6]];
+const LIFT: [number, number][] = [[8, 0], [4, 0.35], [2, 0.8], [0, 1.6], [-2, 2.9], [-4, 4.5], [-6, 5.8], [-8, 6.3], [-10, 6.0]];
 const MOON = 0.11;
 
 export interface Light { dir: V3; E: V3; night: number; sun: V3; moon: V3 }

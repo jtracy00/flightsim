@@ -161,7 +161,7 @@ var<workgroup> mW: array<f32, 256>;
     let z = textureLoad(depthTex, px, 0);
     // cloud fills a pixel like ground does, but white: it may stand well over the middle of the scale
     let q = select(vec4f(0.0, 0.0, 0.0, 1.0), textureLoad(cloudC, vec2i(g * vec2f(textureDimensions(cloudC))), 0), F.cascadeSplits.w > 0.0);
-    let cl = max(q.rgb, vec3f(0.0)) * 0.42;
+    let cl = max(q.rgb, vec3f(0.0)) * 0.55;
     if (z <= 0.0) {
       if (q.a > 0.35) { continue; }
       s += log2(max(dot(cl * F.exposure, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)); wsum += 1.0;
@@ -250,14 +250,19 @@ fn toSRGB(c: vec3f) -> vec3f {
   c = max(c, vec3f(0.0));
   // eyes and film lose colour in the dark, blue last
   c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - saturate(dot(em.rgb, vec3f(4.0)))));
+  // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
+  let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
+  let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
+  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(0.38)), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
+  // after sunset the light is the high blue sky's: film and cameras set for day record it blue
+  c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
   let x = c * F.exposure * max(meterBuf[1], 0.01);
   var t = aces(x);
   // the curve bends each channel by itself, which turns a red sun's orange into yellow: near the horizon keep the light's own hue
   let mx = max(max(x.r, x.g), max(x.b, 1e-6));
   let hue = x / mx * aces(vec3f(mx)).x;
   let white = smoothstep(2.0, 60.0, mx);
-  let lowS = smoothstep(0.26, 0.06, F.wx[7].z);
-  t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.62 * lowS);
+  t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.40 * lowS);
   // dither against banding in the sky gradient
   let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
   t = toSRGB(t) + n / 255.0;

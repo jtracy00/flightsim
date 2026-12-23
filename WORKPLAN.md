@@ -36,6 +36,10 @@ against photos like the trees.
 8. Packaging and machine-to-machine
 9. Visuals/physics split (design now, build later)
 10. Order, effort and risks
+15. The photo's own shadows taken out (paused 2026-12-23)
+16. Weather, sky and light (added 2026-12-23; storms still open)
+17. Night: ground lights (planned)
+18. Seasons (planned)
 
 ---
 
@@ -47,10 +51,12 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
   bridges, stucco Arizona. 14: close-up ground.
   **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
+- **Phase 16 (weather, sky) is built and matched to photos except storms**; see its "Still wrong" list. 17 (night lights) and 18 (seasons) are planned.
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
   needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
   forced, the sim reads the loose tiles (water streaks) until the region is packed again.
-- Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?forest=`, `?grass=0..3` (3D grass
+- Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?weather=clear|fair|highs|towering|broken|overcast|rain|storm|snow|fog`, `?sunaz=`, `?sunel=`,
+  `?cloudres=1` (a cloud ray per pixel, for a stronger machine; default 2), `?forest=`, `?grass=0..3` (3D grass
   reach and density; default 1, 0 = off).
   `tools/rb/shade.py` `ON = False`: taking shadows out of the photo, tried and parked (13.7).
 - Without true colour yet: `fallon_dev`, `knhk`, `pax_north` (not rebuilt; fallon_dev has no `_veg` lidar tiles and would switch to a 2019 0.6 m photo).
@@ -2292,8 +2298,7 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 - **Done when**: each region passes the Phase 2–6 criteria with its own references.
 
 ### 7.2 Conditions
-- **Do**: dawn/dusk, overcast, and leaf-off season (deciduous species get a leaf-off LOD set); night
-  lights later.
+- **Do**: dawn/dusk and overcast are in Phase 16; night lights are Phase 17; leaf-off and the other seasons are Phase 18.
 - **Done when**: each condition has a reference-matched sheet in R1.
 
 ### 7.3 Final sign-off
@@ -2433,3 +2438,42 @@ repainted as the kind of sunlit ground it matches, roads are held to what roads 
 - Known leftovers: painted sports courts keep part of their shadow with grey smudges; a dark patch can stay in a road's shade.
 - Next: check Boulder 255_256 again; build boulder and pax with `--stale` (412 tiles, no sim page open; naming `--stages features`
   alone skips it as done); verify, shape_check, ground shots, perf; retake the gallery; rewrite 13.7 and 13.13; push.
+
+## Phase 16: Weather, sky and light (added 2026-12-23; storms still open)
+
+**Method.** Ten public-domain NASA photos (`reference/sky/photos`, sources in `ledger.json`) each have a sim shot with roughly the same view, sun
+and weather (`shots/pax/sky_photos.json`). `tools/sky_compare.py` puts the two side by side with brightness, colour and detail numbers.
+The first cloud version was tuned by eye and looked it; judge every later change on these sheets.
+
+**Built** (`src/weather.ts`, `clouds.ts`, `light.ts`, `precip.ts` and their shaders)
+- Clouds: cumulus, towering cumulus, broken and solid decks, altocumulus, cirrus, thunderstorms with anvils, ground fog. Rain, snow, lightning,
+  wet ground, drops on the canopy. Weather changes blend over 12 s.
+- Light: sunset and sunrise with a partial camera white balance, blue twilight, afterglow on high cloud, moon, stars.
+- Clouds are marched at half resolution, a quarter of the rays per frame; storms at 2.5 pixels per ray (`settings.cloudScale`).
+
+**Frame rate** (1280x800, M1): in flight on the pax approach a median of 16.7 ms in all six weathers tried, with p95 33-35 ms. On the photo shots
+clouds cost 2.4-8 ms (1.0-1.6 before this phase), and some views run at 33 ms: air_cumulus, and at times golden_cumulus and anvil_day.
+
+**Checked**: clear-sky pax views, nyc in sun and rain, cockpit and chase in flight, type check, production build.
+
+**Still wrong**
+- Storms: from above (storm_top_9000m) the tower walls are ragged with see-through holes; from 500 m columns shred; the shelf is patchy
+  and its darkest part twice as bright as the photo's (81 against 41). Likely cause: the height map cannot hold a near-vertical wall as a true
+  distance. Next: work the tower out as radius by height.
+- Dusk and moonrise are darker than their photos; dusk has less orange at the horizon.
+- Fine cloud edges are softer than the photos at half resolution.
+- Not checked: lightning with the new clouds, sound, the cost of a weather change in flight, boulder and the other regions.
+- Snapshot gallery not retaken: do it once storms are fixed.
+
+## Phase 17: Night: ground lights (planned)
+- **Do**, in this order: runway, taxiway and approach lights at the field; street lights along the built roads; lit windows by building type and
+  hour; car head and tail lights; the jet's own navigation, landing and formation lights and cockpit lighting; town glow on haze and cloud base.
+- Lights come from what each region already holds (roads, buildings, runways), so no new downloads per region; far ones merge into
+  points so the cost stays flat. References: public-domain night photos (NASA, military) and NASA night satellite images for town brightness.
+- **Done when**: matched sheets against night photos for a town, a city and a runway approach, at the day frame rate.
+
+## Phase 18: Seasons (planned)
+- **Do**: sun path by date; leaf-off broadleaf trees; autumn colour by species; dormant and green grass and crops; snow lying on ground, roofs
+  and trees; ice on small water. Takes over the leaf-off part of 7.2 and the snow line of 6B.4.
+- One region, recoloured and re-dressed while flying, not a build per season: the storage goal allows only one photo set.
+- **Done when**: matched sheets against public-domain photos for winter, spring and autumn in pax and boulder.

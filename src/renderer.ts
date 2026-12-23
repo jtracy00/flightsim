@@ -48,6 +48,8 @@ export interface Settings {
   renderScale: number;
   /** clouds, rain, wind (src/weather.ts); absent: a clear sky */
   weather?: Weather;
+  /** screen pixels per cloud ray, each way: 2 unless set (1 on a stronger machine); storms, the costliest, take a quarter more */
+  cloudScale?: number;
   /** where the moon stands (default: south-east, 38 degrees up) */
   moonDir?: V3;
   /** ground elevation the cloud layer stands over, m (cumulus forms ~1300 m over the ground, a mile up in Denver too) */
@@ -157,8 +159,9 @@ export class Renderer {
     return { lum: a[0], gain: a[1], n: a[2] };
   }
 
-  private ensureTargets(w: number, h: number) {
-    if (this.size[0] === w && this.size[1] === h) return;
+  private ensureTargets(w: number, h: number, cloudScale: number) {
+    if (this.size[0] === w && this.size[1] === h && this.clouds.scale === cloudScale) return;
+    this.clouds.scale = cloudScale;
     this.size = [w, h];
     for (const t of [this.color, this.resolve, this.depth, this.emis, this.emisResolve]) t?.destroy();
     const d = this.device;
@@ -320,7 +323,7 @@ export class Renderer {
     const w = s.size ? s.size[0] : Math.max(1, Math.floor(canvas.clientWidth * s.renderScale));
     const h = s.size ? s.size[1] : Math.max(1, Math.floor(canvas.clientHeight * s.renderScale));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    this.ensureTargets(w, h);
+    this.ensureTargets(w, h, (s.cloudScale ?? 2) * ((s.weather?.storm ?? 0) > 0.3 ? 1.25 : 1));
     this.time = this.frozenTime ?? this.time + dt;
     cam.aspect = w / h;
     const vp = cam.viewProj();

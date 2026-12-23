@@ -1,0 +1,272 @@
+{
+ "version": 1,
+ "set": "sky_photos",
+ "world": "pax",
+ "sun": {
+  "az": 205,
+  "el": 34
+ },
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "clouds": 0.4,
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "golden_cumulus": {
+   "at": [
+    -5200,
+    1800,
+    40
+   ],
+   "look": [
+    -54,
+    4771,
+    875
+   ],
+   "fov": 52,
+   "weather": "broken",
+   "sun": {
+    "az": 235,
+    "el": 9
+   },
+   "photo": "reference/sky/photos/golden_cumulus.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.5
+   ]
+  },
+  "air_cumulus": {
+   "at": [
+    -800,
+    -150,
+    330
+   ],
+   "look": [
+    4395,
+    2850,
+    225
+   ],
+   "fov": 62,
+   "weather": "towering",
+   "sun": {
+    "az": 225,
+    "el": 26
+   },
+   "photo": "reference/sky/photos/air_cumulus.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.48
+   ]
+  },
+  "anvil_day": {
+   "at": [
+    -5409,
+    2336,
+    25
+   ],
+   "look": [
+    -367,
+    5247,
+    1477
+   ],
+   "fov": 50,
+   "weather": "storm",
+   "sun": {
+    "az": 230,
+    "el": 48
+   },
+   "photo": "reference/sky/photos/anvil_day.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.85
+   ]
+  },
+  "shelf": {
+   "at": [
+    20251,
+    21299,
+    20
+   ],
+   "look": [
+    16912,
+    16530,
+    1472
+   ],
+   "fov": 70,
+   "weather": "storm",
+   "sun": {
+    "az": 205,
+    "el": 50
+   },
+   "photo": "reference/sky/photos/shelf.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.8
+   ]
+  },
+  "towers_evening": {
+   "at": [
+    56604,
+    6322,
+    30
+   ],
+   "look": [
+    50957,
+    7835,
+    1380
+   ],
+   "fov": 45,
+   "weather": "storm",
+   "sun": {
+    "az": 262,
+    "el": 5
+   },
+   "photo": "reference/sky/photos/towers_evening.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.8
+   ]
+  },
+  "above_deck": {
+   "at": [
+    -3000,
+    2500,
+    2900
+   ],
+   "look": [
+    2193,
+    5498,
+    2691
+   ],
+   "fov": 45,
+   "weather": "broken",
+   "sun": {
+    "az": 215,
+    "el": 50
+   },
+   "photo": "reference/sky/photos/above_deck.jpg",
+   "box": [
+    0,
+    0.1,
+    1,
+    1
+   ]
+  },
+  "rain_murk": {
+   "at": [
+    -800,
+    -150,
+    15
+   ],
+   "look": [
+    4368,
+    2834,
+    642
+   ],
+   "fov": 40,
+   "weather": "rain",
+   "sun": {
+    "az": 205,
+    "el": 30
+   },
+   "photo": "reference/sky/photos/rain_murk.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.8
+   ]
+  },
+  "dusk_clear": {
+   "at": [
+    -800,
+    -150,
+    60
+   ],
+   "look": [
+    -6647,
+    -662,
+    1307
+   ],
+   "fov": 50,
+   "weather": "clear",
+   "sun": {
+    "az": 268,
+    "el": -5
+   },
+   "photo": "reference/sky/photos/dusk_clear.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.6
+   ]
+  },
+  "afterglow": {
+   "at": [
+    -800,
+    -150,
+    12
+   ],
+   "look": [
+    -6719,
+    -668,
+    847
+   ],
+   "fov": 50,
+   "weather": "highs",
+   "sun": {
+    "az": 262,
+    "el": -1.5
+   },
+   "photo": "reference/sky/photos/afterglow.jpg",
+   "box": [
+    0,
+    0,
+    0.8,
+    0.4
+   ]
+  },
+  "moonrise": {
+   "at": [
+    -800,
+    -150,
+    60
+   ],
+   "look": [
+    5051,
+    -1182,
+    895
+   ],
+   "fov": 20,
+   "weather": "fair",
+   "sun": {
+    "az": 290,
+    "el": -4
+   },
+   "photo": "reference/sky/photos/moonrise.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.5
+   ]
+  }
+ }
+}

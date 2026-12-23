@@ -1,6 +1,6 @@
 // The sky's water (WORKPLAN 13.8, Phase 16): a low deck that can be heaps, towers, a broken or closed sheet or
 // thunderstorms; a rippled mid-level layer; ice cloud; and under them rain, snow, fog and the haze the clouds shade
-// (sunbeams). Marched at a third of the screen's resolution up to what stands in front, averaged over frames.
+// (sunbeams). Marched at half the screen's resolution, a quarter of its rays a frame, up to what stands in front, averaged over frames.
 // Prepended: frame.wgsl, atmo_common.wgsl. What the sky holds: F.wx (frame.wgsl, src/weather.ts).
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var depthTex: texture_depth_multisampled_2d;
@@ -63,7 +63,7 @@ fn perlin(p: vec3f, f: i32) -> f32 {
   }
   return s;
 }
-// r: billows on a rolling field, g: rolling field alone, b: billows, a: small billows
+// r: round heads with creases between them (1 on a crown, 0 in a crease), g: rolling field alone, b: billows, a: small billows
 @compute @workgroup_size(4, 4, 4) fn noise(@builtin(global_invocation_id) id: vec3u) {
   let p = (vec3f(id) + 0.5) / vec3f(textureDimensions(outN));
   var pf = 0.0; var a = 1.0; var f = 4;
@@ -71,111 +71,156 @@ fn perlin(p: vec3f, f: i32) -> f32 {
   pf = saturate(pf * 0.62 + 0.5);
   let w1 = worley(p, 5); let w2 = worley(p, 11); let w3 = worley(p, 23);
   let wf = w1 * 0.60 + w2 * 0.27 + w3 * 0.13;
-  let pw = saturate((pf - (1.0 - wf)) / max(wf, 1e-3) * 0.5 + 0.5 * wf);
-  textureStore(outN, id, vec4f(pw, pf, wf, w2 * 0.55 + w3 * 0.45));
+  let hd = 1.0 - worley(p + vec3f(0.31, 0.17, 0.73), 6);
+  textureStore(outN, id, vec4f(1.0 - hd * hd, pf, wf, w2 * 0.55 + w3 * 0.45));
 }
+// half-size copies: far off, where neighbouring rays are many texels apart, the volume's own detail is only noise (and slow)
+@group(0) @binding(19) var finer: texture_3d<f32>;
+@compute @workgroup_size(4, 4, 4) fn halve(@builtin(global_invocation_id) id: vec3u) {
+  var s = vec4f(0.0);
+  for (var k = 0u; k < 8u; k++) { s += textureLoad(finer, id * 2u + vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u), 0); }
+  textureStore(outN, id, s / 8.0);
+}
+var<private> foot: f32 = 0.0;      // metres between neighbouring rays at the sample
 fn n3(p: vec3f) -> vec4f { return textureSampleLevel(noiseT, rep, p, 0.0); }
+fn nz(p: vec3f, tile: f32) -> vec4f { return textureSampleLevel(noiseT, rep, p, log2(max(foot * 128.0 / tile, 1.0))); }
 
 // ---------------------------------------------------------------- where clouds stand (one period, time 0)
-const CELLS = 3;
+const CELLS = 2;
 fn stormCell(c: vec2i) -> vec3f {      // centre (m) and radius; weather.ts stormCell
   let h = hash3(vec3i(c, 5), CELLS); let S = PER / f32(CELLS);
   return vec3f((vec2f(c) + 0.25 + 0.5 * h.xy) * S, 3000.0 + 2600.0 * h.z);
 }
+// round mounds on a jittered grid, each its own size: 1 on a crown, 0 at a mean mound's rim, below 0 between
+fn mounds(xy: vec2f, L: f32, seed: i32) -> f32 {
+  let n = i32(round(PER / L)); let x = xy / L; let c = vec2i(floor(x)); let r = fract(x);
+  var b = -2.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    let o = vec2i(i, j); let h = hash3(vec3i(c + o, seed), n);
+    let v = vec2f(o) + 0.15 + 0.7 * h.xy - r;
+    b = max(b, 1.0 - dot(v, v) / (0.10 + 0.32 * h.z * h.z));
+  } }
+  return b;
+}
+fn smax(a: f32, b: f32, k: f32) -> f32 { let h = max(k - abs(a - b), 0.0) / k; return max(a, b) + h * h * k * 0.25; }
+// height of the cloud's top over its base, m; below 0 beside clouds (a rough distance)
+fn topAt(xy0: vec2f) -> f32 {
+  let D = cTop() - cBase(); let cover = F.wx[0].z; let sheet = F.wx[0].w; let storm = F.wx[1].x;
+  let xy = xy0 + (vec2f(n3(vec3f(xy0 / (PER / 4.0), 0.63)).g, n3(vec3f(xy0.yx / (PER / 4.0), 0.29)).g) - 0.5) * 2600.0;
+  // where the air rises: clusters and streets
+  let cl = (n3(vec3f(xy / (PER / 2.0), 0.31)).g - 0.5) * 1.7 + (n3(vec3f(xy / (PER / 5.0), 0.77)).g - 0.5) * 0.7;
+  let u = cl + (min(cover, 1.0) - 0.55) * 1.7;
+  var H = -3000.0;
+  if (cover > 0.01) {
+    let hv = saturate((n3(vec3f(xy / (PER / 3.0), 0.13)).g - 0.5) * 2.4 + 0.55);
+    let Dl = mix(D, 0.28 * D, storm);            // the heaps between storms stay low
+    H = min(Dl * mix(0.75, 1.5, hv), 4600.0) * (mounds(xy, PER / 10.0, 3) + u * 1.1 - 0.42);
+    H = smax(H, min(Dl * 0.8, 1900.0) * (mounds(xy, PER / 20.0, 7) + u * 1.2 - 0.62), 260.0);
+    H = smax(H, min(Dl * 0.5, 700.0) * (mounds(xy, PER / 44.0, 11) + u * 1.2 - 0.80), 120.0);
+    // turrets on the mounds
+    H += min(max(H, 0.0) * 0.30, 420.0) * (mounds(xy, PER / 60.0, 13) * 0.8 - 0.1);
+    if (sheet > 0.0) {
+      let gap = 5200.0 * (cl + (cover - 0.74) * 1.9 + 0.12 * mounds(xy, PER / 24.0, 5));
+      let q = D * (0.74 + 0.9 * (n3(vec3f(xy / (PER / 7.0), 0.47)).g - 0.5) * smoothstep(0.7, 1.0, sheet) + 0.13 * max(mounds(xy, PER / 22.0, 17), -0.6) + 0.07 * max(mounds(xy, PER / 56.0, 19), -0.6));
+      H = mix(H, min(gap, q), smoothstep(0.0, 0.8, sheet));
+    }
+  }
+  return H;
+}
 @compute @workgroup_size(8, 8) fn wmap(@builtin(global_invocation_id) id: vec3u) {
   let xy = (vec2f(id.xy) + 0.5) / f32(textureDimensions(outS).x) * PER;
-  let cover = F.wx[0].z; let sheet = F.wx[0].w; let storm = F.wx[1].x;
-  // streets and clusters of several kilometres
-  let big = n3(vec3f(xy / (PER / 2.0), 0.31)).g; let mid = n3(vec3f(xy.yx / (PER / 6.0), 0.77)).b;
-  let w = big * 0.6 + mid * 0.4;
-  let thr = 0.74 - 0.42 * cover;
-  var cv = saturate((w - thr) / mix(0.16, 0.10, sheet));
-  cv = mix(cv, 1.0, saturate((cover - 0.9) * 4.0) * (0.86 + 0.14 * mid));      // an overcast has thin places, not holes
-  if (cover <= 0.01) { cv = 0.0; }
-  // (only broad shapes in this flat map: anything fine stands up through the whole cloud as a curtain fold)
-  let vary = saturate((n3(vec3f(xy / (PER / 3.0), 0.13)).g - 0.5) * 2.2 + 0.5);
-  var top = mix(mix(0.22, 1.0, cv * sqrt(cv)) * mix(0.75, 1.15, vary), mix(0.8, 1.0, vary), sheet);
-  var rain = F.wx[2].x * sheet * smoothstep(0.30, 0.62, n3(vec3f(xy / (PER / 4.0), 0.55)).g + 0.12) * cv;
+  let sheet = F.wx[0].w; let storm = F.wx[1].x; let D = cTop() - cBase();
+  var H = topAt(xy);
+  var g = vec2f(topAt(xy + vec2f(90.0, 0.0)) - H, topAt(xy + vec2f(0.0, 90.0)) - H) / 90.0;
+  var rain = F.wx[2].x * sheet * smoothstep(0.30, 0.62, n3(vec3f(xy / (PER / 4.0), 0.55)).g + 0.12) * saturate(H / 400.0);
   var anvil = 0.0;
   if (storm > 0.0) {
-    top = mix(top, 0.30 * top + 0.04, storm);           // the heaps between the storms stay low
     let S = PER / f32(CELLS); let c0 = vec2i(floor(xy / S));
     let wd = F.wx[4].xy / max(length(F.wx[4].xy), 1e-3);
-    let wob = (n3(vec3f(xy / (PER / 2.0), 0.21)).g - 0.5) * 1.8;
+    let wob = (n3(vec3f(xy / (PER / 2.0), 0.21)).g - 0.5) * 1.6 + (n3(vec3f(xy / (PER / 7.0), 0.43)).g - 0.5) * 0.7;
     for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
       let k = c0 + vec2i(i, j);
       let m = ((k % CELLS) + CELLS) % CELLS;
       let q = stormCell(m); let ctr = q.xy + vec2f(k - m) * S;
       let d = length(xy - ctr) / q.z + wob;
-      let core = smoothstep(1.15, 0.40, d) * storm;
-      cv = max(cv, core);
-      top = max(top, core * mix(0.55, 1.0, smoothstep(0.85, 0.45, d)) * mix(0.88, 1.04, vary));
-      rain = max(rain, F.wx[2].x * smoothstep(0.62, 0.25, length(xy - ctr + wd * q.z * 0.2) / q.z + wob * 0.6) * storm);
+      // the tower, and the wide low deck it draws in
+      let lump = 700.0 * (mounds(xy, PER / 26.0, 23) * 0.7 + 0.1);
+      let T = mix(-2500.0, min(D * 1.02 * (1.25 - 0.95 * d * d), D * 0.95) + lump, storm);
+      let shelf = mix(-2500.0, 2000.0 * (1.0 - d * d * 0.42) + lump * 0.8, storm);
+      let Hs = max(T, shelf);
+      if (Hs > H) { H = Hs; g = select(vec2f(0.0), vec2f(D * 1.9 * d / q.z, 0.0), T > shelf); }
+      rain = max(rain, F.wx[2].x * smoothstep(0.75, 0.25, length(xy - ctr + wd * q.z * 0.2) / q.z + wob * 0.6) * storm);
       let a = xy - ctr - wd * q.z * 1.1; let al = dot(a, wd); let ac = dot(a, vec2f(-wd.y, wd.x));
-      anvil = max(anvil, smoothstep(1.0, 0.45, length(vec2f(al / 2.5, ac / 1.75)) / q.z + wob * 0.45) * storm);
+      anvil = max(anvil, saturate(1.35 * (1.0 - length(vec2f(al / 2.5, ac / 1.75)) / q.z - wob * 0.35)) * storm);
     } }
   }
-  textureStore(outS, id.xy, vec4f(cv, top, rain, anvil));
+  textureStore(outS, id.xy, vec4f(H / 1000.0, 1.0 / sqrt(1.0 + dot(g, g)), rain, anvil));
 }
 
 // ---------------------------------------------------------------- density of the low deck; z = height over the ground
-// lod 0: all of it (fine: share of the smallest billows), 1: without them, 2: their mean, 3: everything that could be cloud
+// The hull is a height field of mounds, read as a distance in metres; round heads of four sizes, each a third of the
+// last, are cut into it, so a cloud looks alike from far and near.
+// lod 0: all of it (fine: share of the smallest heads), 1: the largest heads, 2: their mean, 3: metres to the hull (> 0 inside)
+var<private> above: f32;      // metres of cloud between a sample and its nearest open sky
+var<private> icy: f32;        // 1 in an anvil: thin, smooth, walked in long steps
+var<private> crease: f32;     // 0 on a crown .. 1 deep between heads, set by lod 0
 fn dens(xy: vec2f, z: f32, lod: i32, fine: f32) -> f32 {
-  let B = cBase(); let D = cTop() - B;
-  let h = (z - B) / D;
-  if (h <= -0.02 || h >= 1.08) { return 0.0; }
+  let B = cBase(); let D = cTop() - B; let y = z - B; let h = y / D;
+  if (lod != 3 && (h <= -0.05 || h >= 1.15)) { return 0.0; }
   let q = vec3f(xy - drift(), z);
   let sheet = F.wx[0].w; let storm = F.wx[1].x;
   // tall clouds bulge and lean: each height looks the flat map up a little elsewhere
   var mp = q.xy;
-  if (D > 2000.0 && sheet < 0.5) {
-    let r = q / vec3f(12288.0, 12288.0, 9000.0);
-    mp += (vec2f(n3(r + vec3f(0.0, 0.0, 0.17)).g, n3(r.yxz + vec3f(0.5, 0.25, 0.61)).g) - 0.5) * smoothstep(2000.0, 11000.0, D) * 3400.0 * smoothstep(0.0, 0.25, h);
+  let tall = smoothstep(1500.0, 8000.0, D) * (1.0 - sheet);
+  if (tall > 0.0) {
+    let r = q / vec3f(12288.0, 12288.0, 7000.0);
+    mp += (vec2f(nz(r + vec3f(0.0, 0.0, 0.17), 3000.0).g, nz(r.yxz + vec3f(0.5, 0.25, 0.61), 3000.0).g) - 0.5) * tall * 4200.0 * smoothstep(0.0, 0.25, h);
   }
   let m = textureSampleLevel(mapT, rep, mp / PER, 0.0);
-  var prof = 0.0;
-  let hh = h / max(m.g, 0.02);
-  if (m.r > 0.0 && hh < 1.0) {
-    // flat bases; heaps narrow upward, sheets don't
-    let foot = smoothstep(0.0, clamp(70.0 / D, 0.004, 0.10), h);
-    prof = foot * mix(pow(1.0 - smoothstep(0.25, 1.0, hh), 0.75), 1.0 - smoothstep(0.75, 1.0, hh), max(sheet, storm * smoothstep(0.3, 0.5, m.g))) * mix(m.r, sqrt(m.r), sheet);
+  // a sheet hangs lower here and there
+  var hang = 0.0;
+  if (sheet > 0.0) { hang = (nz(vec3f(q.xy / 5200.0, 0.4), 5200.0).g - 0.42) * 420.0 * sheet; }
+  var sd = min((m.r * 1000.0 - y) * m.g, y - hang);
+  above = max((m.r * 1000.0 - y) * m.g, 0.0) * 1.1;
+  var ice = 0.0;
+  if (m.a > 0.0) {
+    // the anvil: flat on top under the tropopause, thinning outward, hollow below
+    let zt = D * 0.97; let th = D * 0.26 * sqrt(m.a);
+    let sa = min(zt - y, y - (zt - th));
+    ice = smoothstep(-200.0, 500.0, sa - sd) * smoothstep(0.55, 0.75, h);
+    sd = max(sd, sa);
+    above += 0.35 * clamp(zt - y, 0.0, th);
   }
-  // a storm leans, swells and pinches on its way up
-  if (storm > 0.0) { prof *= mix(1.0, 0.72 + 0.42 * n3(vec3f(q.xy / 12288.0, q.z / 5200.0)).g + 0.12 * h, storm); }
-  // the anvil: ice spreading under the tropopause, ragged below
-  let av = m.a * smoothstep(0.70, 0.86, h) * (1.0 - smoothstep(0.92, 1.0, h)) * 0.85;
-  if (max(prof, av) <= 0.004) { return 0.0; }
-  let ice = saturate((av - prof) * 4.0) * storm;
-  let s = n3(q / select(3072.0, 2048.0, D < 2000.0 && sheet < 0.5));
-  var lo = s.r * 0.45 + s.b * 0.55;
-  // tall clouds are built of larger billows round a solid core
-  let tall = smoothstep(1300.0, 6500.0, D) * (1.0 - sheet);
-  if (tall > 0.0) { let g = n3(q / 7022.0 + 0.11); lo = mix(lo, g.b * 0.6 + g.r * 0.4, 0.55 * tall); }
-  // a sheet is lumpy at its underside and quilted on top
-  let lo2 = mix(lo, 0.45 + 0.55 * lo, sheet * 0.75);
-  // the field: above 0 is cloud. Finer billows cut into it, so they show all over and not only at the rim
-  let b = lo2 + max(prof, av) * mix(mix(0.98, 1.14, tall), 0.80, sheet) - 1.0;
-  let amp = mix(mix(0.44, 0.34, tall), 0.20, sheet) * mix(1.0, 0.55, ice);
-  let soft = mix(0.075, 0.40, sheet);
-  if (lod == 3) { return saturate(b / soft); }
-  // the water content grows from the base up; anvils are thin
-  let water = mix(mix(0.50, 1.0, saturate(hh * 2.5)), 0.22, ice);
-  if (b <= 0.0) { return 0.0; }
-  if (lod == 2) { return saturate((b - amp * 0.36) / soft) * water; }
-  // heads of cauliflower on top, torn wisps underneath
-  let up = saturate(hh * 4.0 - 0.15);
-  let curl = (s.gbr - 0.5) * 110.0;
-  let e0 = n3((q + curl) / 1330.0 + 0.37);
-  var k = mix(e0.b, 1.0 - e0.b, up) * 0.62;
+  let c1 = mix(clamp(D * 0.34, 340.0, 1500.0), 520.0, sheet);
+  if (lod == 3) { return sd + 0.20 * c1; }
+  if (sd < -0.20 * c1) { return 0.0; }
+  // crowns above, torn wisps below
+  let up = smoothstep(0.0, clamp(0.16 * D, 90.0, 420.0), y);
+  let am = mix(0.45, 1.0, up) * mix(1.0, 0.85, sheet) * mix(1.0, 0.16, ice);
+  icy = ice;
+  let water = mix(mix(0.45, 1.0, saturate(y / 500.0)), 0.20, ice);
+  if (lod == 2) { return saturate((sd - 0.03 * c1) / (mix(150.0, 60.0, up) + 500.0 * ice + 0.25 * c1)) * water; }
+  let wv = nz(q / 2600.0, 2600.0);
+  // some of a cloud is growing and crisp, some is drying out and soft
+  let soft = mix(150.0, mix(24.0, 220.0, smoothstep(0.50, 0.70, wv.g)), up) * mix(1.0, 1.2, sheet) + 900.0 * ice;
+  let w = q + (wv.gbg - vec3f(0.5, 0.45, 0.5)) * vec3f(1.0, 1.0, 0.6) * c1 * 0.9;
+  let e1 = 1.0 - nz(w / (c1 * 6.0), c1 * 6.0).r;
+  var cut = e1 * 0.62 * c1;
   if (lod == 0) {
-    let e = n3((q + curl) / 430.0 - vec3f(0.0, 0.0, F.time * 0.0015));
-    k += mix(0.16, mix(e.b, 1.0 - e.b, up) * 0.36, saturate(fine * 1.6));
+    let c2 = c1 * 0.36; let c3 = c1 * 0.13; let c4 = c1 * 0.047;
+    let w2 = w + (wv.brb - 0.5) * c2 * 1.4;
+    let e2 = 1.0 - nz(w2 / (c2 * 6.0) + 0.37, c2 * 6.0).r;
+    cut += e2 * 0.60 * c2;
+    var e3 = 0.42; var e4 = 0.42;
     if (fine > 0.0) {
-      let e2 = n3((q + curl * 0.4) / 118.0 + vec3f(0.0, 0.0, F.time * 0.004));
-      k += (mix(e2.b, 1.0 - e2.b, up) - 0.45) * 0.22 * saturate(fine * 2.0 - 1.0);
+      let rise = vec3f(0.0, 0.0, F.time * 1.2);
+      e3 = mix(e3, 1.0 - nz((w2 - rise) / (c3 * 6.0) + 0.71, c3 * 6.0).r, saturate(fine * 2.0));
+      e4 = mix(e4, 1.0 - nz((w2 - rise) / (c4 * 6.0) + 0.13, c4 * 6.0).r, saturate(fine * 2.0 - 1.0));
     }
-  } else { k += 0.16; }
-  return saturate((b - amp * k) / soft) * water;
+    cut += e3 * 0.60 * c3 + e4 * 0.60 * c4;
+    crease = saturate(e1 * 0.45 + e2 * 0.40 + e3 * 0.25) * am;
+  } else { cut += 0.42 * 0.60 * c1 * 0.54; crease = e1 * 0.7 * am; }
+  return saturate((sd + 0.17 * c1 - cut * am) / soft) * water;
 }
 
 fn hg(c: f32, g: f32) -> f32 { let k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (4.0 * PI * k * sqrt(k)); }
@@ -201,10 +246,11 @@ fn altoAt(p: vec2f) -> f32 {
   let fld = n3(vec3f(q / 31000.0, 0.42)).g * 0.65 + n3(vec3f(q / 9000.0, 0.18)).b * 0.35;
   let warp = (n3(vec3f(q / 5200.0, 0.66)).rg - 0.5) * 900.0;
   let r = q + warp; let u = vec2f(0.83, 0.55);
-  let c = n3(vec3f(dot(r, u) / 2300.0, dot(r, vec2f(-u.y, u.x)) / 3600.0, 0.35)).b;
+  // banks drawn out along the wind, with the little rolls on them
+  let c = n3(vec3f(dot(r, u) / 9000.0, dot(r, vec2f(-u.y, u.x)) / 3000.0, 0.35)).b * 0.6 + n3(vec3f(dot(r, u) / 2300.0, dot(r, vec2f(-u.y, u.x)) / 3600.0, 0.35)).b * 0.4;
   let f = n3(vec3f(r / 620.0, 0.9)).a;
   let m = smoothstep(0.62 - 0.30 * A, 0.74 - 0.22 * A, fld);
-  return saturate((c * 0.8 + f * 0.25 - 0.42) / 0.33) * m;
+  return saturate((c * 0.8 + f * 0.25 - 0.36) / 0.46) * m;
 }
 fn cirrusAt(p: vec2f) -> f32 {
   let A = F.wx[1].z; let q = p - drift() * 3.0;
@@ -212,9 +258,9 @@ fn cirrusAt(p: vec2f) -> f32 {
   let r = q + bend; let u = vec2f(0.94, 0.34);
   let a = vec2f(dot(r, u), dot(r, vec2f(-u.y, u.x)));
   // combed out along the wind aloft: hooks and fibres at three widths
-  let f = n3(vec3f(a / vec2f(46000.0, 9000.0), 0.24)).g * 0.5 + n3(vec3f(a / vec2f(21000.0, 2600.0), 0.53)).g * 0.3 + n3(vec3f(a / vec2f(11000.0, 1300.0), 0.81)).b * 0.2;
+  let f = n3(vec3f(a / vec2f(46000.0, 9000.0), 0.24)).g * 0.5 + n3(vec3f(a / vec2f(21000.0, 2600.0), 0.53)).g * 0.3 + n3(vec3f(a / vec2f(11000.0, 1300.0), 0.81)).g * 0.13 + n3(vec3f(a / vec2f(5200.0, 520.0), 0.37)).g * 0.10;
   let fld = n3(vec3f(q / 60000.0, 0.09)).g;
-  return pow(saturate((f + (fld - 0.5) * 0.7 - (0.60 - 0.17 * A)) / 0.34), 1.6) * smoothstep(0.0, 0.3, A);
+  return pow(saturate((f + (fld - 0.5) * 0.7 - (0.60 - 0.17 * A)) / 0.46), 1.8) * smoothstep(0.0, 0.3, A);
 }
 
 struct Acc { L: vec3f, T: f32, t: f32, w: f32 };
@@ -239,7 +285,10 @@ fn layer(kind: i32, dir: vec3f, z0: f32, far: f32, uv: vec2f, c: f32) -> Acc {
   if (t <= 0.0 || t > min(far, reach)) { return o; }
   let p = F.camPos.xy + dir.xy * t;
   let slant = min(1.0 / max(abs(dir.z + t / RE), 0.08), 7.0);
-  let E = sunAt(H + gnd());
+  // the last light comes from a whole band of glowing sky, not from the red disc alone: paler, and the sky fills the shade
+  let last = smoothstep(0.06, -0.01, F.sunDir.z);
+  var E = sunAt(H + gnd());
+  E = mix(E, dot(E, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.75, 0.88, 0.50), 0.75 * last) * (1.0 - 0.35 * last);
   let up = saturate(F.sunDir.z * 6.0 + 0.6);
   if (kind == 0) {
     let d = altoAt(p);
@@ -249,7 +298,7 @@ fn layer(kind: i32, dir: vec3f, z0: f32, far: f32, uv: vec2f, c: f32) -> Acc {
     let ds = altoAt(p + F.sunDir.xy * (260.0 / max(F.sunDir.z, 0.22)));
     let lit = exp(-ds * 1.5) * mix(1.0, exp(-d * 1.1), saturate((H - z0) / 500.0));
     o.T = exp(-tau);
-    o.L = (E * (lit * (0.55 * hg(c, 0.55) + 0.20 * hg(c, 0.1)) * 2.6 + 0.035) + atmo.clear.rgb * 0.75) * (1.0 - o.T);
+    o.L = (E * (lit * (0.55 * hg(c, 0.55) + 0.20 * hg(c, 0.1)) * 2.6 + 0.035) + atmo.clear.rgb * (0.75 + 0.55 * last)) * (1.0 - o.T);
   } else {
     let d = cirrusAt(p);
     if (d <= 0.0) { return o; }
@@ -259,7 +308,7 @@ fn layer(kind: i32, dir: vec3f, z0: f32, far: f32, uv: vec2f, c: f32) -> Acc {
     let ang = acos(clamp(c, -1.0, 1.0)) * 57.29578;
     let ring = exp(-pow((ang - 22.3) / 0.8, 2.0)) * 0.10 + exp(-max(ang - 22.0, 0.0) / 5.0) * step(22.0, ang) * 0.035;
     let halo = ring * mix(vec3f(0.95, 1.0, 1.05), vec3f(1.25, 0.95, 0.75), saturate((22.9 - ang) / 0.9));
-    o.L = (E * (hg(c, 0.72) * 0.75 + hg(c, 0.1) * 0.75 + halo) + atmo.clear.rgb * 0.45) * (1.0 - o.T);
+    o.L = (E * (hg(c, 0.72) * 0.75 + hg(c, 0.1) * 0.75 + halo) + atmo.clear.rgb * (0.45 + 0.45 * last)) * (1.0 - o.T);
   }
   let keep = 1.0 - smoothstep(0.55, 1.0, t / reach);
   o.w = 1.0 - o.T; o.t = o.w * min(t, 150000.0);
@@ -289,42 +338,52 @@ fn past(u: vec2f, far: f32) -> vec4f {
   return s / w;
 }
 
+// A quarter of the rays each frame, packed side by side: the hardware runs neighbours in step, so a marching pixel among
+// three idle ones would cost as much as four. The others then keep what they had, moved with the view (carry).
+fn turn() -> vec2u { return array<vec2u, 4>(vec2u(0u, 0u), vec2u(1u, 1u), vec2u(1u, 0u), vec2u(0u, 1u))[u32(Q.frame) & 3u]; }
 @compute @workgroup_size(8, 8) fn march(@builtin(global_invocation_id) id: vec3u) {
+  let px = select(id.xy, id.xy * 2u + turn(), Q.keep > 0.0);
+  if (any(px >= textureDimensions(outC))) { return; }
+  trace(px, false);
+}
+@compute @workgroup_size(8, 8) fn carry(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= textureDimensions(outC)) || all((id.xy & vec2u(1u)) == turn())) { return; }
+  trace(id.xy, true);
+}
+fn trace(id: vec2u, carried: bool) {
   let dim = textureDimensions(outC);
-  if (any(id.xy >= dim)) { return; }
   // each frame looks through another point of the pixel; averaged, thin cloud has smooth edges
   let jit = fract(vec2f(0.7548776662, 0.5698402910) * Q.frame) - 0.5;
-  let uv = (vec2f(id.xy) + 0.5 + jit) / vec2f(dim);
+  let uv = (vec2f(id) + 0.5 + jit) / vec2f(dim);
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let z = textureLoad(depthTex, vec2i(uv * vec2f(textureDimensions(depthTex))), 0);
   var far = 1.0e9;
   if (z > 0.0) { let g = F.invViewProj * vec4f(ndc, z, 1.0); far = length(g.xyz / g.w); }
   // the cockpit and the jet travel with the eye: no weather worth marching in front of them, and no history that fits
   if (far < 60.0) {
-    textureStore(outC, id.xy, vec4f(0.0, 0.0, 0.0, 1.0));
-    textureStore(outD, id.xy, vec4f(far, far, 0.0, 0.0));
+    textureStore(outC, id, vec4f(0.0, 0.0, 0.0, 1.0));
+    textureStore(outD, id, vec4f(far, far, 0.0, 0.0));
     return;
   }
   let pd = F.invViewProj * vec4f(ndc, 0.5, 1.0);
   let dir = normalize(pd.xyz / pd.w);
   let S = F.sunDir; let c = dot(dir, S);
   let z0 = F.camPos.z - gnd();
-  // half the rays each frame, in a checkerboard: the others keep what they had, moved with the view
-  if (Q.keep > 0.0 && ((id.x + id.y + u32(Q.frame)) & 1u) == 1u) {
-    let was = textureLoad(histD, id.xy, 0).g;
+  if (carried) {
+    let was = textureLoad(histD, id, 0).g;
     let c0 = Q.vp * vec4f(F.camPos + dir * min(was, far) - Q.cam, 1.0);
     let u0 = vec2f(c0.x, -c0.y) / max(c0.w, 1e-6) * 0.5 + 0.5 - jit / vec2f(dim);
     if (c0.w > 0.0 && all(u0 > vec2f(0.0)) && all(u0 < vec2f(1.0))) {
       let hd = textureLoad(histD, vec2i(u0 * vec2f(dim)), 0);
       if (abs(log2(max(hd.r, 1.0) / max(far, 1.0))) < 0.35 || (hd.r > was && far > was)) {
-        textureStore(outC, id.xy, past(u0, far));
-        textureStore(outD, id.xy, vec4f(far, was, 0.0, 0.0));
+        textureStore(outC, id, past(u0, far));
+        textureStore(outD, id, vec4f(far, was, 0.0, 0.0));
         return;
       }
     }
   }
   // each frame starts its rays somewhere else along the step; the frames are averaged below
-  let dn = fract(52.9829189 * fract(dot(vec2f(id.xy), vec2f(0.06711056, 0.00583715))) + 0.61803399 * Q.frame);
+  let dn = fract(52.9829189 * fract(dot(vec2f(id), vec2f(0.06711056, 0.00583715))) + 0.61803399 * Q.frame);
   let B = cBase(); let top = cTop() + 40.0;
   var t0 = 0.0; var t1 = -1.0;
   if (F.wx[0].z > 0.01 || F.wx[1].x > 0.01) {
@@ -339,43 +398,63 @@ fn past(u: vec2f, far: f32) -> vec4f {
   // single scattering with a silver lining, then softer orders standing for light scattered many times
   let ph = vec4f(mix(hg(c, 0.80), hg(c, -0.18), 0.42), mix(hg(c, 0.45), hg(c, -0.10), 0.42), hg(c, 0.12), 1.0 / (4.0 * PI));
   var A = Acc(vec3f(0.0), 1.0, 0.0, 0.0);
-  let amb0 = atmo.clear.rgb; let gam = atmo.groundAmbient.rgb;
+  // cloud lights cloud: what fills the hollows has been white on its way
+  let amb0 = mix(atmo.clear.rgb, vec3f(dot(atmo.clear.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.45 * saturate(F.sunDir.z * 5.0)); let gam = atmo.groundAmbient.rgb;
   // the glow of the horizon under the sun reaches the undersides
   let low = normalize(vec3f(S.xy + vec2f(1e-4, 0.0), 0.12 * length(S.xy) + 0.01));
   let glow = skyAt(low) * smoothstep(0.30, 0.02, S.z);
   if (t1 > t0) {
     let D = cTop() - B;
-    let s0 = clamp(D / 40.0, 26.0, 110.0);
-    var t = t0; var skip = true; var run = 0.0;
+    let s0 = clamp(D / 40.0, 26.0, 160.0);
+    let stride = mix(4000.0, 1100.0, F.wx[1].x);      // storm walls are steep: the hull distance cannot see them coming
+    var t = t0; var skip = true; var run = 0.0; var inside = 0.0; var tl = t0; var tau = 0.0;
     t += dn * max(s0, t * 0.007);
-    for (var i = 0; i < 150 && t < t1 && A.T > 0.03; i++) {
-      let st = max(s0, t * 0.0062) * (1.0 + 0.03 * run);
-      let p = F.camPos + dir * t; let zz = hgt(t, z0, dir.z);
+    for (var i = 0; i < 120 && t < t1 && A.T > 0.05; i++) {
+      foot = t * F.tanHalfFovY * 5.0 / f32(dim.y);
+      var st = max(s0, t * 0.0085) * (1.0 + 0.03 * run);
+      var p = F.camPos + dir * t; var zz = hgt(t, z0, dir.z);
       if (skip) {
-        // long steps through clear air; on meeting a cloud, back to just after the last clear one
-        if (dens(p.xy, zz, 3, 0.0) > 0.0) { skip = false; t = max(t - st * 1.6, t0); } else { t += st * 2.6; }
-        continue;
+        // clear air: as far as the nearest hull allows
+        let away = -dens(p.xy, zz, 3, 0.0);
+        if (away <= 0.0) { skip = false; } else { inside = 0.0; tl = t; t += clamp(away * 0.6, st, stride); continue; }
       }
-      let d = dens(p.xy, zz, select(1, 0, t < 24000.0), 1.0 - smoothstep(3000.0, 16000.0, t));
-      if (d <= 0.0) { run += 1.0; if (dens(p.xy, zz, 3, 0.0) <= 0.0) { skip = true; } t += st; continue; }
+      let fine = 1.0 - smoothstep(4000.0, 26000.0, t);
+      var d = dens(p.xy, zz, select(0, 1, A.T < 0.6), fine);
+      if (d <= 0.0) { run += 1.0; inside = 0.0; tl = t; if (dens(p.xy, zz, 3, 0.0) <= 0.0) { skip = true; } t += st; continue; }
+      if (inside == 0.0) {
+        // just gone in: find the surface between here and the last clear point, then go on in short steps
+        var a0 = tl; var a1 = t;
+        for (var k = 0; k < 7 && a1 - a0 > 6.0 + t * 0.0012; k++) {
+          let am = 0.5 * (a0 + a1);
+          if (dens(F.camPos.xy + dir.xy * am, hgt(am, z0, dir.z), 0, fine) > 0.0) { a1 = am; } else { a0 = am; }
+        }
+        t = a1; inside = max(8.0, t * 0.0026) + 90.0 * icy;
+        p = F.camPos + dir * t; zz = hgt(t, z0, dir.z); d = dens(p.xy, zz, 0, fine);
+      }
+      let cr = crease; let Z = above;
+      st = min(st * (1.0 + 1.5 * icy), inside); inside *= 1.6;
       run = 0.0;
-      var tau = 0.0; var ls = clamp(D / 55.0, 22.0, 60.0); var lp = 0.0;
+      if (A.T > 0.7 || (i & 1) == 0) {      // deeper in, every other sample borrows the last one's light
+      tau = 0.0; var ls = clamp(D / 55.0, 22.0, 60.0); var lp = 0.0;
       let sz = max(S.z, 0.02);
-      for (var k = 0; k < 6; k++) {
-        let q = lp + ls * 0.5; tau += dens(p.xy + S.xy * q, zz + S.z * q, select(2, 1, k < 1), 0.0) * ls; lp += ls; ls *= 1.9;
-        if (tau > 220.0) { break; }
+      for (var k = 0; k < 5; k++) {
+        let q = lp + ls * 0.5; tau += dens(p.xy + S.xy * q, zz + S.z * q, select(2, 1, k < 1 && A.T > 0.6), 0.0) * ls; lp += ls; ls *= 2.15;
+        if (tau * EXT > 14.0) { break; }
       }
       tau *= EXT * F.wx[1].w;
+      }
       let h = saturate((zz - B) / D);
-      let sun = 1.28 * (ph.x * exp(-tau) + 0.62 * ph.y * exp(-tau * 0.42) + 0.50 * ph.z * exp(-tau * 0.16) + 0.30 * ph.w * exp(-tau * 0.05));
+      let sun = 1.28 * (ph.x * exp(-tau) + 0.62 * ph.y * exp(-tau * 0.42) + 0.50 * ph.z * exp(-tau * 0.16));
       let powder = mix(1.0, 1.0 - 0.9 * exp(-d * 3.2), 0.85 * saturate(0.6 - 0.4 * c));
       let E = sunAt(p.z);
-      // sky from above by how much cloud is over the sample, the ground and the horizon from below
-      let open = exp(-dens(p.xy, zz + 0.10 * D + 60.0, 2, 0.0) * 1.3) * mix(0.35, 1.0, h);
-      var amb = amb0 * (0.10 + 0.50 * open) + gam * 0.45 * (1.0 - h) + glow * 0.16 * (1.0 - 0.6 * h);
-      amb *= mix(1.0, 0.45 + 0.55 * h, F.wx[1].x);      // the foot of a storm is dark: kilometres of cloud over it
+      // what soaks through cloud Z metres deep, scattered over and over (two-stream: 1 / (1 + 3/4 (1 - g) tau))
+      let soak = 1.0 / (1.0 + 0.0056 * F.wx[1].w * Z);
+      var amb = amb0 * (0.05 + 0.60 * soak) + E * max(S.z, 0.0) / PI * 0.80 * soak * (1.0 - exp(-tau * 0.25)) + E * max(S.z, 0.0) * 0.035 * saturate((zz - B) / 1500.0) + gam * F.wx[3].w * 0.40 * exp(-(zz - B) / 500.0) + glow * 0.10 * exp(-(zz - B) / 900.0);
+      amb *= mix(1.0, 0.30 + 0.70 * saturate((zz - B) / 3500.0), F.wx[1].x);      // under a storm it is dark: kilometres of cloud all round
+      // little light finds its way down between the heads
+      let deep = mix(1.0, 0.22, smoothstep(0.12, 0.65, cr)); amb *= mix(1.0, deep, 0.75);
       let a = 1.0 - exp(-d * EXT * F.wx[1].w * st);
-      A.L += A.T * a * (E * mix(vec3f(1.0), vec3f(0.88, 1.0, 1.13), saturate(tau / 50.0)) * sun * powder + amb + flashAt(p));
+      A.L += A.T * a * (E * mix(vec3f(1.0), vec3f(0.88, 1.0, 1.13), saturate(tau / 50.0)) * sun * powder * deep + amb + flashAt(p));
       A.t += A.T * a * t; A.w += A.T * a;
       A.T *= 1.0 - a;
       t += st;
@@ -411,7 +490,7 @@ fn past(u: vec2f, far: f32) -> vec4f {
   let rn = F.wx[2].x; let sn = F.wx[2].y; let fg = F.wx[2].w;
   var G = Acc(vec3f(0.0), 1.0, 0.0, 0.0);
   if (u1 > u0 && (F.wx[0].z > 0.01 || rn + sn + fg > 0.0)) {
-    let n = select(8, 18, rn + sn + fg > 0.0);
+    let n = select(select(6, 12, rn + sn > 0.0), 20, fg > 0.0);
     // the bow: 40.5 to 42.3 degrees round the point opposite the sun, violet inside, and the pale sky within
     let ba = acos(clamp(-c, -1.0, 1.0)) * 57.29578;
     let bow = vec3f(exp(-pow((ba - 42.2) / 0.55, 2.0)), exp(-pow((ba - 41.4) / 0.55, 2.0)), exp(-pow((ba - 40.6) / 0.60, 2.0))) * 0.30
@@ -444,7 +523,7 @@ fn past(u: vec2f, far: f32) -> vec4f {
       var sg = 0.0;
       if (mr > 0.0) {
         let str = n3(vec3f((p - drift()) / 2400.0, 0.4)).b;
-        sg = mr * mix(0.55, 1.45, str) * 0.00075 * smoothstep(B + 60.0, B - 150.0, zz);
+        sg = mr * mix(0.55, 1.45, str) * mix(0.0013, 0.0008, F.wx[1].x) * smoothstep(B + 60.0, B - 150.0, zz);
       }
       sg += sn * 0.0010 * mix(0.7, 1.3, n3(vec3f((p - drift() * 0.5) / 1800.0, zz / 1800.0)).g);
       var fgd = 0.0;
@@ -455,7 +534,7 @@ fn past(u: vec2f, far: f32) -> vec4f {
       let sig = sg + fgd;
       if (sig > 0.0) {
         let a = 1.0 - exp(-sig * ds);
-        let j = E * shd * (select(vec3f(phR), vec3f(phR) + bow * smoothstep(0.45, 0.85, shd), sg > 0.0 && rn > 0.0) + fgd / sig * 0.10) + ambG * mix(0.75, 0.95, fgd / sig) + flashAt(vec3f(p, zz + gnd())) * 0.25;
+        let j = E * shd * (select(vec3f(phR), vec3f(phR) + bow * smoothstep(0.45, 0.85, shd), sg > 0.0 && rn > 0.0) + fgd / sig * 0.10) + ambG * mix(0.75, 0.95, fgd / sig) * mix(1.0, mix(0.10, 1.0, shd), F.wx[1].x) + flashAt(vec3f(p, zz + gnd())) * 0.25;
         G.L += G.T * a * j;
         G.t += G.T * a * t; G.w += G.T * a;
         G.T *= 1.0 - a;
@@ -464,7 +543,7 @@ fn past(u: vec2f, far: f32) -> vec4f {
     G = aerial(uv, G);
     // (what the shade takes is near grey by day: light scattered many times fills it with sky)
     let sg3 = mix(sub, vec3f(dot(sub, vec3f(0.3, 0.6, 0.1))), smoothstep(0.1, 0.35, S.z) * 0.85) * mix(0.8, 0.55, smoothstep(0.1, 0.35, S.z));
-    G.L -= sg3 * G.T;        // seen through all the rain in front
+    G.L -= sg3 * G.T * mix(1.0, 1.7, F.wx[1].x);        // seen through all the rain in front
   }
   let front = z0 < B + 60.0;
   var X = A;
@@ -472,14 +551,14 @@ fn past(u: vec2f, far: f32) -> vec4f {
   var o = vec4f(X.L, X.T);
   // the same piece of cloud in the last frames
   let dd = select(min(max(t0, 1500.0), 60000.0), A.t / max(A.w, 1e-4), A.w > 0.02);
-  textureStore(outD, id.xy, vec4f(far, dd, 0.0, 0.0));
+  textureStore(outD, id, vec4f(far, dd, 0.0, 0.0));
   let pc = Q.vp * vec4f(F.camPos + dir * min(dd, far) - Q.cam, 1.0);
   let pu = vec2f(pc.x, -pc.y) / max(pc.w, 1e-6) * 0.5 + 0.5 - jit / vec2f(dim);
   if (Q.keep > 0.0 && pc.w > 0.0 && all(pu > vec2f(0.0)) && all(pu < vec2f(1.0))) {
     let hd = textureLoad(histD, vec2i(pu * vec2f(dim)), 0).r;
-    if (abs(log2(max(hd, 1.0) / max(far, 1.0))) < 0.35 || (hd > dd && far > dd)) { o = mix(o, past(pu, far), max(Q.keep - 0.08, 0.0)); }
+    if (abs(log2(max(hd, 1.0) / max(far, 1.0))) < 0.35 || (hd > dd && far > dd)) { o = mix(o, past(pu, far), max(Q.keep - 0.14, 0.0)); }
   }
-  textureStore(outC, id.xy, o);
+  textureStore(outC, id, o);
 }
 // height of the ground the fog lies on: only the region's own level is known here
 fn terr(p: vec2f) -> f32 { return 0.0; }

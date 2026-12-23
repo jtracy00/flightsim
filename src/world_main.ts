@@ -98,7 +98,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     // base exposure: 6 suits altitude, the ground-level look checks used 10; bright scenes are metered down (composite.wgsl meter)
     exposure: Number(params.get("exposure") ?? 6),
     // the sky: ?weather=fair, storm ... (src/weather.ts) or just the share under cumulus (?clouds=0-1); shot sheets compared with photos and earlier renders have a clear sky unless their set asks
-    weather: weatherOf(params.get("weather") ?? undefined, params.get("clouds") == null ? 0.52 : Number(params.get("clouds"))),
+    ...(params.get("cloudres") ? { cloudScale: Math.max(1, Number(params.get("cloudres"))) } : {}),
+    weather: weatherOf(params.get("weather") ?? undefined, params.get("clouds") == null ? WEATHER.fair.cover : Number(params.get("clouds"))),
     haze: Number(params.get("haze") ?? 8),
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
     shadows: params.get("shadows") !== "0",
@@ -835,7 +836,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

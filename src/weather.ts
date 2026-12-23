@@ -18,16 +18,16 @@ export interface Weather {
   wind: [number, number];
 }
 
-const FAIR: Weather = { base: 1300, top: 2500, cover: 0.52, sheet: 0, dens: 1, storm: 0, alto: 0, cirrus: 0.25, rain: 0, snow: 0, wet: 0, fog: 0, fogH: 80, haze: 1, wind: [6.4, 4.8] };
+const FAIR: Weather = { base: 1300, top: 2500, cover: 0.43, sheet: 0, dens: 1, storm: 0, alto: 0, cirrus: 0.25, rain: 0, snow: 0, wet: 0, fog: 0, fogH: 80, haze: 1, wind: [6.4, 4.8] };
 export const WEATHER: Record<string, Weather> = {
   clear: { ...FAIR, cover: 0, cirrus: 0 },
   fair: FAIR,
-  highs: { ...FAIR, cover: 0.12, top: 1900, alto: 0.55, cirrus: 0.85 },
-  towering: { ...FAIR, base: 1100, top: 5200, cover: 0.48, cirrus: 0.35, haze: 1.15 },
-  broken: { ...FAIR, base: 1100, top: 1750, cover: 0.80, sheet: 0.7, cirrus: 0.1 },
+  highs: { ...FAIR, cover: 0.2, top: 1900, alto: 0.8, cirrus: 0.45 },
+  towering: { ...FAIR, base: 1100, top: 4800, cover: 0.38, cirrus: 0.35, haze: 1.15 },
+  broken: { ...FAIR, base: 900, top: 2300, cover: 0.80, sheet: 0.7, cirrus: 0.1 },
   overcast: { ...FAIR, base: 750, top: 1700, cover: 1.25, sheet: 1, dens: 0.8, cirrus: 0, haze: 1.2 },
   rain: { ...FAIR, base: 550, top: 3400, cover: 1.35, sheet: 1, dens: 0.9, cirrus: 0, rain: 0.6, wet: 1, haze: 1.4, wind: [9, 5] },
-  storm: { ...FAIR, base: 950, top: 11500, cover: 0.78, dens: 1.7, storm: 1, alto: 0.35, cirrus: 0.2, rain: 1, wet: 0.8, haze: 1.3, wind: [9, 6] },
+  storm: { ...FAIR, base: 950, top: 11500, cover: 0.42, dens: 1.7, storm: 1, alto: 0.35, cirrus: 0.2, rain: 1, wet: 0.8, haze: 1.3, wind: [9, 6] },
   snow: { ...FAIR, base: 450, top: 2600, cover: 1.4, sheet: 1, dens: 0.55, cirrus: 0, snow: 0.7, haze: 1.1, wind: [4, 2] },
   fog: { ...FAIR, cover: 0.0, cirrus: 0.5, fog: 0.0042, fogH: 40, haze: 1.2, wind: [1.5, 1] },
 };
@@ -62,7 +62,7 @@ const hash = (x: number, y: number, z: number, f: number): [number, number, numb
   step(); a = (a ^ (a >>> 16)) >>> 0; b = (b ^ (b >>> 16)) >>> 0; c = (c ^ (c >>> 16)) >>> 0; step();
   return [(a & 0xffff) / 65535, (b & 0xffff) / 65535, (c & 0xffff) / 65535];
 };
-const CELLS = 3;
+const CELLS = 2;
 /** Centre and radius of storm cell (i, j) at time 0; must match stormCell() in clouds.wgsl. */
 export function stormCell(i: number, j: number): { x: number; y: number; r: number } {
   const h = hash(i, j, 5, CELLS), S = PER / CELLS;

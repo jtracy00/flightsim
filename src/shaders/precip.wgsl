@@ -60,7 +60,7 @@ fn h33(n: u32) -> vec3f {
   // a drop thinner than a pixel covers a share of it, and a long streak spends less time on each
   let smear = select(1.0, sqrt(clamp(0.6 / max(2.0 * al, 0.05), 0.12, 1.0)), al > minL);
   let cov = pow(saturate(sz / w), select(0.55, 0.8, snow));
-  o.a = fade * under * cov * smear * select(0.42, 0.95, snow) * step(s2.z, here * 1.05);
+  o.a = fade * under * cov * smear * select(0.27, 0.95, snow) * step(s2.z, here * 1.05);
   // a drop shows the sky behind and above it, upside down; a flake is white in whatever light there is
   let c = dot(V, F.sunDir);
   let E = sunLight(F.camPos.z) * P.kind.w;
