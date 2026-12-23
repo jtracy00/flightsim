@@ -42,16 +42,20 @@ against photos like the trees.
 ## Open threads (read this first in a new session)
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
-**Where we are (2026-12-22)**
-- **Phase 12 is done**: results in 12.1-12.5. 56-60 fps in every measured view, regions 2-5x smaller at 0.3 m, buildings and trees that follow
-  common sense and are checked on every build, East Coast ~0.55 TB. **Next: the parked list below, then 6B.2 (urban trees), 6B.4 (mountain, wetland).**
+**Where we are (2026-12-23)**
+- **Phases 12 and 13 are done.** 12: 56-60 fps, regions 2-5x smaller at 0.3 m, common-sense buildings and trees checked on every build, East
+  Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
+  bridges, stucco Arizona. **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
-  needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old.
-- `region.py build` lists nyc as stale: its imagery and features code changed after its last build. Its buildings come out identical (checked on two tiles).
-- Seen in Phase 12, not fixed: Arizona houses wear East Coast brick and clapboard instead of stucco; most real driveway cars in Arizona are
-  missed (they stay in the photo); unmatched cars leave white smears in lots; pax outlines sit slightly inside the eaves; a leaned roof's print
-  stays on the street beside it in nyc; a few small "buildings" in Prospect Park's woods near (3840, -4190); fallon_dev has no `_veg` lidar tiles
-  and would switch to a 2019 0.6 m photo when rebuilt; some frames of 31-35 ms (p95) at pax forest_150m, suburb_150m, water_300m.
+  needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
+  forced, the sim reads the loose tiles (water streaks) until the region is packed again.
+- Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?forest=`.
+  `tools/rb/shade.py` `ON = False`: taking shadows out of the photo, tried and parked (13.7).
+- Without true colour yet: `fallon_dev`, `knhk`, `pax_north` (not rebuilt; fallon_dev has no `_veg` lidar tiles and would switch to a 2019 0.6 m photo).
+- Seen, not fixed: most real driveway cars in Arizona are missed (they stay in the photo); unmatched cars leave white smears in lots; pax
+  outlines sit slightly inside the eaves; a leaned roof's print stays on the street beside it in nyc; a few small "buildings" in Prospect Park's
+  woods near (3840, -4190); barges typed as midrise wear windows; the Gowanus viaduct is short; One World Trade wears stone, not glass; some frames
+  of 31-35 ms (p95) at pax region_1500m, forest_150m, forest_canopy_60m, water_300m.
 - Parked: Fallon's missing shrubs, then close-up desert ground (6B.3 "Not done"), then the R4 and R6 builds.
 - 6B.0 (western conifers) is done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without
   aerial perspective, since NAIP has none?).
@@ -64,11 +68,8 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
   and again with `&fly=approach`, both with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
   (rest of `renders/` ignored). Captures now hold the jet still and wait until everything has loaded.
-- Imagery cache (fixed 2026-12-21): a view that wants more colour pages than the cache holds (512) used to fetch and
-  drop the same tiles for ever. The detail distance now shrinks to what fits (`World.fitCache`, `stats.detailFit`) and
-  nothing is fetched without a page to put it in. At the normal 75 deg view everything fits at full detail (375-440
-  pages at pax and Boulder); the 50-55 deg orbit views want more and settle at 0.84x. Don't raise the default: 1600
-  pages, with a build running beside it, swapped the 8 GB Mac to ~1 frame a second.
+- Imagery cache: when a view wants more colour pages than the cache holds, the detail distance shrinks to what fits (`World.fitCache`,
+  `stats.detailFit`; 1 = full). The spare pages hold what lies ahead (`World.ring`).
 - Keep `renders/` to the gallery and pending A/B folders; test renders go to the scratchpad.
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`,
@@ -2230,6 +2231,20 @@ in nyc; the Thomas Johnson Bridge (48 m) at pax. Not handled: short viaducts ove
 ### 13.11 Open-water colour
 Packs take the colour of mapped open water from one 10 m map (`pack.py water_colour`): clean water well off the shore, carried in to the banks.
 No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open water packs to ~1 KB.
+
+### 13.12 Shade
+- Tree shade on water and dark ground was navy: it saw only blue sky. Shaded water now gets sunlight scattered in through the water and a smaller,
+  leaf-tinted share of sky; dark blue photo ground (the photo's own shadows) takes a leaf-litter hue. Desert trees wear olive leaves
+  (they had taken the soil's colour once the photo was true-coloured); roofs always keep their measured colour.
+- pax after the rebuild: pack 200.9 -> 191.9 MB; 16 763 buildings and 2.1 M trees, none broken; 57-60 fps in all 23 views (clouds off).
+
+### 13.13 Next, best value first
+1. Close-up ground detail for low flight (grass, gravel, leaf litter below ~60 m), chosen by the material classes already in the tiles.
+2. The photo's baked-in shadows (13.7): needs the sun time per flight strip and the lidar's crowns and roofs together.
+3. Elevated highways, arch and truss bridges from the same lidar trace as the long bridges.
+4. Moving traffic and boats with wakes on the traced roads and channels.
+5. Build speed: `features` and `bake_imagery` on a GPU, plus downloads kept in the cloud region of the source.
+6. Glass for towers, better car matching in Arizona, viaduct ends.
 
 ## Phase 7: Acceptance across biomes and conditions
 
