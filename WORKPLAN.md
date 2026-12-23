@@ -2421,3 +2421,15 @@ Revised 2026-12-19: 11 Fast builds right after 5B, before 6 (5B ─> 11 ─> 6).
    `cache/lidar_shared/<epsg>/` by UTM corner (hard links, no extra disk), taken only when at least as dense.
 7. **Open:** newer NYC data (2017 NYC lidar, NYC building footprints with heights) if its licence turns out not
    to be public domain (5B.1). The default is USGS 2013 only.
+
+## Phase 15: the photo's own shadows taken out (paused 2026-12-23, not finished)
+
+`tools/rb/shade.py`, run by the features stage (dense cities skipped). It replaces 13.7's plain brightening: shaded ground is
+repainted as the kind of sunlit ground it matches, roads are held to what roads nearby are made of, ground like no known kind is left alone.
+
+- Done: pax_dev rebuilt and looked at in the sim (shots `pax_dev/shade.json`), verify and shape_check OK, pack 36.8 -> 37.2 MB.
+  One Boulder tile (255_256) looked at as a flat photo only, before the last rule changes (stricter unknown ground, shadows taken whole).
+- After that build only `grow()` changed (faster enlarging, output within 1/255; a tile 19 s alone), so pax_dev shows as stale.
+- Known leftovers: painted sports courts keep part of their shadow with grey smudges; a dark patch can stay in a road's shade.
+- Next: check Boulder 255_256 again; build boulder and pax with `--stale` (412 tiles, no sim page open; naming `--stages features`
+  alone skips it as done); verify, shape_check, ground shots, perf; retake the gallery; rewrite 13.7 and 13.13; push.

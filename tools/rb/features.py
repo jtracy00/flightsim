@@ -619,6 +619,7 @@ def _half(a: np.ndarray) -> np.ndarray:
 def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1: float, y1: float, wet=None, lift=None) -> int:
     """Edit the photo inside the tile. keep / fillc: vehicles (and shrubs) taken out of the two finest levels (13, 12), so
     the 3D ones aren't drawn over their own smears; coarser levels keep them (the 3D ones fade out before those are used).
+    lift (rb/shade.py): the photo's shadows painted out, in every level down to 10, with the material weights below them.
     street (rb/streets.py draw: zone, colour, roadway): redrawn city streets, in every level down to 10 and in the
     material mask. The tiles as baked are kept once in cache/<r>/c_orig (detection always reads those), so the stage can
     re-run. Each level is the level-13 edit averaged down over the original, aprons included."""
@@ -675,18 +676,16 @@ def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1
     zw = zf = None
     w = np.zeros((H, W), np.float32)
     f = np.zeros((H, W, 3), np.float32)
-    lw = lf = None
-    if lift is not None:                                   # the photo's shadows lifted (rb/shade.py), in every level
-        up = lift.max(-1) > 1.02
-        lw = up.astype(np.float32)
-        lf = np.zeros((H, W, 3), np.float32)
-        lf[up] = lin_to_srgb(srgb_to_lin(cm.a[up]) * lift[up])
+    lw = lf = la = lm = None
+    if lift is not None:                                   # the photo's shadows, painted out with the cars already gone
+        lw, lo, la, lm = lift
+        lf = lo * lw[..., None]
         w[:], f[:] = lw, lf
     if keep is not None:
-        w[keep], f[keep] = 1, fillc[keep]
-        if lift is not None:
-            both = keep & up
-            f[both] = lin_to_srgb(srgb_to_lin(np.clip(fillc[both], 0, 255).astype(np.uint8)) * lift[both])
+        if lift is None:
+            w[keep], f[keep] = 1, fillc[keep]
+        else:
+            w[keep], f[keep] = 1, lf[keep] + fillc[keep] * (1 - lw[keep][:, None])
     if zone is not None:
         # fades into the photo over 2 m where a fitted street simply ends (a park, a plaza); hard against buildings
         from scipy import ndimage as ndi
@@ -694,31 +693,37 @@ def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1
         zf = col.astype(np.float32) * zw[..., None]
         w = np.maximum(w * (1 - zw), 0) + zw
         f = f * (1 - zw[..., None]) + zf
-    edit("c", LC, w, f, zw, wet)
+    # what the photo step took for water: shaded streets and shaded ground are dry
+    dry = zw if lw is None else lw if zw is None else np.maximum(zw, lw)
+    edit("c", LC, w, f, dry, wet)
+    dry = None if dry is None else _half(dry)
+    edit("c", LC - 1, _half(w), _half(f), dry, None if wet is None else _half(wet))
+    g = np.zeros((H // 2, W // 2, 4), np.float32)           # asphalt, concrete, grass, forest floor x share
+    gw = np.zeros((H // 2, W // 2), np.float32)
+    if lw is not None:
+        gw = la
+        g = lm * 255 * la[..., None]
+        lw, lf = _half(lw), _half(lf)
     if zone is not None:
         zw, zf = _half(zw), _half(zf)
-    edit("c", LC - 1, _half(w), _half(f), zw, None if wet is None else _half(wet))
-    g = None
-    if zone is not None:
-        g = np.zeros((H, W, 4), np.float32)                 # asphalt, concrete, grass, forest floor
-        g[zone & road, 0], g[zone & ~road, 1] = 255, 255
-        g = _half(g)
-    if lw is not None:
-        lw, lf = _half(lw), _half(lf)
+        zg = np.zeros((H, W, 4), np.float32)
+        zg[zone & road, 0], zg[zone & ~road, 1] = 255, 255
+        g = _half(zg) + g * (1 - zw[..., None])
+        gw = zw + gw * (1 - zw)
     if zone is not None or lw is not None:
         for L in (11, 10):
+            g, gw, dry = _half(g), _half(gw), _half(dry)
             if lw is not None:
                 lw, lf = _half(lw), _half(lf)
             if zone is not None:
-                zw, zf, g = _half(zw), _half(zf), _half(g)
+                zw, zf = _half(zw), _half(zf)
             if lw is None:
-                edit("c", L, zw, zf, zw)
+                edit("c", L, zw, zf, dry)
             elif zone is None:
-                edit("c", L, lw, lf, None)
+                edit("c", L, lw, lf, dry)
             else:
-                edit("c", L, zw + lw * (1 - zw), zf + lf * (1 - zw[..., None]), zw)
-            if zone is not None:
-                edit("m", L, zw, g, None)
+                edit("c", L, zw + lw * (1 - zw), zf + lf * (1 - zw[..., None]), dry)
+            edit("m", L, gw, g, None)
     _EDITED.update({k: book[k] for k in done})
     return n
 
@@ -917,7 +922,7 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True, bloc
         car_recs = [q for q, a_, b_ in zip(car_recs, r_, c_) if not (street[0][a_, b_] and not street[2][a_, b_])]
         stats["cars"] = stats.get("cars", n0) - (n0 - len(car_recs))
     from . import shade
-    lift = shade.ratio_on(slug, cm, *_flown(slug), stats) if shade.ON and ONLY != "shrubs" and cm.keys else None
+    lift = shade.without(slug, cm, mm, keep, fillc, *_flown(slug), stats, seed=i * 1000 + j) if shade.ON and not blocks and ONLY != "shrubs" and cm.keys else None
     if keep is not None or street is not None or lift is not None:
         stats["tiles_inpainted"] = repaint(slug, cm, keep, fillc, street, x0, y0, x1, y1, wet, lift)
     res = stats.pop("resid", [])
