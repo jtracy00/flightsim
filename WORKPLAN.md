@@ -2220,6 +2220,17 @@ photo comparisons run with a clear sky unless their shot set asks. Cost on the M
   for why it isn't rebuilt).
 - Houses in the hot south-west (south of 37 N, west of 103 W) wear stucco under clay tile instead of siding and brick; chosen at load, no rebuild.
 
+### 13.10 Long bridges
+The lidar sees a bridge deck as a solid block, and the filter that refuses roadways stopped at 25 m, so the East River bridges were 40 m
+apartment blocks across the river. `rb/bridges.py find_long` seeds on roads over mapped water, walks each deck through the 1 m lidar both ways
+(5 m stations, height, width), finds suspension towers as the two peaks of the cable profile, and takes the blocks out of the building tiles.
+`src/obstacles.ts buildLong` draws deck, piers, abutments, towers, cables and hangers. Found: Brooklyn, Manhattan, Williamsburg and one more
+in nyc; the Thomas Johnson Bridge (48 m) at pax. Not handled: short viaducts over water (the Gowanus), arch and truss shapes (drawn as plain decks).
+
+### 13.11 Open-water colour
+Packs take the colour of mapped open water from one 10 m map (`pack.py water_colour`): clean water well off the shore, carried in to the banks.
+No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open water packs to ~1 KB.
+
 ## Phase 7: Acceptance across biomes and conditions
 
 ### 7.1 Build and fly R2–R5
