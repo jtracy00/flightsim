@@ -20,6 +20,7 @@ export async function initGPU(canvas: HTMLCanvasElement): Promise<GPU> {
       maxBufferSize: adapter.limits.maxBufferSize,
       maxTextureDimension2D: Math.min(adapter.limits.maxTextureDimension2D, 16384),
       maxStorageBuffersPerShaderStage: Math.min(adapter.limits.maxStorageBuffersPerShaderStage, 10),
+      maxSampledTexturesPerShaderStage: Math.min(adapter.limits.maxSampledTexturesPerShaderStage, 24),
       maxTextureArrayLayers: Math.min(adapter.limits.maxTextureArrayLayers, 2048),
     },
   });

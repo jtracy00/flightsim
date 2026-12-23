@@ -34,7 +34,7 @@ export interface ShotSet {
   version: number; world?: string; set: string; centre?: [number, number];
   /** fixed conditions for repeatable sheets: sun (degrees), exposure by height, buffer size, animation time */
   sun?: { az: number; el: number }; exposure?: { ground: number; air: number; split_m: number };
-  size?: [number, number]; time?: number;
+  size?: [number, number]; time?: number; clouds?: number;
   shots: Record<string, Shot>;
 }
 
@@ -87,6 +87,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const settings: Settings = {
     // base exposure: 6 suits altitude, the ground-level look checks used 10; bright scenes are metered down (composite.wgsl meter)
     exposure: Number(params.get("exposure") ?? 6),
+    // cumulus cover, 0-1 (?clouds=); shot sheets compared with photos and earlier renders have a clear sky unless their set asks
+    clouds: Number(params.get("clouds") ?? 0.4),
     haze: Number(params.get("haze") ?? 8),
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
     shadows: params.get("shadows") !== "0",
@@ -402,11 +404,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
   };
   const fixConditions = () => {
-    const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime };
+    const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime, clouds: settings.clouds };
+    settings.clouds = shots.clouds ?? 0;
     if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.size) settings.size = shots.size;
     renderer.frozenTime = shots.time ?? 0;
-    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; hfov = keep.hfov; renderer.frozenTime = keep.time; };
+    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.clouds = keep.clouds; hfov = keep.hfov; renderer.frozenTime = keep.time; };
   };
   /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
   const placeShot = async (q: Shot, wait = settle) => {
@@ -797,6 +800,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     row("sun az", 0, 360, 1, () => (az + 360) % 360, (v) => { az = v; upd(); });
     row("sun el", -5, 90, 0.5, () => el, (v) => { el = v; upd(); });
     row("exposure", 1, 40, 0.5, () => settings.exposure, (v) => (settings.exposure = v));
+    row("clouds", 0, 1, 0.1, () => settings.clouds ?? 0, (v) => (settings.clouds = v));
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }

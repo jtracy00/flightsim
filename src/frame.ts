@@ -63,6 +63,8 @@ export function frameLayout(device: GPUDevice): GPUBindGroupLayout {
       { binding: 4, visibility: vf, sampler: { type: "filtering" } },
       { binding: 5, visibility: vf, buffer: { type: "read-only-storage" } },
       { binding: 6, visibility: vf, texture: { sampleType: "float" } },
+      { binding: 7, visibility: vf, texture: { sampleType: "float" } },      // cloud shadow, periodic (clouds.ts)
+      { binding: 8, visibility: vf, sampler: { type: "filtering" } },
     ],
   });
 }

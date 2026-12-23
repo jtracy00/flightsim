@@ -13,6 +13,28 @@
 // metering (see meter() below): x = metered luminance, y = exposure gain in use, z = pixels metered, w = adapt rate
 @group(0) @binding(9) var<storage, read_write> meterBuf: array<f32, 4>;
 
+@group(0) @binding(10) var cloudC: texture_2d<f32>;     // clouds.wgsl: light (premultiplied) and transmittance, a third of the size
+@group(0) @binding(11) var cloudD: texture_2d<f32>;     // how far each of its rays was allowed to go, m
+
+// The clouds in front of a pixel dist m deep: the four nearest rays, those that ended at a similar depth
+fn cloudsAt(uv: vec2f, dist: f32) -> vec4f {
+  let dim = vec2f(textureDimensions(cloudC));
+  let p = uv * dim - 0.5;
+  let b = floor(p); let f = p - b;
+  var s = vec4f(0.0); var w = 0.0; var best = vec4f(0.0, 0.0, 0.0, 1.0); var bd = 1.0e30;
+  for (var k = 0; k < 4; k++) {
+    let o = vec2f(f32(k & 1), f32(k >> 1));
+    let c = vec2i(clamp(b + o, vec2f(0.0), dim - 1.0));
+    let d = textureLoad(cloudD, c, 0).r;
+    let q = textureLoad(cloudC, c, 0);
+    let e = abs(log2(max(d, 1.0) / max(dist, 1.0)));
+    let g = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) * exp2(-e * 6.0);
+    s += q * g; w += g;
+    if (e < bd) { bd = e; best = q; }
+  }
+  return select(best, s / max(w, 1e-6), w > 0.02);
+}
+
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
@@ -124,6 +146,7 @@ fn toSRGB(c: vec3f) -> vec3f {
       sky += tr * edge * 2.0e4;
     }
   }
+  var zdist = 1.0e9;
   if (nsky == ns) {
     c = sky;
   } else {
@@ -132,6 +155,11 @@ fn toSRGB(c: vec3f) -> vec3f {
     let dist = length(pw.xyz / pw.w) / 1000.0;
     c = applyAP(c, i.uv, dist);
     c = mix(c, sky, fsky);
+    zdist = dist * 1000.0;
+  }
+  if (F.cascadeSplits.w > 0.0) {
+    let q = cloudsAt(i.uv, zdist);
+    c = c * q.a + q.rgb;
   }
   // emissive light (afterburner plumes): already depth-tested; dimmed by the same haze as what is behind it
   c += textureLoad(emisTex, px, 0).rgb;

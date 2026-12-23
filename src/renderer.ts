@@ -1,4 +1,5 @@
 // Frame orchestration: atmosphere LUTs -> sun shadow cascades -> scene (4x MSAA HDR) -> composite.
+import { Clouds } from "./clouds";
 import { mat4 } from "wgpu-matrix";
 import { Atmosphere } from "./atmosphere";
 import { Camera, V3, cross, dot, norm } from "./camera";
@@ -41,6 +42,8 @@ export interface Settings {
   sunDir: V3;
   shadows: boolean;
   renderScale: number;
+  /** share of the sky under cumulus, 0-1 (0 or absent: no clouds) */
+  clouds?: number;
   /** fixed drawing-buffer size in pixels (repeatable captures); default: the canvas's CSS size x renderScale */
   size?: [number, number];
 }
@@ -60,8 +63,9 @@ export class Renderer {
   private depth?: GPUTexture;
   private emis?: GPUTexture;
   private emisResolve?: GPUTexture;
+  private clouds!: Clouds;
   private compPipe: GPURenderPipeline;
-  private compGroup?: GPUBindGroup;
+  private compGroup: GPUBindGroup[] = [];
   private meterPipe: GPUComputePipeline;
   private meterGroup?: GPUBindGroup;
   /** metering state (composite.wgsl meter()): metered luminance, exposure gain, pixels metered, adapt rate */
@@ -95,6 +99,7 @@ export class Renderer {
     this.frameBuf = d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.shadowBufs = [0, 1, 2].map(() => d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     this.atmo = new Atmosphere(d, this.frameBuf);
+    this.clouds = new Clouds(d, this.frameBuf, this.atmo);
     this.shadowTex = d.createTexture({
       size: [SHADOW_SIZE, SHADOW_SIZE, 3], format: DEPTH_FORMAT, label: "shadow cascades",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
@@ -110,6 +115,8 @@ export class Renderer {
       { binding: 4, resource: lin },
       { binding: 5, resource: { buffer: this.atmo.atmoBuf } },
       { binding: 6, resource: this.atmo.sky.createView() },
+      { binding: 7, resource: this.clouds.shadowTex.createView() },
+      { binding: 8, resource: this.clouds.rep },
     ];
     this.mainGroup = d.createBindGroup({ layout: this.frameLayout, entries: entries(this.frameBuf, this.shadowTex) });
     this.shadowGroups = this.shadowBufs.map((b) => d.createBindGroup({ layout: this.frameLayout, entries: entries(b, dummyShadow) }));
@@ -146,21 +153,24 @@ export class Renderer {
     this.depth = d.createTexture({ size: [w, h], format: DEPTH_FORMAT, sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     this.emis = d.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
     this.emisResolve = d.createTexture({ size: [w, h], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-    this.compGroup = d.createBindGroup({
+    this.clouds.resize(w, h, this.depth);
+    this.compGroup = [0, 1].map((k) => d.createBindGroup({
       layout: this.compPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.frameBuf } },
-        { binding: 1, resource: this.resolve.createView() },
-        { binding: 2, resource: this.depth.createView() },
+        { binding: 1, resource: this.resolve!.createView() },
+        { binding: 2, resource: this.depth!.createView() },
         { binding: 3, resource: this.atmo.sky.createView() },
         { binding: 4, resource: this.atmo.ap.createView() },
         { binding: 5, resource: this.atmo.trans.createView() },
         { binding: 6, resource: this.atmo.sampler },
         { binding: 7, resource: this.atmo.apT.createView() },
-        { binding: 8, resource: this.emisResolve.createView() },
+        { binding: 8, resource: this.emisResolve!.createView() },
         { binding: 9, resource: { buffer: this.meterBuf } },
+        { binding: 10, resource: this.clouds.colour[k].createView() },
+        { binding: 11, resource: this.clouds.dist[k].createView() },
       ],
-    });
+    }));
     this.meterGroup = d.createBindGroup({
       layout: this.meterPipe.getBindGroupLayout(0),
       entries: [
@@ -327,6 +337,7 @@ export class Renderer {
       cascadeTexel: [...texel, 0], treeLod: [0.05, 0.012, 0.0006, 0],
     };
     if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
+    const cover = base.cascadeSplits[3] = s.clouds ?? 0;
     this.device.queue.writeBuffer(this.frameBuf, 0, packFrame(base));
     const fwd = norm([-s.sunDir[0], -s.sunDir[1], -s.sunDir[2]]);
     const upRef: V3 = Math.abs(fwd[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
@@ -352,6 +363,7 @@ export class Renderer {
     const ctx: FrameContext = { cam, time: this.time, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
       cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup };
     for (const dr of this.drawables) dr.prepare?.(enc, ctx);
+    this.clouds.shadow(enc, cover, s.sunDir);
 
     if (s.shadows) {
       for (let k = 0; k < 3; k++) {
@@ -383,6 +395,8 @@ export class Renderer {
     for (const dr of this.drawables) dr.drawEmissive?.(ep, this.mainGroup);
     ep.end();
 
+    if (cover > 0) this.clouds.march(enc, vp as Float32Array, cam.pos, this.ts("clouds") as GPUComputePassTimestampWrites | undefined);
+
     // metering: eases over ~0.5 s in flight; a frozen clock (sheets, captures) takes the target at once
     this.device.queue.writeBuffer(this.meterBuf, 12, new Float32Array([this.frozenTime != null ? 1 : 1 - Math.exp(-dt / 0.5)]));
     const mp = enc.beginComputePass({ label: "meter" });
@@ -395,7 +409,7 @@ export class Renderer {
       colorAttachments: [{ view: this.gpu.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],
     });
     cp.setPipeline(this.compPipe);
-    cp.setBindGroup(0, this.compGroup!);
+    cp.setBindGroup(0, this.compGroup[this.clouds.now]);
     cp.draw(3);
     cp.end();
     const readTimes = this.resolveTimes(enc);

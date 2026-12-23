@@ -10,6 +10,8 @@ struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f };
 @group(0) @binding(4) var linSmp: sampler;
 @group(0) @binding(5) var<storage, read> atmo: Atmo;
 @group(0) @binding(6) var skyLUT: texture_2d<f32>;
+@group(0) @binding(7) var cloudT: texture_2d<f32>;
+@group(0) @binding(8) var repSmp: sampler;
 
 fn camRadiusKm() -> f32 { return RG + max(F.camPos.z, 0.0) / 1000.0; }
 
@@ -29,9 +31,25 @@ fn ambientFor(n: vec3f) -> vec3f {
   return atmo.skyAmbient.rgb * (0.5 + 0.5 * n.z) + atmo.groundAmbient.rgb * (0.5 - 0.5 * n.z);
 }
 
-// Cascaded shadow lookup, 3x3 PCF. 1 = lit.
+// Sunlight left by the clouds (clouds.wgsl BASE, TOP, PER, DRIFT): the shadow map holds the layer seen from its base plane
+// along the sun, so a point looks up where its own sun ray crosses that plane.
+fn cloudShade(world: vec3f) -> f32 {
+  if (F.cascadeSplits.w <= 0.0 || F.sunDir.z < 0.03) { return 1.0; }
+  let k = (1300.0 - world.z) / max(F.sunDir.z, 0.1);
+  let q = world.xy + F.sunDir.xy * k - vec2f(6.4, 4.8) * F.time;
+  let t = textureSampleLevel(cloudT, repSmp, q / 24576.0, 0.0).r;
+  return mix(t, 1.0, max(smoothstep(1300.0, 2250.0, world.z), smoothstep(0.12, 0.03, F.sunDir.z)));
+}
+
+// Sunlight arriving at a point: scene shadows and clouds. 1 = lit.
 fn shadowAt(world: vec3f, n: vec3f) -> f32 {
   if (F.isShadow > 0.5) { return 1.0; }
+  return shadowMapAt(world, n) * cloudShade(world);
+}
+fn shadowAt1(world: vec3f, n: vec3f) -> f32 { return shadowMapAt1(world, n) * cloudShade(world); }
+
+// Cascaded shadow lookup, 3x3 PCF. 1 = lit.
+fn shadowMapAt(world: vec3f, n: vec3f) -> f32 {
   let d = dot(world - F.camPos, F.camFwd);
   var c = 0u;
   if (d > F.cascadeSplits.x) { c = 1u; }
@@ -59,7 +77,7 @@ fn shadowAt(world: vec3f, n: vec3f) -> f32 {
 }
 
 // One bilinear compare tap (2 x 2 texels) instead of four: for foliage, whose own leaf detail hides the filter's width.
-fn shadowAt1(world: vec3f, n: vec3f) -> f32 {
+fn shadowMapAt1(world: vec3f, n: vec3f) -> f32 {
   let d = dot(world - F.camPos, F.camFwd);
   var c = 0u;
   if (d > F.cascadeSplits.x) { c = 1u; }
