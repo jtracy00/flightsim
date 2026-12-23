@@ -2167,6 +2167,59 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 
 ---
 
+## Phase 13: No pop-in, streets, vehicles, water, true colour (added 2026-12-22)
+
+### 13.1 Pop-in (done, fdd6030)
+Photo tiles blend from their parent and load ahead of the camera; near and far trees change over one by one; tree tiles stay on one worker.
+`?forest=` (0.75-2) sets how far trees reach, `?cpages=` how many photo pages: settings a stronger machine can raise.
+
+### 13.3 City streets and roofs
+- `rb/streets.py` fits blocks between the buildings and redraws the roadway, curbs, sidewalks and crosswalks into the photo and the material mask
+  (dense cities only), so they are in the tiles and any engine that reads them shows them.
+- Flat roofs: roofing colours from a neutral set, the photo may move their brightness by +-12 % only.
+- `rb/water.py`: photo water is refused where it also covers over 6 % of the roofs and roads around it. Jersey City and lower Manhattan had been
+  drawn as bay: a hazy flight passed the photo's water test.
+
+### 13.4 Vehicles and boats
+- `rb/vehicles.py` (replaces features.cars): solid rectangles at several brightness cuts, only on road corridors, paved lots and driveways, with
+  tests against stripes, crosswalks and gravel. One downtown nyc tile: 923 cars (289 before); luke_dev's false cars on gravel gone. Recall in lots
+  is about half; missed cars stay flat in the photo.
+- `rb/boats.py`: boats on surveyed water, drawn as open or cabin boats (`cars.ts` kinds 3 and 4). A few dock pieces pass.
+
+### 13.5 Water
+- `src/ocean.ts`: wind waves with a real spectrum (JONSWAP, short fetch), three patches of 231, 53 and 11.3 m by FFT on the GPU each frame.
+  `world.wgsl water()`: sky reflection over the slopes the pixel can't resolve, sun glitter from the slope statistics (Cox and Munk), gusts and
+  slicks, light scattered back out of the water. The surface itself stays flat.
+
+### 13.6 True colour
+- `rb/truecolour.py`: every aerial photo is matched to Landsat 8/9 surface reflectance (USGS, public domain; Planetary Computer, no login), a
+  cloud-free composite of the flight's season. Gain per band and contrast on 80 m cells by medians (flight borders stay sharp); open water takes
+  the satellite's colour, the photo keeps boats, wakes and piers. State borders, flight strips and black missing quads are gone.
+  Cost: ~0.7-1 GB and 1-2 min per region (two rings).
+- K = 1.8 (tile value per unit of reflectance) keeps the brightness the looks were tuned to. Landsat views where cloud or glint win far offshore
+  give way to the usual sea colour.
+- Found on the way and fixed: forest beyond the drawn trees (past ~4 km) kept a fifth of its sunlight, as if trees stood over it, and drew a
+  navy block; a dark frame around each region, where blurred photo was classed as pavement; the surroundings' forest got no view-dependent
+  brightening while the region's did.
+
+### 13.7 Photo shadows (tried, off)
+`rb/shade.py` casts the photo's shadows from lidar and building heights and solves the hour it was flown: neighbouring tiles agree
+within a quarter hour (pax_dev 11:20 and 11:32 solar), so the geometry works. Lifting the shaded ground is not clean up close: the darkest pixels hold too
+little (blotches, specks). `shade.ON = False`. Next try: fill large shadows by matching texture from sunlit ground of the same class.
+
+### 13.8 Clouds
+One drifting layer of fair-weather cumulus (base 1300 m, tops to 2250 m), `src/clouds.ts` + `src/shaders/clouds.wgsl`: a noise volume made
+once on the GPU, marched at a third of the resolution up to the scene's depth and averaged over frames, haze included. Their shadows come from
+one periodic map read by `shadowAt`, so land, trees, buildings and water all get them. Cover: slider, `?clouds=0..1` (0.4). Sheets, perf and
+photo comparisons run with a clear sky unless their shot set asks. Cost on the M1 at 1280x800: 9.6 -> 11.2 ms a frame, 60 fps held.
+
+### 13.9 Seams and oddities
+- `tools/pack.py` smoothed water one 4x4-tile unit at a time with a 2 px margin, so each unit's water ended in its own mean: the 95th percentile
+  step at unit borders was 7 levels (2.2 elsewhere), large faint squares on the bay. It now sees 48 px of the neighbours: 2.7 (2.0 elsewhere).
+- fallon_dev's ponds step at every tile edge: its tiles date from when the bake smoothed water tile by tile. A rebuild clears it (see Open threads
+  for why it isn't rebuilt).
+- Houses in the hot south-west (south of 37 N, west of 103 W) wear stucco under clay tile instead of siding and brick; chosen at load, no rebuild.
+
 ## Phase 7: Acceptance across biomes and conditions
 
 ### 7.1 Build and fly R2–R5

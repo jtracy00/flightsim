@@ -271,8 +271,13 @@ def find_long(r: Region) -> list[dict]:
         P = np.array(bk[::-1] + fw)
         if len(P) < 20:
             continue
-        P[:, :2] = ndimage.gaussian_filter1d(P[:, :2], 9, axis=0, mode="nearest")
-        P[:, 2] = ndimage.gaussian_filter1d(P[:, 2], 4, mode="nearest")
+        # a road runs straight or in long curves and grades: 5 m stations smoothed over ~90 and ~60 m, about the
+        # chord from end to end so the ends stay put
+        q = np.linspace(0, 1, len(P))[:, None]
+        ch = P[0, :3] * (1 - q) + P[-1, :3] * q
+        dv = P[:, :3] - ch
+        P[:, :2] = ch[:, :2] + ndimage.gaussian_filter1d(dv[:, :2], 18, axis=0, mode="mirror")
+        P[:, 2] = ch[:, 2] + ndimage.gaussian_filter1d(dv[:, 2], 12, mode="mirror")
         ws = P[:, 3][P[:, 3] > 0]
         width = float(np.percentile(ws, 75)) if len(ws) else w0
         # towers of a suspension bridge: the lidar caught the main cables, so the surface rises to a peak at each
