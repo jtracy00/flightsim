@@ -716,7 +716,7 @@ function conifForm(pi: number, u: number): string | null {
 // grey-olive to brown, nothing like a forest's green): tint = DRY_K x photo / the colour the shader makes of the
 // variant's leaf atlas (shown()). DRY_K covers the crown's self-shading; fitted so luke_dev's shrubs from 400 m match
 // NAIP at the lidar's shrub positions. DRY_GAIN / DRY_MAX / DRY_HUE only pick the form's fallback colour path.
-const DRY_GAIN = 2.5, DRY_MAX = 40.0, DRY_HUE = 3.0, DRY_K = 1.5, DRY_K_SHRUB = 1.9, DRY_ALB_MAX = 0.18;
+const DRY_GAIN = 2.5, DRY_MAX = 40.0, DRY_HUE = 3.0, DRY_K = 1.5, DRY_K_SHRUB = 1.9, DRY_ALB_MAX = 0.15, DRY_ALB_TREE = 0.10;
 function dryTint(V: ScatterVariant, pc: number[]): number[] {
   const sh = V.leaf_rgb ? shown(V.leaf_rgb) : [0.05, 0.08, 0.03];
   const kk = V.kind === "shrub" ? DRY_K_SHRUB : DRY_K;          // shrubs: the measured centre pixel includes more soil and shadow
@@ -724,8 +724,15 @@ function dryTint(V: ScatterVariant, pc: number[]): number[] {
   // a NAIP pixel at a desert shrub is crown and bright soil mixed: leaves that colour are as bright as the soil
   // (albedo ~0.5, cream-white from the side). Dry-season olive leaves reflect ~0.1-0.2 in the visible (USGS spectral
   // library, Larrea / Ambrosia): cap the leaf albedo's luma, keep the photo's hue; the open crown shows the soil
+  // a tree's leaves are olive whatever soil shines through them (palo verde, mesquite: R/G ~0.95, B/G ~0.5)
+  const tree = V.kind !== "shrub";
+  if (tree) {
+    const g = Math.max(t[1] * sh[1], 1e-3);
+    t[0] = (0.4 * t[0] * sh[0] + 0.6 * 0.95 * g) / Math.max(sh[0], 1e-3); t[2] = (0.4 * t[2] * sh[2] + 0.6 * 0.5 * g) / Math.max(sh[2], 1e-3);
+  }
+  const top = tree ? DRY_ALB_TREE : DRY_ALB_MAX;
   const a = t.map((v, k) => v * sh[k]), y = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
-  return y > DRY_ALB_MAX ? t.map((v) => v * DRY_ALB_MAX / y) : t;
+  return y > top ? t.map((v) => v * top / y) : t;
 }
 /** The photo (dehazed colour imagery, level 11: 1.25 m) over a level-10 job tile, for dry-land plants, whose colour
  *  is the photo's under them (the canopy-colour tiles are forest-weighted and empty in the desert). Linear RGB. */

@@ -105,7 +105,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   var mcol = base;
   if (hasM) {
     let ratio = mix(vec3f(1.0), clamp(md.rgb / max(mm.rgb, vec3f(1e-3)), vec3f(0.0), vec3f(3.0)), mdet);
-    mcol = select(base * ratio, md.rgb * clamp(mix(vec3f(1.0), base / max(mm.rgb, vec3f(1e-3)), 0.75), vec3f(0.35), vec3f(1.6)), mm.a > 0.5);
+    mcol = select(base * ratio, md.rgb * clamp(mix(vec3f(1.0), base / max(mm.rgb, vec3f(1e-3)), 0.75), vec3f(0.35), vec3f(1.6)), mm.a > 0.5 && typ < 2.5);   // roofs: always the measured colour
   }
   let isRoof = typ > 2.5;
   let isPlain = typ > 1.5 && !isRoof;
