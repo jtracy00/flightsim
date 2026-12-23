@@ -1,6 +1,7 @@
 // Frame orchestration: atmosphere LUTs -> sun shadow cascades -> scene (4x MSAA HDR) -> composite.
 import { Clouds } from "./clouds";
 import { Precip } from "./precip";
+import { NIGHT_MAP, type NightLights } from "./night";
 import { lightFor } from "./light";
 import { Flash, WEATHER, Weather, active, highSun, lightning, meanSun } from "./weather";
 import { mat4 } from "wgpu-matrix";
@@ -63,7 +64,7 @@ export class Renderer {
   frameLayout: GPUBindGroupLayout;
   atmo: Atmosphere;
   drawables: Drawable[] = [];
-  private frameBuf: GPUBuffer;
+  readonly frameBuf: GPUBuffer;
   private shadowBufs: GPUBuffer[];
   private shadowTex: GPUTexture;
   mainGroup!: GPUBindGroup;
@@ -75,6 +76,11 @@ export class Renderer {
   private emisResolve?: GPUTexture;
   private clouds!: Clouds;
   readonly precip: Precip;
+  /** lights after dark (night.ts); setNight */
+  night?: NightLights;
+  readonly lampMap: GPUTexture;
+  /** the jet's landing light: place, strength, direction (flight.ts) */
+  readonly landing = new Float32Array(8);
   /** the lightning of the last frame (sound, checks) */
   flash?: Flash;
   private lastCam?: V3;
@@ -116,6 +122,8 @@ export class Renderer {
     this.atmo = new Atmosphere(d, this.frameBuf);
     this.clouds = new Clouds(d, this.frameBuf, this.atmo);
     this.precip = new Precip(d, this.frameLayout);
+    this.lampMap = d.createTexture({ size: [NIGHT_MAP.size, NIGHT_MAP.size, NIGHT_MAP.layers], format: "rgba16float", label: "lamp maps", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.clouds.glow = d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.shadowTex = d.createTexture({
       size: [SHADOW_SIZE, SHADOW_SIZE, 3], format: DEPTH_FORMAT, label: "shadow cascades",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
@@ -133,6 +141,7 @@ export class Renderer {
       { binding: 6, resource: this.atmo.sky.createView() },
       { binding: 7, resource: this.clouds.shadowTex.createView() },
       { binding: 8, resource: this.clouds.rep },
+      { binding: 9, resource: this.lampMap.createView({ dimension: "2d-array" }) },
     ];
     this.mainGroup = d.createBindGroup({ layout: this.frameLayout, entries: entries(this.frameBuf, this.shadowTex) });
     this.shadowGroups = this.shadowBufs.map((b) => d.createBindGroup({ layout: this.frameLayout, entries: entries(b, dummyShadow) }));
@@ -157,6 +166,11 @@ export class Renderer {
     const a = new Float32Array(rb.getMappedRange().slice(0));
     rb.destroy();
     return { lum: a[0], gain: a[1], n: a[2] };
+  }
+
+  setNight(n: NightLights) {
+    this.night = n;
+    n.onGlow = () => { this.clouds.glow = n.glow; this.atmo.setGlow(n.glow); this.size = [0, 0]; };     // the next frame binds it
   }
 
   private ensureTargets(w: number, h: number, cloudScale: number) {
@@ -358,6 +372,13 @@ export class Renderer {
     }
     this.lastCam = [...cam.pos] as V3;
     this.precip.update(wt, fl, cam.pos, this.camVel, groundZ, s.cloudGround ?? 0, dt, this.time, this.frozenTime != null);
+    // lamps come on around sunset
+    const lamps = this.night?.visible ? Math.min(1, Math.max(0, (0.01 - lt.sun[2]) / 0.05)) : 0;
+    if (this.night) this.night.level = lamps;
+    const lamp = new Float32Array(24);
+    if (this.night) lamp.set(this.night.windows);
+    lamp.set(this.landing, 16);
+    { const el = Math.asin(lt.sun[2]) * 57.2958, r = (a: number, b: number) => Math.min(1, Math.max(0, (el - a) / (b - a))); lamp[23] = r(-2.5, -5) * r(-12.5, -9); }
     const base: FrameData = {
       viewProj: vp, invViewProj: inv, shadowVP: svp, camPos: cam.pos, time: this.time,
       sunDir: s.sunDir, exposure: s.exposure, camFwd: cam.forward, isShadow: false, camRight: cam.right,
@@ -365,7 +386,8 @@ export class Renderer {
       apMaxKm: 150, haze: s.haze, cascadeSplits: [...splits, 0],
       cascadeTexel: [...texel, s.cloudGround ?? 0], treeLod: [0.05, 0.012, 0.0006, 0],
       wx: new Float32Array([wt.base, wt.top, wt.cover, wt.sheet, wt.storm, wt.alto, wt.cirrus, wt.dens, wt.rain, wt.snow, wt.wet, wt.fog,
-        fl.glow, fl.x, fl.y, meanSun(wt), wt.wind[0], wt.wind[1], wt.fogH, 0, ...lt.E, lt.night, ...lt.moon, 0, ...lt.sun, highSun(wt)]),
+        fl.glow, fl.x, fl.y, meanSun(wt), wt.wind[0], wt.wind[1], wt.fogH, lamps, ...lt.E, lt.night, ...lt.moon, this.night?.glowHalf ?? 0, ...lt.sun, highSun(wt)]),
+      lamp,
     };
     if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
     const cover = base.cascadeSplits[3] = active(wt) ? 1 : 0;

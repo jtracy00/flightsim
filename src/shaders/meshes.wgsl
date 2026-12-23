@@ -70,7 +70,43 @@ struct VO {
 
 fn hs(q: vec2f, a: vec2f) -> f32 { return fract(sin(dot(q, a)) * 43758.5453); }
 
-struct Surf { col: vec3f, rough: f32, spec: f32, gl: f32 };
+struct Surf { col: vec3f, rough: f32, spec: f32, gl: f32, em: vec3f };
+
+// What a lit window gives after dark, by the kind of building: homes warm and scattered, offices by the floor and cooler,
+// shop fronts bright. Bays too small to tell apart take the wall's mean. Later in the night more of them are dark.
+fn litWindow(cell: vec2f, w: vec2f, VC: vec4f, rnd: f32, isHouse: bool, style: f32) -> vec3f {
+  if (F.wx[4].w <= 0.0) { return vec3f(0.0); }
+  let q = floor(VC.rgb * 255.0 + 0.5);
+  let b = fract(dot(q, vec3f(0.1371, 0.2713, 0.4187)) + rnd * 3.7);         // the building's own number
+  let late = smoothstep(-0.25, -0.75, F.wx[7].z);
+  // (reference/night: few windows lit and scattered, most of them faint, a few very bright; the mean past where they can be told apart)
+  let far = smoothstep(0.45, 1.3, max(w.x, w.y)); let near = far < 1.0;
+  var share = 0.0; var on = 0.0; var c = vec3f(0.0); var mean = vec3f(0.0); var r = 0.0; var r2 = 0.0; var r3 = 0.0;
+  if (near) { r = hs(cell + b * 91.7, vec2f(127.1, 311.7)); r2 = fract(r * 57.31); r3 = fract(r * 191.7); }
+  let k = 0.035 + 0.17 * r3 * r3 + 0.42 * pow(r3, 9.0);             // (mean 0.134)
+  if (isHouse) {
+    share = mix(0.36, 0.12, late) * step(b, 0.80); mean = vec3f(1.0, 0.68, 0.36) * 0.134;
+    on = step(r, share); c = mix(vec3f(1.0, 0.56, 0.22), vec3f(1.0, 0.78, 0.48), r2) * k;
+  } else if ((style < 1.5 && style > 0.5 && cell.y < 0.5 && rnd > 0.25) || style > 2.5) {      // shop fronts
+    share = mix(0.72, 0.38, late); mean = vec3f(0.96, 0.88, 0.70) * 0.42;
+    if (near) {
+      let g = floor(cell.x / 3.0); let q1 = hs(vec2f(g, b * 77.0), vec2f(12.99, 78.2));
+      on = step(q1, share); c = mix(vec3f(1.0, 0.76, 0.46), vec3f(0.92, 1.0, 0.95), fract(b * 7.3 + g * 0.37)) * (0.15 + 0.54 * fract(q1 * 37.7));
+    }
+  } else if (style > 0.5 && style < 1.5) {                                                      // flats, hotels, lofts
+    share = mix(0.32, 0.12, late) * (0.5 + 1.0 * b); mean = vec3f(1.0, 0.70, 0.42) * 0.134;
+    on = step(r, share); c = mix(vec3f(1.0, 0.58, 0.25), vec3f(1.0, 0.92, 0.76), r2 * r2) * k;
+  } else {                                                                                      // offices: single rooms, runs of bays, now and then a floor
+    share = mix(0.32, 0.12, late) * (0.3 + 1.4 * b * b); mean = vec3f(1.0, 0.88, 0.66) * 0.17;
+    if (near) {
+      let fl = hs(vec2f(cell.y, b * 53.0), vec2f(39.3, 11.1)); let len = 2.0 + floor(fl * 5.0);
+      let run = hs(vec2f(floor(cell.x / len + fl * 7.0), cell.y + b * 31.0), vec2f(41.3, 289.1));
+      on = step(run * 0.62 + r * 0.26 + fl * 0.12, share * 0.62 + 0.10); 
+      c = mix(vec3f(1.0, 0.74, 0.42), vec3f(0.92, 1.0, 0.94), smoothstep(0.35, 0.9, fract(b * 5.3 + run * 0.5))) * (0.07 + 0.20 * fract(run * 23.1) + 0.05 * r3);
+    }
+  }
+  return mix(c * on, mean * share * 2.0, far) * 1.25 * F.wx[4].w;      // (far ones still read as points: a touch over their mean)
+}
 
 // md: the material texture's linear colour (a = 1 when the surface has a material), mm: its mean colour and mode
 // vt: view direction in the wall's frame (along, up, out); mpu: metres per UV unit (bay width, floor height)
@@ -440,6 +476,10 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   s.rough = mix(0.85, 0.06, gl);
   s.spec = mix(0.35, 0.9, gl);
   s.gl = saturate(win + frm + sill + fe);
+  if (F.wx[4].w > 0.0) {
+    let li = dot(inside, vec3f(0.3333));
+    s.em = litWindow(cell, w, VC, rnd, isHouse, style) * gl * (1.0 - spand) * (1.0 - 0.45 * reveal) * mix(1.0, select(0.45 + 5.0 * li, 1.0, isHouse), ifade) * mix(1.0, 0.7 + 0.6 * relY, ifade);
+  }
   return s;
 }
 
@@ -577,7 +617,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   let am = ambientFor(n);
   let up = saturate(n.z) * step(2.5, typW);
   lit += s.col * (dot(am, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) - am) * 0.6 * up;
-  return vec4f(lit + bounce, 1.0);
+  return vec4f(lit + bounce + s0.em, 1.0);
 }
 
 // ---- roads: UV x = metres left of the centerline, y = metres along. VC: r paint, g half-width/12.75,

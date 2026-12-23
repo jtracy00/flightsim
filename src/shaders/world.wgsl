@@ -232,6 +232,28 @@ fn sea(rel: vec2f, dx: vec2f, dy: vec2f, w: vec3f, drift: vec2f) -> Sea {
 // Water lit by what it is: a rough mirror. The slopes the pixel resolves tilt it, the ones it doesn't widen it: sky
 // reflection and Fresnel averaged over the slopes facing the eye, sun glitter from the slope statistics (Cox and
 // Munk), and the light coming back out of the water itself.
+// Lamps ashore in the waves: rough water smears each into a column toward the eye. The lamp maps stand for the lamps (what
+// lights the ground there comes from them); looked up along the mirrored ray, a step at a time, farther ones coarser.
+fn lampsOnWater(world: vec3f, V: vec3f, sv: f32) -> vec3f {
+  if (F.wx[4].w <= 0.0) { return vec3f(0.0); }
+  let vh = length(V.xy);
+  let away = -V.xy / max(vh, 1e-3); let ev = V.z / max(vh, 0.05);
+  let s2 = max(sv * sv, 0.0016);
+  if (ev * ev * 0.125 > 6.0 * s2) { return vec3f(0.0); }            // too steep: no facet sends them up here
+  var c = vec3f(0.0); var s = 20.0;
+  // each pixel starts elsewhere within the steps, in an even pattern
+  let px = F.viewProj * vec4f(world - F.camPos, 1.0); let q = (px.xy / px.w * 0.5 + 0.5) * F.viewport;
+  let j = 1.0 + 0.65 * fract(52.9829189 * fract(dot(floor(q), vec2f(0.06711056, 0.00583715))) + 0.35 * h21(floor(q)));
+  for (var k = 0; k < 10; k++) {
+    let d = s * j; let m = 0.5 * (ev - 10.0 / d);                   // the tilt that sends a lamp 10 m up to the eye
+    let l = select(select(1u, 2u, d > 250.0), 3u, d > 1800.0); let W = F.lamp[l];
+    let u = (world.xy + away * d - W.xy) / max(W.z, 1.0);
+    if (max(abs(u.x), abs(u.y)) < 0.99) { c += lampMap(l, world.xy + away * d).rgb * exp(-0.5 * m * m / s2); }
+    s *= 1.65;
+  }
+  let fr = 0.02 + 0.98 * pow(1.0 - saturate(max(V.z, sv)), 5.0);
+  return c * fr * 0.0065 / sqrt(s2) * F.wx[4].w;
+}
 fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint: vec3f, sh: f32, L: WLook, flow: vec2f, shore: f32) -> vec3f {
   let p = world.xy - floor(world.xy / 8192.0) * 8192.0;
   let up = SEA_WIND; let ac = vec2f(-up.y, up.x);
@@ -289,7 +311,7 @@ fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint
   let amb = mix(skyA, dot(skyA, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.0, 1.05, 0.88), 0.7 * shade0);
   let deep = body / PI * E * max(F.sunDir.z, 0.0) * mix(0.24, 1.0, sh) + body * amb;
   let skyL = dot(skyC, vec3f(0.2126, 0.7152, 0.0722));
-  return deep + mix(skyC, skyL * vec3f(0.62, 0.72, 0.52), 0.6 * shade0) + E * glint * sh;
+  return deep + lampsOnWater(world, V, sv) + mix(skyC, skyL * vec3f(0.62, 0.72, 0.52), 0.6 * shade0) + E * glint * sh;
 }
 
 // ---------------------------------------------------------------- ground lines (WORKPLAN 6.1, 6.6; src/lines.ts)

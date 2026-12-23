@@ -74,7 +74,7 @@ fn stars(d: vec3f, N: f32, share: f32, top: f32) -> vec3f {
   return s;
 }
 // what stands beyond the air: the sun's disc, the moon and the stars, seen through it
-fn heavens(d: vec3f, r: f32) -> vec3f {
+fn heavens(d: vec3f, r: f32, town: f32) -> vec3f {
   let air = textureSampleLevel(transLUT, smp, transUV(r, d.z), 0.0).rgb;
   var o = vec3f(0.0);
   let S = F.wx[7].xyz; let M = F.wx[6].xyz;
@@ -105,14 +105,15 @@ fn heavens(d: vec3f, r: f32) -> vec3f {
     o += air * F.wx[5].w * saturate(0.5 - 0.5 * dot(M, S)) * vec3f(0.75, 0.88, 1.0) * (0.020 / (1.0 + ma * ma * 0.10) + 0.0022 * exp(-ma / 16.0));
   }
   if (F.wx[5].w > 0.0) {
-    var st = stars(d, 22.0, 0.22, 1.0) + stars(d.yzx, 80.0, 0.16, 0.20);
+    var st = stars(d, 22.0, 0.08, 0.95) + stars(d.yzx, 80.0, 0.022, 0.16);
     // the Milky Way: a ragged band of unresolved stars, split by dust
     let pole = normalize(vec3f(0.55, -0.35, 0.62));
     let b = dot(d, pole);
     let cl = vn3(d * 7.0) * 0.6 + vn3(d * 19.0) * 0.4;
     let dust = smoothstep(0.42, 0.62, vn3(d * 9.0 + 5.0)) * exp(-b * b * 260.0);
-    st += vec3f(0.80, 0.88, 1.0) * 0.0060 * exp(-b * b * 34.0) * (0.35 + 1.1 * cl) * (1.0 - 0.75 * dust);
-    o += st * air * F.wx[5].w * hide;
+    st += vec3f(0.80, 0.88, 1.0) * 0.0016 * exp(-b * b * 34.0) * (0.35 + 1.1 * cl) * (1.0 - 0.75 * dust);
+    // the towns' light in the air drowns the faint ones, most of all low down
+    o += st * air * F.wx[5].w * hide * smoothstep(0.02, 0.45, d.z) / (1.0 + town * 400.0);
   }
   return o;
 }
@@ -130,15 +131,17 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 fn aces(x: vec3f) -> vec3f {
   return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
+const TOWN = vec3f(1.0, 0.80, 0.55);
 // Aerial perspective over a geometry pixel at view distance dist_km (the composite and the meter share it).
 fn applyAP(c: vec3f, uv: vec2f, dist_km: f32) -> vec3f {
   let w = sqrt(saturate(dist_km / F.apMaxKm));
   let nz = f32(textureDimensions(apLUT).z);
   var ap = textureSampleLevel(apLUT, smp, vec3f(uv, w), 0.0);
-  var apT = textureSampleLevel(apTLUT, smp, vec3f(uv, w), 0.0).rgb;
+  let aT = textureSampleLevel(apTLUT, smp, vec3f(uv, w), 0.0);      // a: the towns' light in the haze
+  var apT = aT.rgb;
   let first = 0.5 / nz;
   if (w < first) { ap = mix(vec4f(0.0, 0.0, 0.0, 1.0), ap, w / first); apT = mix(vec3f(1.0), apT, w / first); }
-  return c * apT + ap.rgb;
+  return c * apT + ap.rgb + TOWN * aT.a;
 }
 
 // Metering: a camera (and the NAIP and photo references) sets exposure from the scene, so bright ground
@@ -227,13 +230,15 @@ fn toSRGB(c: vec3f) -> vec3f {
   let dir = normalize(pd.xyz / pd.w);
   let r = RG + max(F.camPos.z, 0.0) / 1000.0;
   var sky = textureSampleLevel(skyLUT, smp, skyViewUV(r, dir.z, lightViewCos(dir, F.sunDir)), 0.0).rgb;
+  var town = 0.0;
+  if (F.wx[4].w > 0.0) { town = textureSampleLevel(apTLUT, smp, vec3f(i.uv, 1.0), 0.0).a; sky += TOWN * town; }
   if (fsky > 0.0) {
-    if (raySphere(vec3f(0.0, 0.0, r), dir, RG) < 0.0) { sky += heavens(dir, r); }
+    if (raySphere(vec3f(0.0, 0.0, r), dir, RG) < 0.0) { sky += heavens(dir, r, town); }
   }
   var zdist = 1.0e9;
   if (nsky > 0u && F.cascadeSplits.w > 0.0) { let q = cloudsAt(i.uv, 1.0e9); sky = sky * q.a + q.rgb; }   // the clouds behind an edge are not those in front of it
   if (nsky == ns) {
-    c = sky;
+    c += sky;                // (lamps drawn against the sky are already in it)
   } else {
     c = c / (1.0 - fsky);   // un-mix the black clear: average of the geometry samples only
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
@@ -249,14 +254,16 @@ fn toSRGB(c: vec3f) -> vec3f {
   c = c * (1.0 - saturate(em.a)) + em.rgb;
   c = max(c, vec3f(0.0));
   // eyes and film lose colour in the dark, blue last
-  c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - saturate(dot(em.rgb, vec3f(4.0)))));
+  c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - smoothstep(0.008, 0.055, max(c.r, max(c.g, c.b)) * F.exposure)));
   // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
   let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
   let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
   c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(0.38)), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
   // after sunset the light is the high blue sky's: film and cameras set for day record it blue
   c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
-  let x = c * F.exposure * max(meterBuf[1], 0.01);
+  var x = c * F.exposure * max(meterBuf[1], 0.01);
+  // film's toe: at night the unlit parts of a picture fall to black (reference/night)
+  if (F.wx[5].w > 0.0) { let l = dot(x, vec3f(0.2126, 0.7152, 0.0722)); x *= mix(1.0, (l + 0.002) / (l + 0.020), F.wx[5].w); }
   var t = aces(x);
   // the curve bends each channel by itself, which turns a red sun's orange into yellow: near the horizon keep the light's own hue
   let mx = max(max(x.r, x.g), max(x.b, 1e-6));

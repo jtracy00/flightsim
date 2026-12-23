@@ -23,6 +23,14 @@ struct Prev { vp: mat4x4f, cam: vec3f, frame: f32, keep: f32 };            // la
 @group(0) @binding(16) var mapT: texture_2d<f32>;      // where clouds stand: column top, slope factor, rain
 @group(0) @binding(17) var shadeT: texture_2d<f32>;    // sunlight on the base plane
 @group(0) @binding(18) var skyLUT: texture_2d<f32>;
+@group(0) @binding(21) var glowT: texture_2d<f32>;     // the towns' light (night.ts)
+fn townLight(p: vec2f, up: f32) -> vec3f {             // on a cloud's underside, up m over its base
+  let H = F.wx[6].w;
+  if (H <= 0.0 || F.wx[4].w <= 0.0) { return vec3f(0.0); }
+  let q = p / (2.0 * H) * vec2f(1.0, -1.0) + 0.5;
+  let g = textureSampleLevel(glowT, smp, q, 0.0).rg;
+  return vec3f(1.0, 0.74, 0.45) * (0.6 * g.r + 0.4 * g.g) * 0.017 * exp(-max(up, 0.0) / 350.0) * F.wx[4].w;
+}
 
 const PER = 49152.0;            // m; the pattern repeats (render_common.wgsl cloudShade and weather.ts must match)
 const EXT = 0.050;              // extinction of the densest cloud, 1/m
@@ -518,7 +526,7 @@ fn trace(id: vec2u, carried: bool) {
       // little light finds its way down between the heads
       let deep = mix(1.0, 0.22, smoothstep(0.12, 0.65, cr)); amb *= mix(1.0, deep, 0.75);
       let a = 1.0 - exp(-d * EXT * F.wx[1].w * st);
-      A.L += A.T * a * (E * mix(vec3f(1.0), vec3f(0.88, 1.0, 1.13), saturate(tau / 50.0)) * sun * powder * deep + amb + flashAt(p));
+      A.L += A.T * a * (E * mix(vec3f(1.0), vec3f(0.88, 1.0, 1.13), saturate(tau / 50.0)) * sun * powder * deep + amb + flashAt(p) + townLight(p.xy, zz - cBase()));
       A.t += A.T * a * t; A.w += A.T * a;
       A.T *= 1.0 - a;
       t += st;

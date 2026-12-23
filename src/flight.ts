@@ -34,6 +34,22 @@ export async function setupFlight(renderer: Renderer, cam: Camera, canvas: HTMLC
   const ac = new Aircraft(renderer.device);
   await ac.load(renderer.frameLayout, { aim9: true, procedural: new URLSearchParams(location.search).has("procedural") });
   renderer.drawables.push(ac);
+  // the jet's lights after dark: position lights, strobes, and the landing light with the gear down
+  ac.onLamps = () => {
+    const n = renderer.night;
+    renderer.landing[3] = 0;
+    if (pit) pit.night = n?.level ?? 0;
+    if (!n || n.level <= 0) return;
+    const down = jet.surf.gear > 0.9, d = ac.nose, h = Math.hypot(d[0], d[1]) || 1;
+    n.setJet(ac.lamps.filter((l) => l.kind !== "landing" || down).map((l) => {
+      const at = { x: l.p[0], y: l.p[1], z: l.p[2], h: 0 };
+      if (l.kind === "landing") return { ...at, I: 5000, f: [1, 0.9, 0.72] as [number, number, number], b: [0, 0, 0] as [number, number, number], dx: d[0] / h, dy: d[1] / h, beam: 30 };
+      if (l.kind === "strobe") return { ...at, I: 60, f: [1, 0.05, 0.02] as [number, number, number], beam: 1, flash: 5 };
+      return { ...at, I: l.kind === "white" ? 3 : 2.2, f: (l.kind === "red" ? [1, 0.05, 0.02] : l.kind === "green" ? [0.04, 1, 0.32] : [1, 0.88, 0.7]) as [number, number, number], beam: 1 };
+    }));
+    const l = ac.lamps.find((q) => q.kind === "landing");
+    if (l && down) renderer.landing.set([...l.p, 9000 * n.level, d[0], d[1], d[2] - 0.045]);
+  };
   const hud = new Hud(canvas);
   const audio = new JetAudio();
   // weather: wind presets relative to the runway (calm, light crosswind, gusty crosswind, strong headwind)

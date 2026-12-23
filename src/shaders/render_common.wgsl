@@ -12,6 +12,7 @@ struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };   // skyA
 @group(0) @binding(6) var skyLUT: texture_2d<f32>;
 @group(0) @binding(7) var cloudT: texture_2d<f32>;
 @group(0) @binding(8) var repSmp: sampler;
+@group(0) @binding(9) var lampT: texture_2d_array<f32>;
 
 fn camRadiusKm() -> f32 { return RG + max(F.camPos.z, 0.0) / 1000.0; }
 
@@ -100,6 +101,31 @@ fn shadowMapAt1(world: vec3f, n: vec3f) -> f32 {
   return mix(1.0, sh, saturate((F.cascadeSplits.z - d) / (0.1 * F.cascadeSplits.z)));
 }
 
+fn lampMap(k: u32, p: vec2f) -> vec4f {
+  let W = F.lamp[k];
+  if (W.z <= 0.0) { return vec4f(0.0); }
+  return textureSampleLevel(lampT, linSmp, (p - W.xy) / W.z * vec2f(0.5, -0.5) + 0.5, k, 0.0);
+}
+// Lamplight on a surface (src/night.ts): the maps hold what falls on level ground; walls take half of it, and what stands
+// higher than the lamps (roofs over a wall light, crowns) next to nothing.
+fn lampLight(world: vec3f, n: vec3f) -> vec3f {
+  if (F.wx[4].w <= 0.0 || F.isShadow > 0.5) { return vec3f(0.0); }
+  // the finest map that reaches here (each follows the camera in steps of an eighth), fading into the next at its edge
+  let o = abs(world.xy - F.camPos.xy); let m = max(max(o.x, o.y), 1.0) / 440.0;
+  let k = u32(clamp(ceil(log2(m) * 0.5), 0.0, 3.0));
+  var t = lampMap(k, world.xy);
+  let e = m / exp2(2.0 * f32(k));
+  if (e > 0.84 && k < 3u) { t = mix(t, lampMap(k + 1u, world.xy), smoothstep(0.84, 1.0, e)); }
+  let dz = world.z - F.lamp[0].w - t.a / max(dot(t.rgb, vec3f(0.3333)), 1e-6);
+  let face = max(n.z, 0.0) + 0.55 * (1.0 - abs(n.z));
+  var c = t.rgb * face * (1.0 - 0.96 * smoothstep(-1.2, 1.0, dz)) * 0.55 * F.wx[4].w;
+  if (F.lamp[4].w > 0.0) {
+    let r = world - F.lamp[4].xyz; let d2 = dot(r, r) + 1.0; let u = r / sqrt(d2);
+    c += vec3f(1.0, 0.93, 0.80) * F.lamp[4].w / d2 * smoothstep(0.955, 0.998, dot(u, F.lamp[5].xyz)) * saturate(0.1 + dot(n, -u));
+  }
+  return c;
+}
+
 // Lambert + GGX under sun + sky ambient. albedo linear, f0 scalar reflectance at normal incidence.
 fn shade(albedo: vec3f, n: vec3f, v: vec3f, world: vec3f, rough: f32, f0: f32, shadow: f32) -> vec3f {
   let L = F.sunDir;
@@ -117,7 +143,7 @@ fn shade(albedo: vec3f, n: vec3f, v: vec3f, world: vec3f, rough: f32, f0: f32, s
   let G = ndl / (ndl * (1.0 - k) + k) * ndv / (ndv * (1.0 - k) + k);
   let Fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
   let spec = D * G * Fr / (4.0 * ndv * max(ndl, 1e-3)) * E * ndl * shadow;
-  return diffuse + spec + albedo * ambientFor(n);
+  return diffuse + spec + albedo * (ambientFor(n) + lampLight(world, n) / PI);
 }
 
 // ---- value noise (same constants as the UE materials, so patterns match)

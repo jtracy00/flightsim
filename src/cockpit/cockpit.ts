@@ -48,6 +48,8 @@ export class Cockpit implements Drawable {
   controls: ControlDef[] = [];
   visible = true;
   /** true while the camera is in the cockpit (picking and hover enabled) */
+  /** how far the outside lights are on (0 day, 1 night; flight.ts) */
+  night = 0;
   active = false;
   hover = -1;
   private lampIdx: { ctl: number; id: string }[] = [];
@@ -247,8 +249,12 @@ export class Cockpit implements Drawable {
     const pd = this.pitData;
     const hudN = (st.hud.mode === 1 ? 30 : 6000) * st.hud.sym;
     pd.set([nits(st.disp.LDDI), nits(st.disp.RDDI), nits(st.disp.MPCD), st.ufc.on ? 1200 * st.ufc.bright * st.ufc.bright : 0], 0);
-    pd.set([st.lights.inst > 0 ? 8 + 20 * st.lights.inst : 900, hudN, 12 * st.lights.inst, 12 * st.lights.console], 4);
-    pd.set([st.time, st.lights.flood, test ? 1 : 0, this.active ? 1 : 0], 8);
+    // after dark: panel lights and floods come up with the dusk unless their knobs say more; the scene is exposed for the
+    // dark (one nit there is worth far more than by day), so legends and floods are scaled to it
+    const nt = this.night, inst = Math.max(st.lights.inst, 0.6 * nt), con = Math.max(st.lights.console, 0.6 * nt), fl = Math.max(st.lights.flood, 0.35 * nt);
+    if (nt > 0) pd.set([2200 * inst * nt, hudN * (1 - 0.45 * nt), 4200 * inst * nt, 4200 * con * nt], 4);
+    else pd.set([st.lights.inst > 0 ? 8 + 20 * st.lights.inst : 900, hudN, 12 * st.lights.inst, 12 * st.lights.console], 4);
+    pd.set([st.time, nt > 0 ? fl * (1 + 170 * nt) : st.lights.flood, test ? 1 : 0, this.active ? 1 : 0], 8);
     pd.set([EYE[0], EYE[1], EYE[2], 0], 12);
     this.device.queue.writeBuffer(this.pitBuf, 0, pd);
 

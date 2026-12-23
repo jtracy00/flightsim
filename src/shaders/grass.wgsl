@@ -148,7 +148,7 @@ fn gh(a: f32, b: f32) -> f32 { return fract(sin(a * 91.7 + b * 47.3) * 4375.85);
   let V = -normalize(rel);
   let E = sunLight(world.z);
   let back = pow(saturate(dot(-V, F.sunDir)), 3.0) * t * 0.6;
-  o.c = alb * (E * sh * (max(F.sunDir.z, 0.0) * 0.96 + back) / PI + ambientFor(vec3f(0.0, 0.0, 1.0)));
+  o.c = alb * (E * sh * (max(F.sunDir.z, 0.0) * 0.96 + back) / PI + ambientFor(vec3f(0.0, 0.0, 1.0)) + lampLight(world, vec3f(0.0, 0.0, 1.0)) / PI);
   // shaded ground also gets its surroundings' light (world.wgsl)
   o.c += alb * (1.0 - sh) * (E * F.wx[3].w * max(F.sunDir.z, 0.0) / PI * 0.09 + dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5);
   return o;

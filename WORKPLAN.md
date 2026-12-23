@@ -51,7 +51,8 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
   bridges, stucco Arizona. 14: close-up ground.
   **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
-- **Phase 16 (weather, sky) is built and matched to photos**; see its "Still wrong" list. 17 (night lights) and 18 (seasons) are planned.
+- **Phases 16 (weather, sky) and 17 (night lights) are built and matched to photos**; see their "Still wrong" lists. 18 (seasons) is planned.
+  15 (photo shadows) is paused.
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
   needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
   forced, the sim reads the loose tiles (water streaks) until the region is packed again.
@@ -72,9 +73,9 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
   its targets aren't met on this M1, and the gap is measured (see 11's Results). Build small areas first (`pax_dev`, 2 sq mi, cold in
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
-- Snapshot gallery: `renders/snapshots/` (20 pictures: pax, boulder, nyc; terrain, jet orbits, wingtip vapour,
+- Snapshot gallery: `renders/snapshots/` (27 pictures: pax, boulder, nyc; terrain, night, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
-  and again with `&fly=approach`, both with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
+  and again with `&fly=approach` (pax and nyc once more with `&shots=night`), all with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
   (rest of `renders/` ignored). Captures now hold the jet still and wait until everything has loaded.
 - Imagery cache: when a view wants more colour pages than the cache holds, the detail distance shrinks to what fits (`World.fitCache`,
   `stats.detailFit`; 1 = full). The spare pages hold what lies ahead (`World.ring`).
@@ -2468,12 +2469,30 @@ clouds cost 2.4-8 ms (1.0-1.6 before this phase), and some views run at 33 ms: a
 - Fine cloud edges are softer than the photos at half resolution.
 - Not checked: sound; storms and rain over boulder; luke_dev, fallon_dev and knhk.
 
-## Phase 17: Night: ground lights (planned)
-- **Do**, in this order: runway, taxiway and approach lights at the field; street lights along the built roads; lit windows by building type and
-  hour; car head and tail lights; the jet's own navigation, landing and formation lights and cockpit lighting; town glow on haze and cloud base.
-- Lights come from what each region already holds (roads, buildings, runways), so no new downloads per region; far ones merge into
-  points so the cost stays flat. References: public-domain night photos (NASA, military) and NASA night satellite images for town brightness.
-- **Done when**: matched sheets against night photos for a town, a city and a runway approach, at the day frame rate.
+## Phase 17: Night: ground lights (built 2026-12-23)
+
+**Method.** Real photos first (`reference/night/photos`, sources in `ledger.json`: New York from the Empire State Building by night and at dusk, a
+street from above, the city from the ISS, a lit airfield, a night landing). Shot sets `shots/pax/night.json` and `shots/nyc/night.json`.
+
+**Built** (`src/night.ts`, `shaders/night.wgsl`; build stage `night`)
+- Airfield: edge, threshold, centreline, touchdown and approach lights by the FAA layouts, PAPI, blue taxiway lights, apron masts.
+- Street lamps along the roads (wide avenues bright, side streets faint), lot, porch and wall lamps, moving traffic lights, lit windows by building
+  type and hour. Outside the region, and in city blocks without road data, lamps come from NASA's night-lights map.
+- Lamplight on the ground, walls, trees and water; town glow in the haze and on cloud undersides; the jet's lights, landing light and cockpit.
+- A compute pass picks the lamps in view, so the scene draws one triangle for each. `?night=0` turns the lights off.
+- Film's dark toe at night, a darker sky and far fewer stars: the photos have true blacks and almost no stars.
+
+**Frame rate** (1280x800, M1, day and night alternated in one session, frames a second): Manhattan skyline 48 day / 42 night; Manhattan 300 m
+58 / 49; pax town 46 / 43; pax approach 54 / 50. **The goal of the day rate is missed by 6-15 %.** No single part stands out any more: what is
+left is spread over lamplight on every surface, water reflections and the light maps.
+
+**Checked**: day view of nyc against the gallery (mean difference 0.06 of 255), type check, production build.
+
+**Still wrong**
+- Traffic is lights only: no car bodies on the moving cars. The hour is judged from the sun's depth, not a clock.
+- No floodlit tower tops, signs or traffic signals; New York is less warm than the 2000s photo (its lamps are LED now).
+- The sky is still lighter than in the photos. The edge of nyc's road data can still be made out from high up.
+- Not looked at by night: boulder, luke_dev.
 
 ## Phase 18: Seasons (planned)
 - **Do**: sun path by date; leaf-off broadleaf trees; autumn colour by species; dormant and green grass and crops; snow lying on ground, roofs

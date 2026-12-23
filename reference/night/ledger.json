@@ -1,0 +1,44 @@
+[
+ {
+  "file": "photos/nyc_from_empire_state.jpg",
+  "title": "Aussicht vom Empire State Building (Fin-Jasper Langmack)",
+  "source": "https://commons.wikimedia.org/wiki/File:Aussicht_vom_Empire_State_Building.jpg",
+  "licence": "public domain"
+ },
+ {
+  "file": "photos/nyc_dusk_highsmith.jpg",
+  "title": "Manhattan skyline from the Empire State Building (Carol M. Highsmith)",
+  "source": "https://www.loc.gov/pictures/collection/highsm/item/2018700032/",
+  "licence": "no known restrictions (Highsmith gift, public domain)"
+ },
+ {
+  "file": "photos/nyc_street_above.jpg",
+  "title": "NYC streetlife (Femke Ongena, Unsplash)",
+  "source": "https://commons.wikimedia.org/wiki/File:NYC_streetlife_(Unsplash).jpg",
+  "licence": "CC0"
+ },
+ {
+  "file": "photos/nyc_iss.jpg",
+  "title": "iss064e016772",
+  "source": "https://images.nasa.gov/details/iss064e016772",
+  "licence": "NASA image, public domain"
+ },
+ {
+  "file": "photos/airfield_1.jpg",
+  "title": "Airport lights 1",
+  "source": "https://commons.wikimedia.org/wiki/File:Airport_lights_1.webp",
+  "licence": "CC0"
+ },
+ {
+  "file": "photos/airfield_2.jpg",
+  "title": "Airport runway lights 2",
+  "source": "https://commons.wikimedia.org/wiki/File:Airport_runway_lights_2.webp",
+  "licence": "CC0"
+ },
+ {
+  "file": "photos/runway_endeavour.jpg",
+  "title": "KSC-2011-4236",
+  "source": "https://images.nasa.gov/details/KSC-2011-4236",
+  "licence": "NASA image, public domain"
+ }
+]

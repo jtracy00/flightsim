@@ -264,6 +264,14 @@ export class Aircraft implements Drawable {
   }
 
   viewDepth?: [number, number];
+  /** where the outside lights shine from (details.ts lenses; the nose leg's landing light): body frame, part, kind */
+  private static LAMPS: [string, number, number, number, "red" | "green" | "white" | "strobe" | "landing"][] = [
+    ["airframe", 3.9, -1.15, -0.36, "red"], ["airframe", 3.9, 1.15, -0.36, "green"], ["foldL", -0.86, -5.7, -0.01, "red"], ["foldR", -0.86, 5.7, -0.01, "green"],
+    ["airframe", -5.0, 1.78, -2.66, "white"], ["airframe", -3.8, -1.80, -2.50, "strobe"], ["airframe", -3.8, 1.80, -2.50, "strobe"], ["noseLeg", 4.82, 0, 0.88, "landing"]];
+  /** this frame's lights, world positions, and the way the nose points */
+  lamps: { p: [number, number, number]; kind: string }[] = [];
+  nose: [number, number, number] = [1, 0, 0];
+  onLamps?: () => void;
   prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
     const pose = this.pose;
     this.viewDepth = undefined;
@@ -294,6 +302,12 @@ export class Aircraft implements Drawable {
       for (let i = 0; i < 16; i++) pd[k * 20 + i] = f[i];
       pd[k * 20 + 16] = 1;
     });
+    this.lamps = Aircraft.LAMPS.filter((l) => this.ids[l[0]] != null).map(([part, bx, by, bz, kind]) => {
+      const o = this.ids[part] * 20, w = (r: number) => pd[o + r] * bx + pd[o + 4 + r] * by + pd[o + 8 + r] * bz + pd[o + 12 + r] + cam[r];
+      return { p: [w(0), w(1), w(2)], kind };
+    });
+    this.nose = [obj[0], obj[1], obj[2]];
+    this.onLamps?.();
     // nozzle flaps: radial scale at the exit (closed at MIL, open at idle and in afterburner)
     for (const [name, e] of [["nozzleL", 0], ["nozzleR", 1]] as const) {
       const k = this.ids[name];

@@ -52,7 +52,7 @@ export class Clouds {
       { binding: 0, visibility: V, buffer: {} }, tex(1, "depth", "2d", true), tex(2), { binding: 3, visibility: V, sampler: {} }, tex(4, "float", "3d"), { binding: 5, visibility: V, sampler: {} },
       tex(6, "float", "3d"), tex(7, "float", "3d"), { binding: 8, visibility: V, buffer: { type: "read-only-storage" } },
       { binding: 9, visibility: V, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: V, storageTexture: { format: "rg32float" } },
-      { binding: 13, visibility: V, buffer: {} }, tex(14, "unfilterable-float"), tex(15, "unfilterable-float"), tex(16), tex(17), tex(18), tex(20, "float", "3d")] });
+      { binding: 13, visibility: V, buffer: {} }, tex(14, "unfilterable-float"), tex(15, "unfilterable-float"), tex(16), tex(17), tex(18), tex(20, "float", "3d"), tex(21)] });
     const shared = d.createPipelineLayout({ bindGroupLayouts: [lay] });
     this.pMarch = d.createComputePipeline({ layout: shared, label: "cloud march", compute: { module: mod, entryPoint: "march" } });
     this.pCarry = d.createComputePipeline({ layout: shared, label: "cloud carry", compute: { module: mod, entryPoint: "carry" } });
@@ -84,6 +84,7 @@ export class Clouds {
   }
 
   /** (Re)make the low-resolution targets for a w x h view with this depth buffer. */
+  glow!: GPUTexture;                 // the towns' light (night.ts), set before the first resize
   resize(w: number, h: number, depth: GPUTexture) {
     for (const t of [...this.colour, ...this.dist]) t.destroy();
     const T = GPUTextureUsage, size = [Math.ceil(w / this.scale), Math.ceil(h / this.scale)];
@@ -100,7 +101,7 @@ export class Clouds {
       { binding: 9, resource: this.colour[k].createView() }, { binding: 10, resource: this.dist[k].createView() },
       { binding: 13, resource: { buffer: this.prev } },
       { binding: 14, resource: this.colour[1 - k].createView() }, { binding: 15, resource: this.dist[1 - k].createView() },
-      { binding: 16, resource: this.map.createView() }, { binding: 17, resource: this.shadowTex.createView() }, { binding: 18, resource: this.atmo.sky.createView() }, { binding: 20, resource: this.storms.createView() }] }));
+      { binding: 16, resource: this.map.createView() }, { binding: 17, resource: this.shadowTex.createView() }, { binding: 18, resource: this.atmo.sky.createView() }, { binding: 20, resource: this.storms.createView() }, { binding: 21, resource: this.glow.createView() }] }));
   }
 
   /** Before the scene pass: the shadow map, when the sun or the weather changed. */

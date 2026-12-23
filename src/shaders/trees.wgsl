@@ -84,7 +84,7 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter:
   // needles; with the broadleaf amount a ponderosa crown's shaded side stayed half as bright as its sunlit side, and
   // from above touching crowns ran together where the photo shows each one's dark north side (6B.0, Boulder)
   let bounce = base * vec3f(0.8, 1.0, 0.8) * E * 0.18 * scatter;
-  return direct * E * shadow + base * ambientFor(n) * 1.1 * skyVis + bounce + skySpec;
+  return direct * E * shadow + base * (ambientFor(n) * 1.1 * skyVis + lampLight(world, vec3f(0.0, 0.0, 1.0)) * 0.30) + bounce + skySpec;
 }
 
 // ---------------------------------------------------------------- mesh LODs

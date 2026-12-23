@@ -449,7 +449,7 @@ fn material(i: VO) -> Mat {
     }
     case 19u: {   // formation strip light (electroluminescent panel): pale yellow-green when off, faint green glow
       m.albedo = srgb(vec3f(176.0, 190.0, 138.0)); m.rough = 0.3; m.f0 = vec3f(0.04);
-      m.emis = vec3f(0.0012, 0.0025, 0.0008);
+      m.emis = vec3f(0.0012, 0.0025, 0.0008) * (1.0 + 36.0 * F.wx[4].w);
     }
     case 20u: {   // bare metal (titanium / steel): nozzle shroud ring, brakes, bolts, flameholder
       let n = fbm3(i.rest * vec3f(6.0, 20.0, 20.0));
@@ -540,7 +540,7 @@ fn light(i: VO, m: Mat, n: vec3f) -> vec3f {
   let spec = Dg * G * Fr / (4.0 * ndv * max(ndl, 1e-3)) * E * ndl * sh;
   let diffuse = m.albedo / PI * E * ndl * sh;
   // ambient: sky dome by normal, ground bounce from below; occluded by baked AO
-  let amb = m.albedo * (atmo.skyAmbient.rgb * (0.5 + 0.5 * n.z) + groundRadiance(wz) * (0.5 - 0.5 * n.z)) * ao;
+  let amb = m.albedo * (lampLight(i.world + F.camPos, n) / PI + atmo.skyAmbient.rgb * (0.5 + 0.5 * n.z) + groundRadiance(wz) * (0.5 - 0.5 * n.z)) * ao;
   // environment reflection (sky above, ground below), specular occlusion from AO
   let r = reflect(-v, n);
   let env = envRadiance(r) * envBRDF(m.f0, m.rough, ndv) * saturate(ao * 1.2 - 0.1) * m.cavity;

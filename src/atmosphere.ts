@@ -10,13 +10,15 @@ export class Atmosphere {
   ms: GPUTexture;
   sky: GPUTexture;
   ap: GPUTexture;
-  /** chromatic transmittance for the aerial-perspective froxels (ap.a holds only its mean) */
+  /** chromatic transmittance for the aerial-perspective froxels (ap.a holds only its mean); a: the towns' glow */
   apT: GPUTexture;
   atmoBuf: GPUBuffer;
   sampler: GPUSampler;
   private pipes: Record<string, GPUComputePipeline> = {};
   private groups: Record<string, GPUBindGroup> = {};
   private lastHaze = NaN;
+  /** the towns' light round the region (night.ts), scattered by the haze into apT.a */
+  setGlow: (t: GPUTexture) => void;
 
   constructor(private device: GPUDevice, frameBuf: GPUBuffer) {
     const tex = (w: number, h: number, d = 1, label = "") => device.createTexture({
@@ -41,7 +43,8 @@ export class Atmosphere {
     this.groups.transmittance = g("transmittance", [fb, [1, this.trans.createView()]]);
     this.groups.multiscatter = g("multiscatter", [fb, [2, this.trans.createView()], s, [5, this.ms.createView()]]);
     this.groups.skyview = g("skyview", [fb, [2, this.trans.createView()], [3, this.ms.createView()], s, [6, this.sky.createView()]]);
-    this.groups.aerial = g("aerial", [fb, [2, this.trans.createView()], [3, this.ms.createView()], s, [7, this.ap.createView()], [10, this.apT.createView()]]);
+    this.setGlow = (t) => { this.groups.aerial = g("aerial", [fb, [2, this.trans.createView()], [3, this.ms.createView()], s, [7, this.ap.createView()], [10, this.apT.createView()], [11, t.createView()]]); };
+    this.setGlow(device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }));
     this.groups.ambient = g("ambient", [fb, [2, this.trans.createView()], s, [8, this.sky.createView()], [9, { buffer: this.atmoBuf }]]);
   }
 

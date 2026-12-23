@@ -14,6 +14,8 @@ struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };
 @group(0) @binding(9) var<storage, read_write> atmoOut: Atmo;
 @group(0) @binding(10) var apTOut: texture_storage_3d<rgba16float, write>;
 
+// the high blue sky of late twilight, on the side away from the sun as well (the scattering here stops at the earth's shadow)
+const DUSK = vec3f(0.0034, 0.0058, 0.0100);
 // the night sky's own faint light, brightest low down
 const AIRGLOW = vec3f(0.0008, 0.0012, 0.0021);
 fn camR() -> f32 { return RG + max(F.camPos.z, 0.0) / 1000.0; }
@@ -142,7 +144,27 @@ fn skyview(@builtin(global_invocation_id) id: vec3u) {
   let s = F.sunDir.z;
   let sun = vec3f(sqrt(max(1.0 - s * s, 0.0)), 0.0, s);
   let L = scatter(vec3f(0.0, 0.0, r), d, sun, 1e9, 32);
-  textureStore(skyOut, id.xy, vec4f(L.rgb + AIRGLOW * F.wx[5].w * exp(-4.0 * max(pv.x, 0.0)) + AIRGLOW * 0.6 * F.wx[5].w, 1.0));
+  textureStore(skyOut, id.xy, vec4f(L.rgb + AIRGLOW * 0.6 * F.wx[5].w * exp(-4.0 * max(pv.x, 0.0)) + AIRGLOW * 0.35 * F.wx[5].w + DUSK * F.lamp[5].w * exp(-1.2 * max(pv.x, 0.0)), 1.0));
+}
+
+@group(0) @binding(11) var glowT: texture_2d<f32>;      // the towns' light (night.ts): r by 2 km cell, g spread by the air
+
+// Light of the towns scattered back by the haze along a ray: thickest over a town and low on the horizon
+fn townGlow(dir: vec3f, dist: f32) -> f32 {
+  let H = F.wx[6].w;
+  if (H <= 0.0 || F.wx[4].w <= 0.0) { return 0.0; }
+  var s = 0.0; var a = 0.0;
+  for (var k = 0; k < 6; k++) {
+    let b = 2500.0 * exp2(f32(k)) - 1500.0;                  // 1, 3.5, 8.5, 18.5, 38.5, 78.5 km
+    let e = min(b, dist);
+    if (e <= a) { break; }
+    let t = 0.5 * (a + e); let p = F.camPos + dir * t;
+    let h = max(p.z + t * t / 12742000.0, 0.0);
+    let q = p.xy / (2.0 * H) * vec2f(1.0, -1.0) + 0.5;
+    if (all(q > vec2f(0.0)) && all(q < vec2f(1.0))) { s += textureSampleLevel(glowT, smp, q, 0.0).g * exp(-h / 1100.0 - t / 45000.0) * (e - a); }
+    a = e;
+  }
+  return s * 1.7e-7 * F.wx[4].w * F.wx[5].w * (0.5 + 0.0625 * F.haze);
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -158,7 +180,7 @@ fn aerial(@builtin(global_invocation_id) id: vec3u) {
   msK = mix(1.0, min(F.wx[3].w * 1.6, 1.0), 1.0 - smoothstep(F.wx[0].x, F.wx[0].y, F.camPos.z - F.cascadeTexel.w));
   let res = scatter(vec3f(0.0, 0.0, camR()), d, F.sunDir, dist, n);
   textureStore(apOut, id, res);
-  textureStore(apTOut, id, vec4f(scatT, 1.0));
+  textureStore(apTOut, id, vec4f(scatT, townGlow(d, dist * 1000.0)));
 }
 
 @compute @workgroup_size(1)
@@ -186,6 +208,7 @@ fn ambient() {
   let soak = (sunG + 0.9 * E) * mix(0.62, 0.30, smoothstep(0.5, 0.05, F.wx[3].w)) * vec3f(0.90, 1.0, 1.10);
   let fl = vec3f(0.72, 0.80, 1.0) * F.wx[3].x * 0.35 * exp(-distance(F.camPos.xy, F.wx[3].yz) / 7000.0);
   let sky = mix(E, soak, k);
-  atmoOut.skyAmbient = vec4f(sky / PI + fl, k);
+  let du = vec3f(0.0125, 0.0165, 0.0215) * F.lamp[5].w;      // (a camera set for the dusk still sees the ground)
+  atmoOut.skyAmbient = vec4f(sky / PI + fl + du, k);
   atmoOut.groundAmbient = vec4f(0.12 * (sunG * mix(1.0, F.wx[3].w, deck) + sky) / PI + fl * 0.2, 1.0);
 }

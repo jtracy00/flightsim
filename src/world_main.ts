@@ -3,6 +3,7 @@
 // nothing is fetched from the internet.
 import { WEATHER, Weather, mixWeather } from "./weather";
 import { Grass } from "./grass";
+import { NightLights } from "./night";
 import { Camera, V3, norm } from "./camera";
 import { GPU } from "./gpu";
 import { Renderer, Settings } from "./renderer";
@@ -223,6 +224,10 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const grass = new Grass(gpu.device, world, renderer.frameLayout);
   renderer.drawables.push(grass);
 
+  // lights after dark (WORKPLAN 17); they blend over everything, the jet's own among them, so setupFlight's jet goes in before
+  const night = params.get("night") === "0" ? undefined : new NightLights(gpu.device, world, world.base, renderer.frameLayout, renderer.lampMap, renderer.frameBuf);
+  if (night) renderer.setNight(night);
+
   let hfov = 75;
   const setPreset = (p: string) => {
     const q = PRESETS[p];
@@ -243,6 +248,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // flight mode: ?fly=runway | air | approach
   const flyStart = params.get("fly");
   const flight = flyStart != null ? await setupFlight(renderer, cam, canvas, { start: flyStart || "runway", groundAt: (x, y) => groundAt(x, y), pit: params.get("pit") !== "0" }) : undefined;
+  if (night) renderer.drawables.push(night);
   if (flight) { cam.lockPointer = false; hfov = 75; document.getElementById("hud")!.style.display = params.get("panel") === "1" ? "" : "none"; }
   // jet surface check: ?zebra=1 (stripe density ?zebra=1&zn=16, mode ?zm=0..4: reflection elev/azimuth, isophotes fore-aft/lateral/vertical); Z toggles it in flight
   if (flight) {
@@ -598,10 +604,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   /** Snapshot gallery (renders/snapshots/<region>/, wiped and rebuilt by tools/snapshots.py): a small curated set per
    *  region. Terrain names come from the current shot set; in flight mode (?fly=approach) the names are jet views
    *  (outside orbits, wingtip vapour, cockpit). A "@sunset" suffix puts the sun 5 deg up in the west-southwest, with
-   *  the exposure raised (there is no auto-exposure yet). */
-  const SUNSET = { az: 255, el: 5 }, SUNSET_EXPOSURE = 3;
+   *  the exposure raised (there is no auto-exposure yet); "@night" (jet views) puts it 20 deg down. With &shots=night the
+   *  terrain names are that set's, saved as night_<name>. */
+  const SUNSET = { az: 255, el: 5 }, SUNSET_EXPOSURE = 3, NIGHT = { az: 280, el: -20 };
+  const SNAP_NIGHT: Record<string, string[]> = { pax: ["field_dusk", "town_400m", "short_final_06"], nyc: ["skyline_1500m", "manhattan_300m", "suburb_150m"] };
   const SNAP_DEFAULT: Record<string, { terrain: string[]; jet: string[] }> = {
-    pax: { terrain: ["region_5000m", "forest_150m", "shore_30m", "region_1500m@sunset"], jet: ["jet_quarter_front", "jet_vapor_rear", "jet_side@sunset"] },
+    pax: { terrain: ["region_5000m", "forest_150m", "shore_30m", "region_1500m@sunset"], jet: ["jet_quarter_front", "jet_vapor_rear", "jet_side@sunset", "jet_cockpit@night"] },
     boulder: { terrain: ["region_1500m", "forest_150m", "rwy_final"], jet: ["jet_side", "jet_vapor_side", "jet_quarter_front@sunset"] },
     nyc: { terrain: ["skyline_1500m", "canyon_30m", "row_street_15m", "skyline_1500m@sunset"], jet: ["jet_chase", "jet_rear_low@sunset", "jet_cockpit"] },
   };
@@ -618,7 +626,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       done.push(rec);
     };
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const split = (n: string) => { const [base, tag] = n.split("@"); return { base, sunset: tag === "sunset", file: tag ? `${base}_${tag}` : base }; };
+    const split = (n: string) => { const [base, tag] = n.split("@"); return { base, sunset: tag === "sunset", night: tag === "night", file: tag ? `${base}_${tag}` : base }; };
     if (flight) {
       const views: Record<string, { yaw: number; pitch: number; dist: number; fov: number }> = {
         jet_chase: { yaw: 0.0, pitch: 0.2, dist: 32, fov: 60 },
@@ -639,10 +647,10 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       try {
         for (const n of list) {
           const t0 = performance.now();
-          const { base, sunset, file } = split(n);
+          const { base, sunset, night, file } = split(n);
           if (base !== "jet_cockpit" && !views[base]) continue;
           const vapor = base.startsWith("jet_vapor");
-          settings.sunDir = sunset ? sunDirOf(SUNSET) : keep.sun;
+          settings.sunDir = sunset ? sunDirOf(SUNSET) : night ? sunDirOf(NIGHT) : keep.sun;
           settings.exposure = keep.exp * (sunset ? SUNSET_EXPOSURE : 1);
           flight.humidity = vapor ? 1 : keep.hum;
           // the approach flies open-loop: restart from 3 nm out for every frame; vapour trails need a few seconds to stream out
@@ -666,7 +674,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       } finally { settings.sunDir = keep.sun; settings.exposure = keep.exp; flight.humidity = keep.hum; hfov = keep.hfov; flight.paused = keep.paused; renderer.frozenTime = keep.time; settings.size = keep.size; flight.setCamera("chase"); }
       return done;
     }
-    const list = names ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
+    const dark = shots.set === "night";
+    const list = names ?? (dark ? SNAP_NIGHT[name] : undefined) ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
     const sky = settings.weather, restore = fixConditions();
     settings.weather = sky;                          // the gallery shows the sky as flown
     try {
@@ -677,7 +686,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         const exp = q.exposure ?? (shots.exposure ? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air) : settings.exposure);
         const t0 = performance.now();
         const c = await placeShot(sunset ? { ...q, sun: SUNSET, exposure: exp * SUNSET_EXPOSURE } : q, settleFull);
-        await shoot(file, c.complete, t0);
+        await shoot(dark ? `night_${file}` : file, c.complete, t0);
       }
     } finally { restore(); }
     return done;
