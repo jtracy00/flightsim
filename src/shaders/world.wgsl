@@ -209,58 +209,78 @@ fn wlook(t: i32, shore: f32) -> WLook {
   return L;
 }
 
-fn waves(p: vec2f, rough: f32, fw: f32) -> f32 {
-  let a = vec2f(p.x * 0.92 - p.y * 0.38, p.x * 0.38 + p.y * 0.92);
-  // (octaves already faded to nothing at this pixel size are not computed)
-  var s = 0.0;
-  if (fw < 6.0) { s += vn(a * vec2f(0.12, 0.35)) * 0.45 * saturate(1.0 - fw / 6.0); }
-  if (fw < 1.2) { s += vn(a * vec2f(0.7, 2.0) + 3.1) * 0.3 * saturate(1.0 - fw / 1.2); }
-  if (fw < 0.35) { s += vn(a * vec2f(2.6, 6.0) + 7.7) * 0.18 * saturate(1.0 - fw / 0.35); }
-  if (fw < 0.1) { s += vn(p * 14.0 + 1.3) * 0.07 * saturate(1.0 - fw / 0.1); }
-  return s * rough;
-}
-// ripples carried by a current: stretched across the flow (crests lie across it) and advected downstream
-fn flowWaves(p: vec2f, dir: vec2f, rough: f32, fw: f32) -> f32 {
-  let d = normalize(dir + vec2f(1e-4, 0.0));
-  let q = vec2f(dot(p, d), dot(p, vec2f(-d.y, d.x)));
-  let tt = F.time * 0.6;
-  var s = vn(vec2f((q.x - tt) * 0.9, q.y * 0.25)) * 0.4 * saturate(1.0 - fw / 1.5);
-  s += vn(vec2f((q.x - tt * 1.3) * 2.6, q.y * 0.8) + 4.1) * 0.3 * saturate(1.0 - fw / 0.5);
-  s += vn(vec2f((q.x - tt * 1.7) * 7.0, q.y * 2.5) + 9.3) * 0.15 * saturate(1.0 - fw / 0.18);
-  return s * rough;
+// Sea state (src/ocean.ts): slopes of a wind sea in three periodic patches; rg mean slope, ba mean square, mipped.
+@group(1) @binding(18) var seaT: texture_2d_array<f32>;
+const SEA_L = vec3f(231.0, 53.0, 11.3);
+const SEA_WIND = vec2f(0.80, 0.60);
+struct Sea { m: vec2f, v: vec2f };        // slope at the pixel, and the variance of the slopes inside it
+fn sea(rel: vec2f, dx: vec2f, dy: vec2f, w: vec3f, drift: vec2f) -> Sea {
+  var o: Sea;
+  for (var c = 0; c < 3; c++) {
+    if (w[c] <= 0.0) { continue; }
+    let L = SEA_L[c];
+    let q = textureSampleGrad(seaT, gSmp, fract((F.camPos.xy - drift) / L) + rel / L, c, dx / L, dy / L);
+    o.m += w[c] * q.xy;
+    o.v += w[c] * w[c] * max(q.zw - q.xy * q.xy, vec2f(0.0));
+  }
+  return o;
 }
 
-fn water(world: vec3f, V: vec3f, fw: f32, tint: vec3f, sh: f32, L: WLook, flow: vec2f) -> vec3f {
-  // wave noise needs small coordinates: wrap (the pattern has no period, but a 4 km seam far away is invisible)
-  let p = world.xy - floor(world.xy / 4096.0) * 4096.0;
-  let wa = vec2f(p.x * 0.92 - p.y * 0.38, p.x * 0.38 + p.y * 0.92);
-  let lane = smoothstep(0.38, 0.68, fbm(wa * vec2f(0.004, 0.012) + 5.0));
-  let rough = mix(0.45, 1.0, lane) * L.rough;
-  let e = max(0.04, fw * 0.5);
-  var h0 = 0.0; var hx = 0.0; var hy = 0.0;
-  if (fw >= 6.0) {
-    // every wave octave is below the pixel: flat
-  } else if (L.flow > 0.5 && dot(flow, flow) > 0.01) {
-    h0 = flowWaves(p, flow, rough, fw); hx = flowWaves(p + vec2f(e, 0.0), flow, rough, fw); hy = flowWaves(p + vec2f(0.0, e), flow, rough, fw);
-  } else {
-    h0 = waves(p, rough, fw); hx = waves(p + vec2f(e, 0.0), rough, fw); hy = waves(p + vec2f(0.0, e), rough, fw);
+// Water lit by what it is: a rough mirror. The slopes the pixel resolves tilt it, the ones it doesn't widen it: sky
+// reflection and Fresnel averaged over the slopes facing the eye, sun glitter from the slope statistics (Cox and
+// Munk), and the light coming back out of the water itself.
+fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint: vec3f, sh: f32, L: WLook, flow: vec2f, shore: f32) -> vec3f {
+  let p = world.xy - floor(world.xy / 8192.0) * 8192.0;
+  let up = SEA_WIND; let ac = vec2f(-up.y, up.x);
+  // gusts: cat's paws of ruffled water with slicker lanes between, stretched and drifting downwind
+  let g = vec2f(dot(p, up) - F.time * 3.0, dot(p, ac));
+  let gust = 0.62 * vn(g * vec2f(1.0 / 520.0, 1.0 / 210.0)) + 0.38 * vn(g * vec2f(1.0 / 130.0, 1.0 / 55.0) + 7.3);
+  let slick = smoothstep(0.50, 0.85, fbm(g * vec2f(1.0 / 900.0, 1.0 / 120.0) + 3.7));
+  var wind = mix(0.72, 1.18, smoothstep(0.15, 0.85, gust)) * mix(1.0, 0.6, slick) * L.rough;
+  // waves need room to grow: long ones only well off the shore
+  let open = saturate(shore / 220.0);
+  let w = wind * vec3f(open * open, mix(0.35, 1.0, saturate(shore / 60.0)), 1.0);
+  var S: Sea;
+  if (L.flow > 0.5 && dot(flow, flow) > 0.01) {
+    // carried by the current: two copies slid along it, crossfaded before either has gone far
+    let t0 = F.time / 6.0; let f0 = fract(t0); let f1 = fract(t0 + 0.5);
+    let A = sea(rel.xy, dx, dy, w * vec3f(0.0, 0.5, 1.0), flow * f0 * 4.0 + vec2f(3.1, 7.7) * floor(t0));
+    let B = sea(rel.xy, dx, dy, w * vec3f(0.0, 0.5, 1.0), flow * f1 * 4.0 + vec2f(5.3, 1.9) * floor(t0 + 0.5));
+    let k = abs(f0 * 2.0 - 1.0);
+    let n1 = 1.0 / sqrt(k * k + (1.0 - k) * (1.0 - k));
+    S.m = (A.m * (1.0 - k) + B.m * k) * n1; S.v = (A.v * (1.0 - k) + B.v * k);
+  } else { S = sea(rel.xy, dx, dy, w, vec2f(0.0)); }
+  // ripples shorter than the patches carry (under ~9 cm), and the sun's own width
+  let var2 = S.v + vec2f(0.0035 * wind * wind + 0.00004);
+  let vh = V.xy / max(length(V.xy), 1e-3);
+  let sv = sqrt(dot(var2, vh * vh));
+  // sky: three facets across the slopes toward and away from the eye, by how much of each it sees
+  var skyC = vec3f(0.0); var fr = 0.0; var ws = 0.0;
+  for (var k = -1; k <= 1; k++) {
+    let m = S.m + vh * (f32(k) * 1.55 * sv);
+    let N = normalize(vec3f(-m, 1.0));
+    let c = dot(N, V);
+    let wk = select(0.21, 0.58, k == 0) * max(c, 0.0) / N.z + 1e-5;
+    let f = 0.02 + 0.98 * pow(1.0 - saturate(c), 5.0);
+    var R = reflect(-V, N);
+    // a ray sent down meets the next wave, which shows it the sky a little higher
+    R = normalize(vec3f(R.xy, abs(R.z) + 0.012 + 0.5 * sv * smoothstep(0.25, 0.0, R.z)));
+    skyC += skyRadiance(R) * f * wk; fr += f * wk; ws += wk;
   }
-  let N = normalize(vec3f(-(hx - h0) / e * 0.22, -(hy - h0) / e * 0.22, 1.0));
-  var R = reflect(-V, N);
-  let Rg = R;
-  let cosT = saturate(dot(N, V));
-  let Fr = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);
-  let blur = saturate(fw / 2.0) * (0.15 + 0.25 * rough) * L.blur;
-  R = normalize(vec3f(R.xy, max(R.z, 0.0) + blur));
-  let sky = skyRadiance(R);
-  let r1 = max(rough, 0.05);
-  let n0 = mix(900.0, 160.0, saturate(r1));
-  let n = 1.0 / (1.0 / n0 + fw * 0.004 * r1 + fw * 0.0015);
-  let glint = pow(saturate(dot(Rg, F.sunDir)), n) * (n + 2.0) / (2.0 * PI) * 0.25;
+  skyC /= ws; fr /= ws;
+  // sun glitter: the share of slopes that mirror the sun to the eye
+  let H = normalize(V + F.sunDir);
+  let zh = -H.xy / max(H.z, 1e-3) - S.m;
+  let pd = exp(-0.5 * (zh.x * zh.x / var2.x + zh.y * zh.y / var2.y)) / (2.0 * PI * sqrt(var2.x * var2.y));
+  let fh = 0.02 + 0.98 * pow(1.0 - saturate(dot(V, H)), 5.0);
+  let hz2 = H.z * H.z;
+  let glint = min(fh * pd / (4.0 * max(V.z, 0.06 + 0.5 * sv) * hz2 * hz2), 40.0);
   let E = sunLight(world.z);
-  let body = tint * (1.0 - Fr);
-  let diffuse = body / PI * E * max(F.sunDir.z, 0.0) * sh + body * atmo.skyAmbient.rgb;
-  return diffuse + (sky * 0.9 + glint * E * sh) * Fr;
+  // out of the water: sun and sky scattered back, a little more through the faces turned to the sun
+  let face = 1.0 + 1.6 * clamp(dot(S.m, -F.sunDir.xy), -0.25, 0.25);
+  let body = tint * (1.0 - fr) * face;
+  let deep = body / PI * E * max(F.sunDir.z, 0.0) * sh + body * atmo.skyAmbient.rgb;
+  return deep + skyC + E * glint * sh;
 }
 
 // ---------------------------------------------------------------- ground lines (WORKPLAN 6.1, 6.6; src/lines.ts)
@@ -649,6 +669,7 @@ fn fs(i: VOut) -> FOut {
   var slab = 0.0;
   if (mw.g > 0.01) { slab = smoothstep(0.55, 0.8, textureSampleLevel(mPages, csmp, i.cuv, i.clayer, 4.0).g); }
   let pfw = footprint(i.world.xy);
+  let sdx = dpdx(i.rel.xy); let sdy = dpdy(i.rel.xy);
   var rough = 0.9;
   var rw: RwyHit;
   if ((i.hl.z & 1) != 0) { rw = runways(i.world.xy, pfw); }
@@ -733,7 +754,9 @@ fn fs(i: VOut) -> FOut {
   let dcs = dot(i.world - F.camPos, F.camFwd);
   if (dcs > F.cascadeSplits.x) { tcx = 1u; }
   let ftx = select(F.cascadeTexel[tcx], 100.0, dcs > F.cascadeSplits.y);
-  let sh = shadowAt(i.world, n) * mix(1.0, FLOOR_VIS, smoothstep(0.3, 2.0, ftx) * saturate(mw.a * i.hasMat));
+  // (13.6: only as far as trees are drawn; past them the photo is the forest, seen in full sun. Without the last term
+  // every forest beyond 4 km stood at a fifth of its sunlight, a navy block beside the surroundings)
+  let sh = shadowAt(i.world, n) * mix(1.0, FLOOR_VIS, smoothstep(0.3, 2.0, ftx) * saturate(mw.a * i.hasMat) * (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))));
   var land = shade(alb, n, V, i.world, rough, 0.03, sh);
   // shadowed ground also sees sunlit surroundings (facades across a street, crowns around a clearing), which
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
@@ -752,7 +775,11 @@ fn fs(i: VOut) -> FOut {
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one
   // forest (14 views, pax) so the hand-over from trees to ground doesn't step: ln K = C0 + C1 cos(phase) + C2 (1 - mu)
-  let fcan = mw.a * i.hasMat * smoothstep(800.0, 2000.0, length(i.rel));
+  // (13.6: the surroundings have no material classes; there forest is what is dark and green in the photo, so the
+  // detailed square doesn't stand out of them)
+  let green = smoothstep(0.115, 0.07, lum) * smoothstep(1.0, 1.18, alb0.g / max(alb0.r, 1e-3)) * (1.0 - saturate(wi.nhd * 3.0));
+  let known = saturate(dot(mw, vec4f(1.0)) * i.hasMat * 2.0);
+  let fcan = mix(green, mw.a, known) * smoothstep(800.0, 2000.0, length(i.rel));
   if (fcan > 0.001) {
     let K = exp(CAN_C0 + CAN_C1 * dot(V, F.sunDir) + CAN_C2 * (1.0 - V.z));
     land = mix(land, land * K, fcan * (1.0 - wFloor));
@@ -777,9 +804,10 @@ fn fs(i: VOut) -> FOut {
     // its hue counts, at a bay's brightness, fading out as it blackens (a hard switch drew a jagged pale blob and
     // dark lines on the Chesapeake; WORKPLAN 12.5)
     let bay = wt == 5 || wt == 0;
-    let pa = alb0 * 1.5 * (clamp(lum, select(0.0, 0.05, bay), 0.07) / max(lum, 1e-4));
-    tint = mix(tint, pa, 0.7 * select(step(0.02, lum), smoothstep(0.012, 0.045, lum), bay));
-    var wc = water(i.world, V, fw, tint, sh, Lk, wf.xy);
+    // (13.6: open water in the tiles is the satellite's measured colour now, so it leads)
+    let pa = alb0 * 1.25 * (clamp(lum, select(0.0, 0.022, bay), 0.09) / max(lum, 1e-4));
+    tint = mix(tint, pa, 0.85 * smoothstep(0.004, 0.018, lum));
+    var wc = water(i.world, i.rel, V, fw, sdx, sdy, tint, sh, Lk, wf.xy, select(200.0, wf.z, G.wi.w > 0.5 && wt > 0));
     // foam line along lake and bay shores, broken up along the shore
     // shore proximity from the photo's water and the NHD outline together (NHD-only water has no photo edge)
     let edgeF = max(wnear, smoothstep(0.5, 0.98, wi.nhd));

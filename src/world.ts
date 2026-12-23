@@ -12,6 +12,7 @@ import type { FrameContext } from "./renderer";
 import worldWGSL from "./shaders/world.wgsl?raw";
 import slopeWGSL from "./shaders/slope.wgsl?raw";
 import maskUpWGSL from "./shaders/mask_up.wgsl?raw";
+import { Ocean } from "./ocean";
 import { GroundLines } from "./lines";
 
 /** The region manifest (src/region.ts) is the world's metadata: grid, layers with tile indexes, sources. */
@@ -207,6 +208,7 @@ export class World {
   private gParams!: GPUBuffer;
   private gU = new Float32Array(4 * 5 + 4 + 16 * 16 + 16);
   /** WORKPLAN 6.1/6.6: road paint, stall lines and stream ribbons near the camera; water type raster */
+  private sea!: Ocean;
   lines!: GroundLines;
   runways: Runway[] = [];
   private nearRunways: Runway[] = [];
@@ -404,6 +406,7 @@ export class World {
       ? await fetch(`${this.base}/airfield.json`).then((r) => r.json()).then((j) => j.runways)
       : [];
 
+    this.sea = new Ocean(d);
     const layout1 = d.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -424,6 +427,7 @@ export class World {
         { binding: 15, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 16, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 17, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
+        { binding: 18, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
       ],
     });
     const wrap = d.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -447,6 +451,7 @@ export class World {
         { binding: 15, resource: fiTex.createView() },
         { binding: 16, resource: flTex.createView() },
         { binding: 17, resource: this.nTex.createView({ dimension: "2d-array" }) },
+        { binding: 18, resource: this.sea.tex.createView({ dimension: "2d-array" }) },
       ],
     });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout1] });
@@ -772,8 +777,9 @@ export class World {
     return this.resolve(kind, t.L, x, y, prio);
   }
 
-  prepare(_enc: GPUCommandEncoder, ctx: FrameContext) {
+  prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
     this.frame++;
+    this.sea.update(enc, ctx.time);
     this.writeRunways(ctx.cam.pos);
     this.wants.clear();
     const cam = ctx.cam.pos;

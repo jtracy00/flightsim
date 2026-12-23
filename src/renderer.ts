@@ -21,6 +21,8 @@ export interface Drawable {
 
 export interface FrameContext {
   cam: Camera;
+  /** animation time, s (frozen in captures) */
+  time: number;
   viewProj: Float32Array;
   shadowVP: Float32Array[];
   cascadeSplits: number[];
@@ -347,7 +349,7 @@ export class Renderer {
     const enc = this.device.createCommandEncoder();
     this.tsLabels = [];
     this.atmo.update(enc, s.haze, this.ts("atmosphere"));
-    const ctx: FrameContext = { cam, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
+    const ctx: FrameContext = { cam, time: this.time, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
       cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup };
     for (const dr of this.drawables) dr.prepare?.(enc, ctx);
 
