@@ -37,7 +37,7 @@ against photos like the trees.
 9. Visuals/physics split (design now, build later)
 10. Order, effort and risks
 15. The photo's own shadows taken out (paused 2026-12-23)
-16. Weather, sky and light (added 2026-12-23; storms still open)
+16. Weather, sky and light (built 2026-12-23)
 17. Night: ground lights (planned)
 18. Seasons (planned)
 
@@ -51,7 +51,7 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
   bridges, stucco Arizona. 14: close-up ground.
   **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
-- **Phase 16 (weather, sky) is built and matched to photos except storms**; see its "Still wrong" list. 17 (night lights) and 18 (seasons) are planned.
+- **Phase 16 (weather, sky) is built and matched to photos**; see its "Still wrong" list. 17 (night lights) and 18 (seasons) are planned.
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
   needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
   forced, the sim reads the loose tiles (water streaks) until the region is packed again.
@@ -2439,9 +2439,9 @@ repainted as the kind of sunlit ground it matches, roads are held to what roads 
 - Next: check Boulder 255_256 again; build boulder and pax with `--stale` (412 tiles, no sim page open; naming `--stages features`
   alone skips it as done); verify, shape_check, ground shots, perf; retake the gallery; rewrite 13.7 and 13.13; push.
 
-## Phase 16: Weather, sky and light (added 2026-12-23; storms still open)
+## Phase 16: Weather, sky and light (built 2026-12-23)
 
-**Method.** Ten public-domain NASA photos (`reference/sky/photos`, sources in `ledger.json`) each have a sim shot with roughly the same view, sun
+**Method.** Twelve public-domain NASA and NOAA photos (and one of lightning) (`reference/sky/photos`, sources in `ledger.json`) each have a sim shot with roughly the same view, sun
 and weather (`shots/pax/sky_photos.json`). `tools/sky_compare.py` puts the two side by side with brightness, colour and detail numbers.
 The first cloud version was tuned by eye and looked it; judge every later change on these sheets.
 
@@ -2450,20 +2450,23 @@ The first cloud version was tuned by eye and looked it; judge every later change
   wet ground, drops on the canopy. Weather changes blend over 12 s.
 - Light: sunset and sunrise with a partial camera white balance, blue twilight, afterglow on high cloud, moon, stars.
 - Clouds are marched at half resolution, a quarter of the rays per frame; storms at 2.5 pixels per ray (`settings.cloudScale`).
+- Storms are no height map (it cannot hold an upright wall): `stormAt()` builds each from round-topped columns, a flared bell and an anvil lens as
+  a distance in metres, worked out once into a 256x256x64 volume (`Clouds.storms`). Undersides take light only through the cloud above them.
+- While weather blends, the cloud map and the shadow map are remade in turns, one every third frame.
 
-**Frame rate** (1280x800, M1): in flight on the pax approach a median of 16.7 ms in all six weathers tried, with p95 33-35 ms. On the photo shots
+**Frame rate** (1280x800, M1): storms 4.7-8.3 ms of clouds (13-15 before the volume), 3.5-4.2 ms in flight. During a 12 s change of weather
+the median is 17 ms, p95 34, worst 67. In flight on the pax approach a median of 16.7 ms in all six weathers tried, with p95 33-35 ms. On the photo shots
 clouds cost 2.4-8 ms (1.0-1.6 before this phase), and some views run at 33 ms: air_cumulus, and at times golden_cumulus and anvil_day.
 
-**Checked**: clear-sky pax views, nyc in sun and rain, cockpit and chase in flight, type check, production build.
+**Checked**: clear-sky pax views, nyc in sun and rain, boulder in fair weather, cockpit and chase in flight, lightning by day and dusk, type check, production build.
 
 **Still wrong**
-- Storms: from above (storm_top_9000m) the tower walls are ragged with see-through holes; from 500 m columns shred; the shelf is patchy
-  and its darkest part twice as bright as the photo's (81 against 41). Likely cause: the height map cannot hold a near-vertical wall as a true
-  distance. Next: work the tower out as radius by height.
+- Storms: the base seen from below is flatter and darker than the photo's (storm_belly 32-108 against 52-159), while the shelf's darkest part is
+  still twice too bright and too blue (91 against 41): haze in front of it. All storms share four shapes, repeating every 49 km.
+- Rain in sunlight at a storm's edge has a hard shadow line on it over the sea.
 - Dusk and moonrise are darker than their photos; dusk has less orange at the horizon.
 - Fine cloud edges are softer than the photos at half resolution.
-- Not checked: lightning with the new clouds, sound, the cost of a weather change in flight, boulder and the other regions.
-- Snapshot gallery not retaken: do it once storms are fixed.
+- Not checked: sound; storms and rain over boulder; luke_dev, fallon_dev and knhk.
 
 ## Phase 17: Night: ground lights (planned)
 - **Do**, in this order: runway, taxiway and approach lights at the field; street lights along the built roads; lit windows by building type and
