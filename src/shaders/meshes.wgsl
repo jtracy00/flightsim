@@ -563,6 +563,11 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
       s.col *= 1.0 - (0.14 * run + 0.1 * (1.0 - smoothstep(0.0, 4.0, i.uv.y * 3.0))) * fadeW;
     }
   }
+  // snow lies on roofs up to about 45 degrees
+  if (F.season[2].x > 0.0 && n.z > 0.35 && s0.gl < 0.5) {
+    let sn = snowOn(i.world, vec3f(n.xy, min(n.z + 0.1, 1.0)), max(fwidth(i.world.x), fwidth(i.world.y))) * 0.94;
+    s.col = mix(s.col, SNOW * 0.92, sn); s.rough = mix(s.rough, 0.8, sn); n = normalize(mix(n, vec3f(n.xy * 0.8, n.z), sn));
+  }
   let sh = shadowAt(i.world, n);
   // Walls see half the ground: sunlit ground (albedo ~0.18) bounces E*sin(sun)*0.18 back up, and half the
   // sky dome. Real shaded facades sit at ~25-35% of their sunlit side; without this they go near-black.
@@ -672,8 +677,15 @@ fn lnb(x: f32, c0: f32, h: f32, fu: f32) -> f32 {
   let wear = (0.72 + 0.28 * fbm(p * 0.7)) * paint;
   c = mix(c, vec3f(0.42, 0.30, 0.05), yel * wear);
   c = mix(c, vec3f(0.62, 0.62, 0.60), wht * wear);
-  let rough = mix(0.88, 0.6, max(yel, wht) * wear);
+  var rough = mix(0.88, 0.6, max(yel, wht) * wear);
   let n = normalize(i.nrm);
+  // ploughed: wet and streaky, a bank left along the edges
+  if (F.season[2].x > 0.0) {
+    let left = 0.03 + 0.30 * smoothstep(0.52, 0.74, vn(p * vec2f(0.21, 0.17) + 4.0) * 0.6 + vn(p * 1.1) * 0.4);
+    let bank = smoothstep(0.9, 0.3, hw - abs(u) + 0.5 * vn(p * 0.8)) * 0.8 * select(1.0, 0.0, junction);
+    let sn = snowOn(i.world, vec3f(0.0, 0.0, 1.0), fw) * max(left, bank);
+    c = mix(c * mix(1.0, 0.75, F.season[2].x), SNOW * 0.95, sn); rough = mix(mix(rough, 0.5, F.season[2].x), 0.8, sn);
+  }
   let V = normalize(F.camPos - i.world);
   let sh = shadowAt(i.world, n);
   return vec4f(shade(c, n, V, i.world, rough, 0.028, sh), 1.0);

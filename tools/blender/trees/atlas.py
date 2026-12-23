@@ -1,6 +1,8 @@
 """Assemble a species' atlas in the sim's layout from the baked sprays and the bark.
 
-    tools/.venv/bin/python -I tools/blender/trees/atlas.py white_oak
+    tools/.venv/bin/python -I tools/blender/trees/atlas.py white_oak [bare]
+
+bare: <atlas>_bare.png, the leaf half in winter (sprays.py bare), 1024 x 1024; the bark is the summer atlas's.
 
 2048 x 1024: left half = 2 x 2 spray tiles (512 px each, twig base at the bottom centre), right half = bark
 (tiles vertically). <atlas>.png is colour + alpha, <atlas>_n.png the DirectX normal map, both written to
@@ -42,6 +44,16 @@ def main() -> None:
     name = sys.argv[1]
     sp = json.loads((Path(__file__).parent / "species" / f"{name}.json").read_text())
     B = ROOT / "cache" / "trees_build" / name
+    if "bare" in sys.argv[2:]:
+        out = np.zeros((1024, 1024, 4), np.uint8)
+        for k in range(4):
+            a = np.asarray(Image.open(B / f"spray_{k}_bare.png").convert("RGBA"))
+            y0, x0 = (k // 2) * 512, (k % 2) * 512
+            out[y0:y0 + 512, x0:x0 + 512, :3] = bleed(a[..., :3], a[..., 3])
+            out[y0:y0 + 512, x0:x0 + 512, 3] = a[..., 3]
+        Image.fromarray(out, "RGBA").save(OUT / f"{sp['atlas']}_bare.png", optimize=True)
+        print(f"{sp['atlas']}_bare: {100 * (out[..., 3] > 128).mean():.1f} % covered")
+        return
     col = np.zeros((1024, 2048, 4), np.uint8)
     nrm = np.zeros((1024, 2048, 3), np.uint8)
     tiles = []

@@ -4,6 +4,7 @@
 import { WEATHER, Weather, mixWeather } from "./weather";
 import { Grass } from "./grass";
 import { NightLights } from "./night";
+import { Season, dateOf, dayOf } from "./season";
 import { Camera, V3, norm } from "./camera";
 import { GPU } from "./gpu";
 import { Renderer, Settings } from "./renderer";
@@ -31,7 +32,7 @@ const PRESETS: Record<string, { pos: V3; target: V3; fov: number }> = {
 
 /** One camera of a look-dev shot list. x, y in world metres; z is height above ground (at and look). */
 /** sun: this shot's own sun (degrees), e.g. a nadir shot lit like its ortho (tools/shots.py photo_sun, WORKPLAN 4.7) */
-export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string; weather?: string; sun?: { az: number; el: number } }
+export interface Shot { at: V3; look: V3; fov?: number; kind?: string; exposure?: number; note?: string; weather?: string; sun?: { az: number; el: number }; date?: string; time_h?: number; snow?: number }
 /** A shot list written by tools/shots.py (reference/regions/shots/<region>/<set>.json), or the built-in legacy list. */
 export interface ShotSet {
   version: number; world?: string; set: string; centre?: [number, number];
@@ -40,6 +41,8 @@ export interface ShotSet {
   size?: [number, number]; time?: number;
   /** share of the sky under fair-weather cumulus, or a named sky (src/weather.ts); neither: a clear sky */
   clouds?: number; weather?: string;
+  /** the time of year: "MM-DD", standard-time hour (instead of a sun), lying snow 0-1; a shot may have its own */
+  date?: string; time_h?: number; snow?: number;
   shots: Record<string, Shot>;
 }
 
@@ -225,6 +228,13 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   renderer.drawables.push(grass);
 
   // lights after dark (WORKPLAN 17); they blend over everything, the jet's own among them, so setupFlight's jet goes in before
+  // the time of year: ?date=11-05 (sun, trees, ground), ?time=15.5 (standard time, noon if not given), ?snow=0.8 lying; the panel moves them live
+  const season = renderer.season = new Season(world.meta.lonlat[1], world.meta.lonlat[0], (world.meta as unknown as { season?: ConstructorParameters<typeof Season>[2] }).season);
+  await season.load(gpu.device, renderer.seasonMap, world.base);
+  if (params.get("date")) {
+    season.state = { on: true, doy: dayOf(params.get("date")!), snow: Number(params.get("snow") ?? 0) };
+    if (params.get("sunel") == null) settings.sunDir = season.sun(Number(params.get("time") ?? 12));
+  }
   const night = params.get("night") === "0" ? undefined : new NightLights(gpu.device, world, world.base, renderer.frameLayout, renderer.lampMap, renderer.frameBuf);
   if (night) renderer.setNight(night);
 
@@ -423,13 +433,21 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     const a = sun.az * Math.PI / 180, e = sun.el * Math.PI / 180;
     return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
   };
+  /** a shot's own time of year: date "MM-DD", time (standard hours; instead of its sun), lying snow */
+  const seasonShot = (q: { date?: string; time_h?: number; snow?: number }) => {
+    if (!q.date) return;
+    season.state = { on: true, doy: dayOf(q.date), snow: q.snow ?? 0 };
+    if (q.time_h != null) settings.sunDir = season.sun(q.time_h);
+  };
   const fixConditions = () => {
+    const keepS = season.state;
     const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime, weather: settings.weather };
     settings.weather = weatherOf(shots.weather, shots.clouds);
+    seasonShot(shots);
     if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.size) settings.size = shots.size;
     renderer.frozenTime = shots.time ?? 0;
-    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.weather = keep.weather; hfov = keep.hfov; renderer.frozenTime = keep.time; };
+    return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.weather = keep.weather; hfov = keep.hfov; renderer.frozenTime = keep.time; season.state = keepS; };
   };
   /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
   const placeShot = async (q: Shot, wait = settle) => {
@@ -438,6 +456,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     hfov = q.fov ?? 75;
     if (q.sun) settings.sunDir = sunDirOf(q.sun);
     else if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
+    seasonShot(shots); seasonShot(q);
     if (shots.weather || q.weather) settings.weather = weatherOf(q.weather ?? shots.weather, shots.clouds);
     if (shots.exposure) settings.exposure = q.exposure ?? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air);
     else if (q.exposure != null) settings.exposure = q.exposure;
@@ -813,16 +832,16 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       const a = az / toDeg, e = el / toDeg;
       settings.sunDir = [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
     };
-    const row = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void) => {
+    const row = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show = (v: number) => v.toFixed(step < 1 ? 1 : 0)) => {
       const l = document.createElement("label");
       l.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
       const name = document.createElement("span"); name.textContent = label; name.style.width = "62px";
       const i = document.createElement("input");
       Object.assign(i, { type: "range", min, max, step, value: String(get()) });
       i.style.flex = "1";
-      const v = document.createElement("span"); v.style.width = "34px"; v.style.textAlign = "right";
-      v.textContent = get().toFixed(step < 1 ? 1 : 0);
-      i.oninput = () => { set(Number(i.value)); v.textContent = Number(i.value).toFixed(step < 1 ? 1 : 0); };
+      const v = document.createElement("span"); v.style.width = "40px"; v.style.textAlign = "right";
+      v.textContent = show(get());
+      i.oninput = () => { set(Number(i.value)); v.textContent = show(Number(i.value)); };
       // keep the arrow keys for flying: let go of the slider once it is set
       i.onchange = () => i.blur();
       l.append(name, i, v);
@@ -831,6 +850,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     row("sun az", 0, 360, 1, () => (az + 360) % 360, (v) => { az = v; upd(); });
     row("sun el", -5, 90, 0.5, () => el, (v) => { el = v; upd(); });
     row("exposure", 1, 40, 0.5, () => settings.exposure, (v) => (settings.exposure = v));
+    // the date moves the sun, the trees and the ground; the hour only the sun
+    let hour = Number(params.get("time") ?? 12);
+    const bySun = () => { settings.sunDir = season.sun(hour); az = Math.atan2(settings.sunDir[0], settings.sunDir[1]) * toDeg; el = Math.asin(settings.sunDir[2]) * toDeg; };
+    row("date", 1, 365, 1, () => season.state.doy, (v) => { season.state = { ...season.state, on: true, doy: v }; bySun(); }, (v) => dateOf(v));
+    row("hour", 0, 24, 0.25, () => hour, (v) => { hour = v; bySun(); }, (v) => `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, "0")}`);
+    row("snow", 0, 1, 0.05, () => season.state.snow, (v) => { season.state = { ...season.state, on: true, doy: season.state.on ? season.state.doy : 20, snow: v }; });
     // named skies: picking one lets the weather change over half a minute; shift-pick at once
     const wl = document.createElement("label");
     wl.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
@@ -845,7 +870,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

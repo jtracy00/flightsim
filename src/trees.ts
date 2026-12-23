@@ -16,6 +16,7 @@ const PASSES = 4;        // main + 3 cascades
 const IMP_N = 8;         // impostor frames per side
 const IMP_FRAME = 128;   // px
 const IMP_SIZE = IMP_N * IMP_FRAME;
+const VI = 16;           // floats per VarInfo (trees.wgsl)
 const SLOT = 256;        // dynamic uniform alignment
 const MESH_CAP = 12000;  // streamed pools: visible mesh instances per variant and LOD (overflow drops to the impostor)
 
@@ -25,6 +26,11 @@ interface TreeAssets {
   meshes: { firstIndex: number; count: number; baseVertex: number }[]; quad: { firstIndex: number; count: number; baseVertex: number };
   atlas: GPUTexture; atlasN: GPUTexture; impA: GPUTexture; impN: GPUTexture;
 }
+
+/** How a species goes through the year (trees.wgsl phaseOf); 0: keeps its leaves. */
+const SEASON_CLASS: Record<string, number> = { oak_white: 1, poplar_tulip: 2, maple_red: 3, sweetgum: 4, understory: 5, tree_mesquite: 6 };
+/** Atlases with a winter half (tools/blender/trees/atlas.py bare). */
+const BARE = new Set(["oak_white", "poplar_tulip", "maple_red", "sweetgum", "understory"]);
 
 /** Mesh coordinates are stored over this (m); trees.wgsl posScale: the same from VarInfo. */
 const posScale = (bound: number, centreZ: number) => (bound + centreZ) * 1.05;
@@ -155,12 +161,13 @@ export class Trees implements Drawable {
 
     // ---- leaf atlases (one layer per atlas name), alpha-coverage-preserving mips
     const atlasNames = [...new Set(vars.map((v) => v.atlas))];
+    const bareNames = atlasNames.filter((a) => BARE.has(a));
     const upload = async (suffix: string, format: GPUTextureFormat, coverage: boolean) => {
       // the glbs embed a 2x2 placeholder; the real leaf/needle/bark atlases sit beside them
       const bitmaps = await Promise.all(atlasNames.map((a) => fetchBitmap(`/assets/trees/${a}${suffix}.png`)));
       const aw = Math.max(...bitmaps.map((b) => b.width)), ah = Math.max(...bitmaps.map((b) => b.height));
       const srgb = format.endsWith("srgb"), mips = mipCount(aw, ah), bc = bc7(d);
-      const tex = bc.array(aw, ah, atlasNames.length, mips, srgb, "tree atlas" + suffix), stage = bc.stage(aw, ah, mips, srgb);
+      const tex = bc.array(aw, ah, atlasNames.length + (coverage ? bareNames.length : 0), mips, srgb, "tree atlas" + suffix), stage = bc.stage(aw, ah, mips, srgb);
       for (let i = 0; i < bitmaps.length; i++) {
         let bmp = bitmaps[i];
         if (bmp.width !== aw || bmp.height !== ah) bmp = await createImageBitmap(bmp, { resizeWidth: aw, resizeHeight: ah, premultiplyAlpha: "none", colorSpaceConversion: "none" });
@@ -168,6 +175,15 @@ export class Trees implements Drawable {
         generateMips(d, stage, coverage);
         bc.encode(stage, tex, i);
         bmp.close(); bitmaps[i].close();
+      }
+      // the winter sprays follow, one more layer each: only the leaf half is read. Twigs keep their true cover in the mips
+      if (coverage) for (let i = 0; i < bareNames.length; i++) {
+        const b0 = await fetchBitmap(`/assets/trees/${bareNames[i]}_bare.png`);
+        const bmp = await createImageBitmap(b0, { resizeWidth: aw / 2, resizeHeight: ah, premultiplyAlpha: "none", colorSpaceConversion: "none" });
+        for (const x of [0, aw / 2]) d.queue.copyExternalImageToTexture({ source: bmp }, { texture: stage, origin: [x, 0] }, [aw / 2, ah]);
+        generateMips(d, stage, false);
+        bc.encode(stage, tex, atlasNames.length + i);
+        bmp.close(); b0.close();
       }
       void d.queue.onSubmittedWorkDone().then(() => stage.destroy());
       return tex;
@@ -177,15 +193,17 @@ export class Trees implements Drawable {
     const atlasN = await upload("_n", "rgba8unorm", false);
 
     // ---- per-variant info
-    const vinfo = new Float32Array(this.nv * 12);
+    const vinfo = new Float32Array(this.nv * VI);
+    let nBare = 0;
     vars.forEach((v, i) => {
       const cz = v.height_m / 2;
-      vinfo.set([...v.crown_centre_m, bound[i], ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), v.crown_transmittance ?? 0, v.canopy_scatter ?? 1], i * 12);
+      vinfo.set([...v.crown_centre_m, bound[i], ...v.crown_radii_m, v.height_m, cz, atlasNames.indexOf(v.atlas), v.crown_transmittance ?? 0, v.canopy_scatter ?? 1,
+        SEASON_CLASS[v.atlas] ?? 0, BARE.has(v.atlas) ? atlasNames.length + bareNames.indexOf(v.atlas) : atlasNames.indexOf(v.atlas), BARE.has(v.atlas) ? this.nv + nBare++ : i, 0], i * VI);
     });
     const varBuf = buffer(d, vinfo, GPUBufferUsage.STORAGE);
 
-    const impA = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv, 5, false, "impostor albedo");
-    const impN = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv, 5, false, "impostor normal");
+    const impA = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv + nBare, 5, false, "impostor albedo");
+    const impN = bc7(d).array(IMP_SIZE, IMP_SIZE, this.nv + nBare, 5, false, "impostor normal");
     const assets: TreeAssets = { nv: this.nv, vb, ib, varBuf, vinfo, meshes, quad, atlas, atlasN, impA, impN };
     this.bakeImpostors(assets, frameLayout, frameGroup);
     return assets;
@@ -239,6 +257,14 @@ export class Trees implements Drawable {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less" },
     });
+    const over: GPUBlendState = { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
+    const barePipe = d.createRenderPipeline({
+      layout: d.createPipelineLayout({ bindGroupLayouts: [frameLayout, l1, l2, l3] }), label: "bare impostor bake",
+      vertex: { module: mod, entryPoint: "vsBake", buffers: meshVB },
+      fragment: { module: mod, entryPoint: "fsBakeBare", targets: [{ format: "rgba8unorm", blend: over }, { format: "rgba8unorm", blend: over }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "always" },
+    });
     const frames = IMP_N * IMP_N, vinfo = A.vinfo;
     const bk = new Float32Array((this.nv * frames * SLOT) / 4);
     const bku = new Uint32Array(bk.buffer);
@@ -249,24 +275,26 @@ export class Trees implements Drawable {
       const dz = Math.max(1 - Math.abs(tx) - Math.abs(ty), 0);
       const l = Math.hypot(tx, ty, dz) || 1;
       const o = ((v * frames + f) * SLOT) / 4;
-      bk.set([tx / l, ty / l, dz / l, 0, 0, 0, vinfo[v * 12 + 8], vinfo[v * 12 + 3]], o);
-      bku.set([v, vinfo[v * 12 + 9], 0, 0], o + 8);
+      bk.set([tx / l, ty / l, dz / l, 0, 0, 0, vinfo[v * VI + 8], vinfo[v * VI + 3]], o);
+      bku.set([v, vinfo[v * VI + 9], vinfo[v * VI + 13], 0], o + 8);
     }
     const bkBuf = buffer(d, bk, GPUBufferUsage.UNIFORM);
     const bkGroup = d.createBindGroup({ layout: l3, entries: [{ binding: 0, resource: { buffer: bkBuf, size: 48 } }] });
     const depth = d.createTexture({ size: [IMP_SIZE, IMP_SIZE], format: DEPTH_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
     const bc = bc7(d), stA = bc.stage(IMP_SIZE, IMP_SIZE, 5, false), stN = bc.stage(IMP_SIZE, IMP_SIZE, 5, false);
-    for (let v = 0; v < this.nv; v++) {
+    const jobs = [...Array(this.nv).keys()].flatMap((v) => (vinfo[v * VI + 14] >= this.nv ? [[v, v], [v, vinfo[v * VI + 14]]] : [[v, v]]));
+    for (const [v, layer] of jobs) {
+      const bare = layer !== v;
       const enc = d.createCommandEncoder();
       const view = (t: GPUTexture) => t.createView({ baseMipLevel: 0, mipLevelCount: 1 });
       const pass = enc.beginRenderPass({
         colorAttachments: [
           { view: view(stA), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] },
-          { view: view(stN), loadOp: "clear", storeOp: "store", clearValue: [0.5, 0.5, 1, 0] },
+          { view: view(stN), loadOp: "clear", storeOp: "store", clearValue: bare ? [0, 0, 0, 0] : [0.5, 0.5, 1, 0] },
         ],
         depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
       });
-      pass.setPipeline(bakePipe);
+      pass.setPipeline(bare ? barePipe : bakePipe);
       pass.setBindGroup(0, frameGroup);
       pass.setBindGroup(1, bakeGroup);
       pass.setBindGroup(2, drawGroup, [0]);
@@ -282,8 +310,8 @@ export class Trees implements Drawable {
       d.queue.submit([enc.finish()]);
       generateMips(d, stA);
       generateMips(d, stN);
-      bc.encode(stA, A.impA, v);
-      bc.encode(stN, A.impN, v);
+      bc.encode(stA, A.impA, layer);
+      bc.encode(stN, A.impN, layer);
     }
     void d.queue.onSubmittedWorkDone().then(() => { stA.destroy(); stN.destroy(); depth.destroy(); });
   }

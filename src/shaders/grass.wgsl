@@ -121,7 +121,7 @@ fn gh(a: f32, b: f32) -> f32 { return fract(sin(a * 91.7 + b * 47.3) * 4375.85);
   let a = (rnd * 7.0 + blade * 0.77) * 6.2832;
   let g1 = gh(rnd, blade); let g2 = gh(blade, rnd + 0.3);
   let spread = array<f32, 3>(0.07, 0.16, 0.38)[u32(ring)];
-  let h = T.p.w * (0.55 + 0.6 * g1);
+  let h = T.p.w * (0.55 + 0.6 * g1) * (1.0 - 0.97 * smoothstep(0.1, 0.55, F.season[2].x));   // under the snow
   let dist = length(T.p.xyz);
   let dir = vec2f(cos(a), sin(a));
   // a blade is at least a pixel wide, or it flickers
@@ -143,8 +143,9 @@ fn gh(a: f32, b: f32) -> f32 { return fract(sin(a * 91.7 + b * 47.3) * 4375.85);
   let far = smoothstep(0.12, 0.8, dist / 90.0);   // less contrast with distance, or thin blades glitter
   let tone = mix(mix(0.5, 1.32, t), 1.0, far) * mix(0.82 + 0.36 * gh(blade + 3.0, rnd), 1.0, 0.7 * far);
   let hue = mix(vec3f(0.95, 1.05, 0.85), vec3f(1.14, 1.0, 0.82), gh(blade + 9.0, rnd + 0.7));
-  let green = smoothstep(0.98, 1.16, T.c.g / max(T.c.r, 1e-4));
-  let alb = T.c.rgb * tone * hue * mix(vec3f(1.0), vec3f(0.95, 1.0, 0.78), green * (1.0 - far));
+  let gc = T.c.rgb * seasonK(world.xy, T.c.rgb);
+  let green = smoothstep(0.98, 1.16, gc.g / max(gc.r, 1e-4));
+  let alb = gc * tone * hue * mix(vec3f(1.0), vec3f(0.95, 1.0, 0.78), green * (1.0 - far));
   let V = -normalize(rel);
   let E = sunLight(world.z);
   let back = pow(saturate(dot(-V, F.sunDir)), 3.0) * t * 0.6;

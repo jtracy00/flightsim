@@ -3,7 +3,7 @@ import frameWGSL from "./shaders/frame.wgsl?raw";
 import atmoCommon from "./shaders/atmo_common.wgsl?raw";
 import renderCommon from "./shaders/render_common.wgsl?raw";
 
-export const FRAME_FLOATS = 172;
+export const FRAME_FLOATS = 192;
 export const HDR_FORMAT: GPUTextureFormat = "rgba16float";
 export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
 export const SHADOW_SIZE = 2048;
@@ -36,6 +36,8 @@ export interface FrameData {
   wx: Float32Array;
   /** the lamp maps round the camera (night.ts windows) and the jet's landing light: 6 vec4 (frame.wgsl lamp) */
   lamp: Float32Array;
+  /** the time of year (season.ts uniform): 5 vec4 (frame.wgsl season) */
+  season: Float32Array;
 }
 
 export function packFrame(d: FrameData): Float32Array {
@@ -54,6 +56,7 @@ export function packFrame(d: FrameData): Float32Array {
   f.set(d.treeLod, 112);
   f.set(d.wx, 116);
   f.set(d.lamp, 148);
+  f.set(d.season, 172);
   return f;
 }
 
@@ -72,6 +75,7 @@ export function frameLayout(device: GPUDevice): GPUBindGroupLayout {
       { binding: 7, visibility: vf, texture: { sampleType: "float" } },      // cloud shadow, periodic (clouds.ts)
       { binding: 8, visibility: vf, sampler: { type: "filtering" } },
       { binding: 9, visibility: vf, texture: { sampleType: "float", viewDimension: "2d-array" } },      // the lamps' light on the ground (night.ts)
+      { binding: 10, visibility: vf, texture: { sampleType: "float", viewDimension: "2d-array" } },     // the ground's colour through the year (season.ts)
     ],
   });
 }

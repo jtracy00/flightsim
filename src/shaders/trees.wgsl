@@ -1,8 +1,10 @@
 // Procedural lidar trees: mesh LODs near, octahedral impostors far, plus the impostor bake.
 // Prepended: frame, atmo_common, render_common.
 
-struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z, y atlas, z crown transmittance
+struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f, sea: vec4f };   // crown: centre xyz (m, mesh space), bound radius; radii: crown radii, height; info.x: bake centre z, y atlas, z crown transmittance
 struct Draw { base: u32, variant: u32, gain: f32, pad1: u32 };   // gain: foliage brightness of this LOD
+
+// sea: how it goes through the year (trees.ts seasonClass; 0: evergreen or not known), layers of its bare atlas and bare impostor
 
 @group(1) @binding(0) var<storage, read> inst: array<vec4f>;
 @group(1) @binding(1) var<storage, read> visible: array<u32>;
@@ -57,6 +59,74 @@ fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.715
 // per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
 // over 3 m, pax); the wider swing this had (R/G +-5 %) read as olive and yellow crowns in a green canopy (4.8)
 fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.9, 0.93, 0.83), vec3f(1.04, 1.06, 0.9), rnd); }
+
+// ---- the time of year (WORKPLAN Phase 18). Each tree has its own days: species first, then its random number.
+// the crowns' mean colour held to the satellite's for the same woods and weeks (pax: tools/season_compare.py)
+const TURN_GAIN = vec3f(0.56, 0.66, 0.76);
+const TWIG_GAIN = vec3f(1.1, 1.0, 1.0);
+fn twig(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, 0.45) * TWIG_GAIN; }
+// Twigs finer than a pixel are drawn by their cover. Four samples a pixel hold five steps of it, in one fixed pattern: each
+// crown and spray shifts the steps its own way, so they neither band nor all fill the same samples.
+fn veil(a: f32, px: vec2f, seed: f32) -> f32 {
+  let n = fract(52.9829189 * fract(dot(floor(px) + seed * vec2f(5.588, 3.713), vec2f(0.06711056, 0.00583715))));
+  return select(0.0, saturate(a + (n - 0.5) * 0.25), a > 0.02);
+}
+struct Phase { leaf: f32, turn: f32, fresh: f32, col: vec3f };   // share of leaves on; how far turned, how new; its autumn colour (linear)
+fn phaseOf(cls: f32, rnd: f32) -> Phase {
+  var p: Phase;
+  p.leaf = 1.0; p.turn = 0.0; p.fresh = 0.0; p.col = vec3f(0.0);
+  if (cls < 0.5 || F.season[0].x <= 0.0) { return p; }
+  let k = i32(cls + 0.5);            // 1 oak, 2 tulip poplar, 3 red maple, 4 sweetgum, 5 understory, 6 thinning desert trees
+  let r1 = rnd - 0.5; let r2 = fract(rnd * 7.13); let r3 = fract(rnd * 23.71);
+  let s = F.season[0].y - array<f32, 7>(0.0, 5.0, -7.0, -6.0, 0.0, 2.0, 0.0)[k] + r1 * 13.0;
+  let u = F.season[0].z - array<f32, 7>(0.0, 5.0, -4.0, -3.0, 0.0, -6.0, 0.0)[k] + r1 * 9.0;
+  p.leaf = smoothstep(-9.0, 13.0, u) * (1.0 - smoothstep(4.0, 23.0, s));
+  p.fresh = 1.0 - smoothstep(8.0, 40.0, u);
+  p.turn = max(smoothstep(-24.0, -3.0, s), step(u, -30.0));
+  let late = max(smoothstep(6.0, 26.0, s), step(u, -30.0));      // last leaves: brown
+  if (k == 1) { p.col = mix(vec3f(0.150, 0.062, 0.026), vec3f(0.225, 0.120, 0.036), r2); p.leaf = max(p.leaf, 0.10 * step(r3, 0.45) * p.turn); }   // some oaks keep dead leaves all winter
+  else if (k == 2) { p.col = mix(vec3f(0.330, 0.215, 0.036), vec3f(0.270, 0.200, 0.040), r2); }
+  else if (k == 3) { p.col = mix(vec3f(0.265, 0.046, 0.022), vec3f(0.330, 0.130, 0.028), r2); }
+  else if (k == 4) { p.col = select(select(vec3f(0.310, 0.200, 0.036), vec3f(0.290, 0.098, 0.026), r2 < 0.65), vec3f(0.155, 0.035, 0.030), r2 < 0.28); }
+  else if (k == 5) { p.col = mix(vec3f(0.215, 0.135, 0.038), vec3f(0.180, 0.085, 0.030), r2); }
+  else { p.leaf = max(p.leaf, 0.45); p.turn *= 0.35; p.col = vec3f(0.24, 0.18, 0.05); }
+  if (k < 6 && r3 < 0.65 * F.season[0].w) { p.col = mix(vec3f(0.36, 0.235, 0.034), vec3f(0.30, 0.165, 0.030), r2 * r2); }   // cottonwood, aspen
+  p.col = mix(p.col, vec3f(0.130, 0.072, 0.034), 0.75 * late);
+  p.col = mix(vec3f(dot(p.col, vec3f(0.2126, 0.7152, 0.0722))), p.col, 0.78) * TURN_GAIN;
+  return p;
+}
+// leaf albedo b (its tint in) on this date; l: the texel's brightness over the leaf mean
+fn seasonLeaf(b: vec3f, l: f32, tint: vec3f, cls: f32, rnd: f32) -> vec3f {
+  if (F.season[0].x <= 0.0) { return b; }
+  if (cls < 0.5) { return b * mix(vec3f(1.0), vec3f(1.04, 0.84, 0.86), smoothstep(20.0, 45.0, F.season[0].y) + step(F.season[0].z, -15.0)); }   // needles bronze a little in the cold
+  let p = phaseOf(cls, rnd);
+  let g = clamp(dot(tint, vec3f(0.2126, 0.7152, 0.0722)) / (LEAF_GAIN * 0.8), 0.4, 1.5);
+  var o = b * mix(vec3f(1.0), vec3f(1.55, 1.42, 0.85), p.fresh);
+  o = mix(o, p.col * l * g * 1.15, p.turn * mix(0.72, 1.0, saturate(fract(rnd * 41.3) * 1.6)));   // many still part green
+  return o;
+}
+fn cardHash(c: vec3f, rnd: f32) -> f32 { let q = floor(c); return fract(sin(dot(q, vec3f(12.9898, 78.233, 37.719)) + rnd * 91.7) * 43758.5453); }
+// which layer a mesh's leaf card is drawn from: its leaves, or the bare twigs they hung on
+fn leafLayer(v: u32, uvx: f32, rel: vec3f, rnd: f32) -> u32 {
+  let cls = vars[v].sea.x;
+  if (F.season[0].x <= 0.0 || cls < 0.5 || uvx > 0.5) { return u32(vars[v].info.y); }
+  let L = phaseOf(cls, rnd).leaf;
+  if (L >= 1.0 || cardHash(rel * 1.7, rnd) < L) { return u32(vars[v].info.y); }
+  return u32(vars[v].sea.y);
+}
+fn impLayer(v: u32, quv: vec2f, rnd: f32) -> u32 {
+  let cls = vars[v].sea.x;
+  if (F.season[0].x <= 0.0 || cls < 0.5) { return v; }
+  let L = phaseOf(cls, rnd).leaf;
+  if (L >= 1.0 || cardHash(vec3f(quv * 17.0, 1.0), rnd) < L) { return v; }
+  return u32(vars[v].sea.z);
+}
+// snow caught on what faces up
+fn snowLeaf(b: vec3f, up: f32, h: f32, k: f32) -> vec3f {
+  let s = F.season[3].w * k;
+  if (s <= 0.0) { return b; }
+  return mix(b, SNOW * 0.8, saturate(s * (0.15 + 0.85 * up * up) * (0.55 + 0.9 * h)));
+}
 
 fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter: f32, skyVis: f32) -> vec3f {
   let E = sunLight(world.z);
@@ -118,7 +188,7 @@ struct MVO {
 }
 
 // what the instance adds at a point of its mesh
-struct Leaf { world: vec3f, tint: vec3f, ao: f32, cn: vec3f };
+struct Leaf { world: vec3f, tint: vec3f, ao: f32, cn: vec3f, rnd: f32 };
 fn leafAt(i: MVO) -> Leaf {
   let a = inst[i.idx * 3u];
   let b = inst[i.idx * 3u + 1u];
@@ -145,6 +215,7 @@ fn leafAt(i: MVO) -> Leaf {
     gain += 0.14 - 0.24 * smoothstep(0.35, 0.95, down);
   }
   o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * gain;
+  o.rnd = b.w;
   return o;
 }
 
@@ -173,19 +244,25 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   let cn = lf.cn;
   let layer = u32(vars[D.variant].info.y);
   let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.rel, i.uv, layer), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
-  let t = textureSample(texA, smp, i.uv, layer);
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, lf.rnd);
+  let bareT = ly != layer;
+  let t = textureSample(texA, smp, i.uv, ly);
   // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
   let bark = i.uv.x > 0.5;
   var tc = t.rgb;
   if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85; }   // bark: greyer, real trunks are muted
   else { tc = leafColour(tc); }
-  let base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
+  var base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
+  let cls = vars[D.variant].sea.x;
+  if (bareT) { base = twig(t.rgb) * mix(0.75, 1.0, lf.ao); }
+  else if (!bark) { base = seasonLeaf(base, dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 0.075 * lf.ao, lf.tint, cls, lf.rnd); }
+  if (F.season[3].w > 0.0) { base = snowLeaf(base, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), select(select(0.35, 0.5, cls < 0.5), 0.22, bareT || bark)); }
   let V = normalize(F.camPos - lf.world);
   let sh = canopyShadow(lf.world, normalize(i.nrm));
   var o: FOut;
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
-  let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
+  let ac = select(saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5), saturate(t.a * 1.3), bareT);
   o.c = vec4f(foliage(base, nmap, V, lf.world, sh, vars[D.variant].info.w, 1.0), ac);
   return o;
 }
@@ -193,16 +270,18 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // dropping the hidden ones, so every layer paid for the full leaf shading. The cut-outs are laid down first with this
 // (one lookup, no colour written), then fsMesh / fsImp run at equal depth: once per visible sample.
 @fragment fn fsMeshZ(i: MVO) -> FOut {
-  let a = textureSample(texA, smp, i.uv, u32(vars[D.variant].info.y)).a;
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, inst[i.idx * 3u + 1u].w);
+  let a = textureSample(texA, smp, i.uv, ly).a;
   var o: FOut;
-  o.c = vec4f(0.0, 0.0, 0.0, saturate((a - 0.45) / max(fwidth(a), 1e-4) + 0.5));
+  o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.45) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.3, i.pos.xy, floor(dot(i.rel, vec3f(1.7, 2.3, 1.1)))), ly != u32(vars[D.variant].info.y)));
   return o;
 }
 @fragment fn fsImpZ(i: IVO) -> FOut {
   var a = 0.0;
-  for (var k = 0u; k < 4u; k++) { a += textureSample(texA, smp, frameUV(i.frames[k], i.quv), i.variant).a * i.fw[k]; }
+  let ly = impLayer(i.variant, i.quv, i.yaw_var.y);
+  for (var k = 0u; k < 4u; k++) { a += textureSample(texA, smp, frameUV(i.frames[k], i.quv), ly).a * i.fw[k]; }
   var o: FOut;
-  o.c = vec4f(0.0, 0.0, 0.0, saturate((a - 0.42) / max(fwidth(a), 1e-4) + 0.5));
+  o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.42) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.1, i.pos.xy, i.yaw_var.y * 97.0), ly != i.variant));
   return o;
 }
 
@@ -213,7 +292,9 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // the shadow filter turns the holes into partial shade. Bark always casts. Broadleaf species: 0.
 fn hash3(p: vec3f) -> f32 { return fract(sin(dot(floor(p * 7.0), vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
 @fragment fn fsMeshShadow(i: MVO) {
-  if (textureSample(texA, smp, i.uv, u32(vars[D.variant].info.y)).a < 0.45) { discard; }
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, inst[i.idx * 3u + 1u].w);
+  let a = textureSample(texA, smp, i.uv, ly).a;
+  if (a < select(0.45, 0.02 + 0.6 * hash3(inst[i.idx * 3u].xyz + i.rel + 3.0), ly != u32(vars[D.variant].info.y))) { discard; }
   let tr = vars[D.variant].info.z;
   if (tr > 0.0 && i.uv.x < 0.5 && hash3(inst[i.idx * 3u].xyz + i.rel) < tr) { discard; }
 }
@@ -296,19 +377,28 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   var alb = vec4f(0.0);
   var nrm = vec3f(0.0);
   var leafy = 0.0;
+  let ly = impLayer(i.variant, i.quv, i.yaw_var.y);
+  let bareT = ly != i.variant;
   for (var k = 0u; k < 4u; k++) {
     let uv = frameUV(i.frames[k], i.quv);
-    let ak = textureSample(texA, smp, uv, i.variant);
+    let ak = textureSample(texA, smp, uv, ly);
     alb += ak * i.fw[k];
-    let nk = textureSample(texB, smp, uv, i.variant);
+    let nk = textureSample(texB, smp, uv, ly);
+    if (bareT) { nrm += (nk.xyz * 2.0 - nk.a) * i.fw[k]; continue; }      // (laid over one another: already weighted)
     nrm += (nk.xyz * 2.0 - 1.0) * (i.fw[k] * ak.a);
     leafy += nk.a * i.fw[k] * ak.a;
   }
   leafy = leafy / max(alb.a, 1e-3);
   let depthT = saturate(leafy * 2.0 - 1.0);   // crown depth term of the foliage under this texel
   leafy = saturate(leafy * 2.0);
-  let a = saturate((alb.a - 0.42) / max(fwidth(alb.a), 1e-4) + 0.5);   // crisp clumps with real holes, no veil
-  let base = alb.rgb / max(alb.a, 1e-3) * mix(vec3f(0.85), i.tint, leafy);
+  let a = select(saturate((alb.a - 0.42) / max(fwidth(alb.a), 1e-4) + 0.5), saturate(alb.a * 1.1), bareT);   // crisp clumps with real holes, no veil
+  var base = alb.rgb / max(alb.a, 1e-3) * mix(vec3f(0.85), i.tint, leafy);
+  let cls = vars[i.variant].sea.x;
+  if (F.season[0].x > 0.0) {
+    if (bareT) { base = twig(base / 0.85); }
+    if (!bareT) { base = mix(base, seasonLeaf(base, dot(alb.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(alb.a, 1e-3) / 0.075, i.tint, cls, i.yaw_var.y), leafy); }
+    base = snowLeaf(base, 0.6, cardHash(vec3f(i.quv * 24.0, 2.0), i.yaw_var.y), select(select(0.35, 0.42, cls < 0.5), 0.22, bareT));
+  }
   var n = rotZ(normalize(nrm + vec3f(0.0, 0.0, 1e-3)), i.yaw_var.x);
   // where this pixel's view ray meets the crown ellipsoid: the card itself runs through the tree's middle (seen
   // from above it lies at half the height, inside the canopy and under the neighbours' shadows: a stand on a slope
@@ -325,7 +415,7 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   let ue = ro + dd * tc;                                  // unit-sphere space
   let surf = i.crownC + ue * i.crownR;
   let sph = normalize(ue / i.crownR);
-  let selfSun = mix(IMP_CROWN_FLOOR, 1.0, smoothstep(0.05, 0.75, dot(sph, F.sunDir)));
+  let selfSun = mix(select(IMP_CROWN_FLOOR, 0.7, bareT), 1.0, smoothstep(0.05, 0.75, dot(sph, F.sunDir)));   // a bare crown hides little of itself
   let V = normalize(F.camPos - i.world);
   // a billboard can't self-shadow through the shadow map: occlude sunlight deep inside the crown instead
   // the floor: light scattered between crowns and leaves fills a real canopy's shade. From straight above the
@@ -346,6 +436,7 @@ struct ISO {
   @location(0) uv: vec2f,
   @location(1) world: vec3f,
   @location(2) @interpolate(flat) variant: u32,
+  @location(3) @interpolate(flat) rnd: f32,
 };
 @vertex fn vsImpShadow(@builtin(vertex_index) vi_: u32, @builtin(instance_index) ii: u32) -> ISO {
   let idx = visible[D.base + ii];
@@ -370,10 +461,13 @@ struct ISO {
   o.pos = F.viewProj * vec4f(o.world - F.camPos, 1.0);
   o.uv = (g + vec2f(q.x * 0.49 + 0.5, 0.5 - q.y * 0.49)) / IMP_N;
   o.variant = u32(b.z);
+  o.rnd = b.w;
   return o;
 }
 @fragment fn fsImpShadow(i: ISO) {
-  if (textureSampleLevel(texA, smp, i.uv, i.variant, 1.0).a < 0.45) { discard; }
+  let ly = impLayer(i.variant, fract(i.uv * IMP_N), i.rnd);
+  let a = textureSampleLevel(texA, smp, i.uv, ly, 1.0).a;
+  if (a < select(0.45, 0.02 + 0.95 * hash3(i.world + 3.0), ly != i.variant)) { discard; }
   let tr = vars[i.variant].info.z;   // crown transmittance, as fsMeshShadow
   if (tr > 0.0 && hash3(i.world) < tr) { discard; }
 }
@@ -405,6 +499,21 @@ struct BVO {
   return o;
 }
 struct BOut { @location(0) alb: vec4f, @location(1) nrm: vec4f };
+// Bare crowns: twigs far finer than a pixel, laid over one another by how much of it they cover (blended, no depth)
+@fragment fn fsBakeBare(i: BVO) -> BOut {
+  let wood = i.uv.x > 0.5;
+  let t = textureSample(texA, smp, i.uv, select(BK.variant.z, i.atlas, wood));
+  let a = select(saturate(t.a * 1.15), 1.0, wood);
+  if (a < 0.004) { discard; }
+  var n = normalize(i.nrm);
+  if (dot(n, BK.dir.xyz) < 0.0) { n = -n; }
+  var tc = t.rgb * mix(0.75, 1.0, i.ao);
+  if (wood) { tc = mix(vec3f(dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722))), t.rgb, 0.55); }
+  var o: BOut;
+  o.alb = vec4f(tc, a);
+  o.nrm = vec4f(n * 0.5 + 0.5, a);
+  return o;
+}
 @fragment fn fsBake(i: BVO, @builtin(front_facing) ff: bool) -> BOut {
   let t = textureSample(texA, smp, i.uv, i.atlas);
   if (t.a < 0.45) { discard; }

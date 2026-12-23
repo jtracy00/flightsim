@@ -192,7 +192,9 @@ var<workgroup> mW: array<f32, 256>;
     if (mW[0] > 64.0) {
       lm = exp2(mSum[0] / mW[0]);
       // under a dark deck a camera opens up, part of the way
-      tgt = clamp(METER_REF / lm, 0.25, 1.0 + 0.55 * saturate((0.6 - F.wx[3].w) / 0.45) * F.wx[0].w);
+      // snow is meant to come out white, not the middle grey a meter makes of it: open up, as one does with a camera
+      let snowy = exp2(0.85 * saturate(F.season[2].x * 1.4) * F.season[0].x);
+      tgt = clamp(METER_REF * snowy / lm, 0.25, 1.0 + 0.55 * saturate((0.6 - F.wx[3].w) / 0.45) * F.wx[0].w);
     }
     let g0 = meterBuf[1];
     let g = select(mix(g0, tgt, saturate(meterBuf[3])), tgt, g0 <= 0.0);

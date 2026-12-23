@@ -1,5 +1,6 @@
 # Shoot sprays for one species, built from the scanned leaves (prep.py) and baked top-down into atlas tiles.
-#   blender -b -P tools/blender/trees/sprays.py -- white_oak
+#   blender -b -P tools/blender/trees/sprays.py -- white_oak [bare]
+# bare: the same sprays in winter (spray_<k>_bare.png): the shoots without their leaves, a bud twig where each leaf sat.
 # A spray is a twig with real leaf (or needle-bundle) cards on it, laid out the species' way: oak leaves crowd
 # at the shoot tips, pine fascicles bristle forward along the outer shoot and burst at the tip. Each of the 4
 # sprays is rendered from above in EEVEE as colour+alpha (emission, Standard view) and as a normal map
@@ -10,6 +11,7 @@ import bpy, json, math, os, random, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 NAME = sys.argv[sys.argv.index("--") + 1]
+BARE = "bare" in sys.argv[sys.argv.index("--") + 2:]
 SP = json.load(open(os.path.join(os.path.dirname(__file__), "species", NAME + ".json")))
 B = os.path.join(ROOT, "cache", "trees_build", NAME)
 LV = json.load(open(os.path.join(B, "src", "leaves.json")))
@@ -298,12 +300,25 @@ for k in range(N_SPRAYS):
     cam.data.ortho_scale = size
     cam.location = (0, size / 2 - margin, 5)                # base (0,0) sits `margin` above the tile's bottom edge
     cam.rotation_euler = (0, 0, 0)
+    if BARE:                                                # same framing, so the card on the tree stays as it is
+        tr = random.Random(f"{NAME}-{k}-bare")
+        for li, ps in cards:
+            a = v_mul(v_add(ps[0], ps[1]), 0.5); d = v_add(ps[4], v_mul(a, -1))
+            ln = math.sqrt(sum(c * c for c in d)) or 1
+            t = tr.uniform(0.035, 0.09)
+            b = v_add(a, v_mul(d, t / ln))
+            twigs.append((a, b, 0.0016))
+            if tr.random() < 0.5:                           # forked
+                q = tr.choice((-1, 1)) * 0.6; e = (d[0] * math.cos(q) - d[1] * math.sin(q), d[0] * math.sin(q) + d[1] * math.cos(q), d[2])
+                m_ = v_add(a, v_mul(d, 0.4 * t / ln)); twigs.append((m_, v_add(m_, v_mul(e, 0.7 * t / ln)), 0.0013))
+        cards = []
     for mode in ("albedo", "normal"):
         clear()
         make_objects(cards, twigs, mode)
         scene.view_settings.view_transform = "Standard" if mode == "albedo" else "Raw"
-        scene.render.filepath = os.path.join(B, f"spray_{k}{'' if mode == 'albedo' else '_n'}.png")
+        scene.render.filepath = os.path.join(B, f"spray_{k}{'_bare' if BARE else ''}{'' if mode == 'albedo' else '_n'}.png")
         bpy.ops.render.render(write_still=True)
     meta.append({"size_m": size, "base_v": margin / size, "leaves": len(cards)})
     print(f"spray {k}: {len(cards)} leaves, tile {size:.2f} m")
-json.dump({"sprays": meta}, open(os.path.join(B, "sprays.json"), "w"), indent=1)
+if not BARE:
+    json.dump({"sprays": meta}, open(os.path.join(B, "sprays.json"), "w"), indent=1)

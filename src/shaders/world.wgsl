@@ -739,6 +739,11 @@ fn fs(i: VOut) -> FOut {
   // and blue at once, so dark blue ground takes a shaded leaf-litter hue at its own brightness (13.12)
   let navy = smoothstep(0.07, 0.03, lum) * smoothstep(0.75, 1.05, alb.b / max(alb.g, 1e-4));
   alb = mix(alb, max(lum, 0.012) * vec3f(1.06, 1.02, 0.72), 0.85 * navy);
+  // the time of year: everything that grows takes the place's colour on this date (paving keeps its own)
+  let inSeason = mix(seasonK(i.world.xy, alb0), vec3f(1.0), saturate(mw.r + mw.g) * i.hasMat);
+  let r0 = alb.r;
+  alb *= inSeason;
+  alb.r = min(alb.r, max(1.28 * alb.g, r0));            // (a field green in the photo and bare on the satellite: brown, not orange)
   // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
   // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
   let tx = 1.0 / CN;
@@ -774,7 +779,7 @@ fn fs(i: VOut) -> FOut {
     // (only on pavement as far as 5 m: grass and soil have real patches of a metre or two in the photo, 14.1)
     let keepM = mix(0.55, 1.6, max(saturate(mwr.r + mwr.g), rw.inside));
     let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(keepM / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
-    alb = mix(alb, oLow, mag);
+    alb = mix(alb, oLow * inSeason, mag);
     }
     let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));
@@ -839,6 +844,23 @@ fn fs(i: VOut) -> FOut {
   let wet = saturate(smoothstep(0.12, 0.45, wnear) * level * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
+  // lying snow (Phase 18): ploughed off runways and roads down to a wet, streaky rest; under a closed canopy seen from afar
+  // mostly the crowns show
+  let pavedS = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
+  var snow = snowOn(i.world, ng, pfw);
+  if (snow > 0.0) {
+    let left = 0.03 + 0.30 * smoothstep(0.52, 0.74, vn(i.world.xy * vec2f(0.21, 0.17) + 4.0) * 0.6 + vn(i.world.xy * 1.1) * 0.4);
+    // where the ground has no material class (the surroundings, tiles seen from far up) what is dark in the photo stands up out of the snow
+    let classed = saturate(dot(mw, vec4f(1.0)) * 2.0) * i.hasMat;
+    let dark = smoothstep(0.17, 0.08, lum) * max(1.0 - classed, 0.85 * smoothstep(2.0, 8.0, pfw));
+    let canopy = max(saturate(mw.a) * i.hasMat, dark);
+    let drawn = (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * i.hasMat;
+    snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.09, 0.72, drawn), canopy);
+    alb = mix(alb * mix(1.0, 0.75, pavedS * F.season[2].x), SNOW, snow);
+    rough = mix(mix(rough, 0.5, pavedS), 0.75, snow);
+    let dr = vec2f(vn(i.world.xy * 0.45) - vn(i.world.xy * 0.45 + vec2f(0.25, 0.0)), vn(i.world.xy * 0.45) - vn(i.world.xy * 0.45 + vec2f(0.0, 0.25)));
+    n = normalize(mix(n, normalize(ng + vec3f(dr * 0.35 * oct(1.5, pfw), 0.0)), snow * 0.85));
+  }
   // rain (Phase 16): soaked ground is darker, paving shines and holds puddles in its hollows
   let paved = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
   var rainW = F.wx[2].z;
@@ -936,6 +958,16 @@ fn fs(i: VOut) -> FOut {
     let wide = smoothstep(0.45, 0.8, textureSampleLevel(cPages, csmp, i.cuv, i.clayer, 6.0).a);
     let foam = Lk.foam * wide * smoothstep(0.92, 0.6, edgeF) * smoothstep(0.35, 0.6, vn(i.world.xy * 0.35 + F.time * 0.05)) * saturate((1.5 - pfw) / 1.0);
     wc = mix(wc, vec3f(0.55, 0.57, 0.56) * (sunLight(i.world.z) * max(F.sunDir.z, 0.0) * sh / PI + atmo.skyAmbient.rgb), foam * 0.6);
+    // ice: still, small water first, from the banks out; grey, with blown snow on it
+    let lake = wt == 4 || wt == 6 || (wt == 0 && (i.world.z > 30.0 || (wf.z > 0.0 && wf.z < 30.0)));      // (water the maps don't name: a lake, unless it lies at sea level)
+    let fr0 = F.season[2].w * select(select(select(0.0, 0.45, wt == 2), 0.5 + 0.4 * F.season[2].x, lake), 1.0, wt == 3 || wt == 1);
+    if (fr0 > 0.0) {
+      let ic = smoothstep(0.0, 0.12, fr0 * 1.15 - (0.35 * vn(i.world.xy / 60.0) + 0.65 * saturate(wf.z / 260.0) * select(1.0, 0.0, wt == 3 || wt == 0)));
+      let blown = snowOn(i.world, vec3f(0.0, 0.0, 1.0), pfw) * (0.35 + 0.5 * smoothstep(0.35, 0.7, vn(i.world.xy * vec2f(0.03, 0.11)) * 0.6 + vn(i.world.xy * vec2f(0.17, 0.4)) * 0.4));
+      let ice = mix(vec3f(0.30, 0.335, 0.35) * (0.85 + 0.3 * vn(i.world.xy * 0.08)), SNOW, blown);
+      let up = vec3f(0.0, 0.0, 1.0); let frI = 0.02 + 0.5 * pow(1.0 - saturate(V.z), 5.0);
+      wc = mix(wc, shade(ice, up, V, i.world, 0.35, 0.03, sh) + skyRadiance(reflect(-V, up)) * frI * (1.0 - blown), ic);
+    }
     col = mix(land, wc, wmask);
   }
   var o: FOut;

@@ -1,4 +1,4 @@
-// Per-pass constants. Must match writeFrame() in src/frame.ts (172 floats).
+// Per-pass constants. Must match writeFrame() in src/frame.ts (192 floats).
 // All matrices take camera-relative positions (world - camPos).
 struct Frame {
   viewProj: mat4x4f,
@@ -21,4 +21,8 @@ struct Frame {
   // 0-3: the lamp maps, finest first: centre x, y, half side (< 0: not drawn yet), the height their lamps' own are from
   // 4: the landing light and its strength, 5: the way it points, late twilight (0-1)
   lamp: array<vec4f, 6>,
+  // the time of year (src/season.ts): 0: on, days past the best autumn colour, days past green-up, dry west
+  // 1: the season map's two layers (-1: as photographed), the way from one to the other, half side (m; 0: no map)
+  // 2: lying snow (0-1), height of the lasting snow's edge (m), its softness, ice   3: forest's mean colour change, snow on trees   4: open land's
+  season: array<vec4f, 5>,
 };

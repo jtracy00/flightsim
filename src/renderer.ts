@@ -1,6 +1,7 @@
 // Frame orchestration: atmosphere LUTs -> sun shadow cascades -> scene (4x MSAA HDR) -> composite.
 import { Clouds } from "./clouds";
 import { Precip } from "./precip";
+import { SEASON_KEYS, SEASON_PX, type Season } from "./season";
 import { NIGHT_MAP, type NightLights } from "./night";
 import { lightFor } from "./light";
 import { Flash, WEATHER, Weather, active, highSun, lightning, meanSun } from "./weather";
@@ -79,6 +80,8 @@ export class Renderer {
   /** lights after dark (night.ts); setNight */
   night?: NightLights;
   readonly lampMap: GPUTexture;
+  readonly seasonMap: GPUTexture;
+  season?: Season;
   /** the jet's landing light: place, strength, direction (flight.ts) */
   readonly landing = new Float32Array(8);
   /** the lightning of the last frame (sound, checks) */
@@ -123,6 +126,7 @@ export class Renderer {
     this.clouds = new Clouds(d, this.frameBuf, this.atmo);
     this.precip = new Precip(d, this.frameLayout);
     this.lampMap = d.createTexture({ size: [NIGHT_MAP.size, NIGHT_MAP.size, NIGHT_MAP.layers], format: "rgba16float", label: "lamp maps", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.seasonMap = d.createTexture({ size: [SEASON_PX, SEASON_PX, SEASON_KEYS.length], format: "rgba8unorm", label: "season map", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.clouds.glow = d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.shadowTex = d.createTexture({
       size: [SHADOW_SIZE, SHADOW_SIZE, 3], format: DEPTH_FORMAT, label: "shadow cascades",
@@ -142,6 +146,7 @@ export class Renderer {
       { binding: 7, resource: this.clouds.shadowTex.createView() },
       { binding: 8, resource: this.clouds.rep },
       { binding: 9, resource: this.lampMap.createView({ dimension: "2d-array" }) },
+      { binding: 10, resource: this.seasonMap.createView({ dimension: "2d-array" }) },
     ];
     this.mainGroup = d.createBindGroup({ layout: this.frameLayout, entries: entries(this.frameBuf, this.shadowTex) });
     this.shadowGroups = this.shadowBufs.map((b) => d.createBindGroup({ layout: this.frameLayout, entries: entries(b, dummyShadow) }));
@@ -387,7 +392,7 @@ export class Renderer {
       cascadeTexel: [...texel, s.cloudGround ?? 0], treeLod: [0.05, 0.012, 0.0006, 0],
       wx: new Float32Array([wt.base, wt.top, wt.cover, wt.sheet, wt.storm, wt.alto, wt.cirrus, wt.dens, wt.rain, wt.snow, wt.wet, wt.fog,
         fl.glow, fl.x, fl.y, meanSun(wt), wt.wind[0], wt.wind[1], wt.fogH, lamps, ...lt.E, lt.night, ...lt.moon, this.night?.glowHalf ?? 0, ...lt.sun, highSun(wt)]),
-      lamp,
+      lamp, season: this.season?.uniform() ?? new Float32Array(20),
     };
     if (!s.shadows) base.cascadeSplits = [-2, -1, -0.5, 0];
     const cover = base.cascadeSplits[3] = active(wt) ? 1 : 0;

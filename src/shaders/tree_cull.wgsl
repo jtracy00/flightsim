@@ -11,7 +11,7 @@ struct CullP {
   info2: vec4u,              // visible-list stride per pass, draws per pass
   fade: vec4f,               // streamed pools: thin out by the instance's random between these distances (m); zw: near set gives way to the far set between these
 };
-struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };
+struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f, sea: vec4f };
 
 @group(0) @binding(0) var<uniform> C: CullP;
 @group(0) @binding(1) var<storage, read> inst: array<vec4f>;
