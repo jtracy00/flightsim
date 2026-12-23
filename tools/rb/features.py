@@ -616,7 +616,7 @@ def _half(a: np.ndarray) -> np.ndarray:
     return (a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2]) / 4
 
 
-def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1: float, y1: float, wet=None) -> int:
+def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1: float, y1: float, wet=None, lift=None) -> int:
     """Edit the photo inside the tile. keep / fillc: vehicles (and shrubs) taken out of the two finest levels (13, 12), so
     the 3D ones aren't drawn over their own smears; coarser levels keep them (the 3D ones fade out before those are used).
     street (rb/streets.py draw: zone, colour, roadway): redrawn city streets, in every level down to 10 and in the
@@ -624,7 +624,7 @@ def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1
     re-run. Each level is the level-13 edit averaged down over the original, aprons included."""
     import hashlib
     import region as reg
-    from webtiles import save_colour
+    from webtiles import lin_to_srgb, save_colour, srgb_to_lin
     from .spec import fspaths as _fsp
     orig, book = _fsp.CACHE / slug / "c_orig", _book(slug)
     wdir, m = reg.region_dir(slug), reg.load(slug)
@@ -675,8 +675,18 @@ def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1
     zw = zf = None
     w = np.zeros((H, W), np.float32)
     f = np.zeros((H, W, 3), np.float32)
+    lw = lf = None
+    if lift is not None:                                   # the photo's shadows lifted (rb/shade.py), in every level
+        up = lift.max(-1) > 1.02
+        lw = up.astype(np.float32)
+        lf = np.zeros((H, W, 3), np.float32)
+        lf[up] = lin_to_srgb(srgb_to_lin(cm.a[up]) * lift[up])
+        w[:], f[:] = lw, lf
     if keep is not None:
         w[keep], f[keep] = 1, fillc[keep]
+        if lift is not None:
+            both = keep & up
+            f[both] = lin_to_srgb(srgb_to_lin(np.clip(fillc[both], 0, 255).astype(np.uint8)) * lift[both])
     if zone is not None:
         # fades into the photo over 2 m where a fitted street simply ends (a park, a plaza); hard against buildings
         from scipy import ndimage as ndi
@@ -688,14 +698,27 @@ def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1
     if zone is not None:
         zw, zf = _half(zw), _half(zf)
     edit("c", LC - 1, _half(w), _half(f), zw, None if wet is None else _half(wet))
+    g = None
     if zone is not None:
         g = np.zeros((H, W, 4), np.float32)                 # asphalt, concrete, grass, forest floor
         g[zone & road, 0], g[zone & ~road, 1] = 255, 255
         g = _half(g)
+    if lw is not None:
+        lw, lf = _half(lw), _half(lf)
+    if zone is not None or lw is not None:
         for L in (11, 10):
-            zw, zf, g = _half(zw), _half(zf), _half(g)
-            edit("c", L, zw, zf, zw)
-            edit("m", L, zw, g, None)
+            if lw is not None:
+                lw, lf = _half(lw), _half(lf)
+            if zone is not None:
+                zw, zf, g = _half(zw), _half(zf), _half(g)
+            if lw is None:
+                edit("c", L, zw, zf, zw)
+            elif zone is None:
+                edit("c", L, lw, lf, None)
+            else:
+                edit("c", L, zw + lw * (1 - zw), zf + lf * (1 - zw[..., None]), zw)
+            if zone is not None:
+                edit("m", L, zw, g, None)
     _EDITED.update({k: book[k] for k in done})
     return n
 
@@ -714,6 +737,16 @@ def _job(a) -> tuple[str, dict, dict]:
 # ---------------------------------------------------------------- dry-land shrubs (6B.3)
 SHRUB_MIN_H = 0.4          # m, lidar CHM
 SHRUB_FILL_SIGMA_M = 2.5   # soil colour around a plant: normalised Gaussian of the unmasked photo
+
+
+def _flown(slug: str) -> tuple[float, int]:
+    """Latitude and day of the year of the region's photo (the middle of its flight dates)."""
+    import datetime
+    import region as reg
+    m = reg.load(slug)
+    d = sorted(str(q) for s in m.get("sources", []) for q in (s.get("flown") or []))
+    d = d[len(d) // 2] if d else "20230715"
+    return m["lonlat"][1], datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8])).timetuple().tm_yday
 
 
 def _photo_sun(slug: str) -> tuple[float, float]:
@@ -883,8 +916,10 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True, bloc
         n0 = len(car_recs)
         car_recs = [q for q, a_, b_ in zip(car_recs, r_, c_) if not (street[0][a_, b_] and not street[2][a_, b_])]
         stats["cars"] = stats.get("cars", n0) - (n0 - len(car_recs))
-    if keep is not None or street is not None:
-        stats["tiles_inpainted"] = repaint(slug, cm, keep, fillc, street, x0, y0, x1, y1, wet)
+    from . import shade
+    lift = shade.ratio_on(slug, cm, *_flown(slug), stats) if shade.ON and ONLY != "shrubs" and cm.keys else None
+    if keep is not None or street is not None or lift is not None:
+        stats["tiles_inpainted"] = repaint(slug, cm, keep, fillc, street, x0, y0, x1, y1, wet, lift)
     res = stats.pop("resid", [])
     if res:
         stats["resid_m"] = {"mean": round(float(np.mean(res)), 3), "p95": round(float(np.percentile(res, 95)), 3), "n": len(res)}

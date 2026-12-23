@@ -39,6 +39,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import bldg  # noqa: E402
 import footprint  # noqa: E402
 from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, world  # noqa: E402
+from rb import truecolour  # noqa: E402
+
+NO_WATER = np.array([1, 1, 1, 1, 1, 1, 1, 1, 0, 1], np.float32)       # (a roof on the shore keeps its own colour)
 
 L = 9
 RES = 1.0
@@ -740,7 +743,9 @@ def block_parts(D: np.ndarray, M: np.ndarray, rgb: np.ndarray, cx0: float, cy1: 
         if len(cv) > 2:
             med = np.median(cv[:, :3], 0)
             c = world(np.array([[np.argwhere(P).mean(0)[0], np.argwhere(P).mean(0)[1]]]))[0]
-            rgb = dehaze(med[None, :].round().clip(0, 255).astype(np.uint8), haze_at(hz, np.array([c[0]]), np.array([c[1]])))[0]
+            px, D = med[None, None, :].round().clip(0, 255).astype(np.uint8), haze_at(hz, np.array([[c[0]]]), np.array([[c[1]]]))
+            tc = _W.get("true")
+            rgb = (dehaze(px, D) if tc is None else truecolour.correct(px, D, truecolour.at(tc, np.array([c[0]]), np.array([c[1]])) * NO_WATER))[0, 0]
         else:
             rgb = np.array([110, 110, 110])
         rec = {"t": btype, "f": form, "e": round(eave, 2), "r": round(ridge, 2), "p": round(pitch, 3),
@@ -828,7 +833,7 @@ def _init(name: str, dense: bool):
     global DENSE_URBAN
     DENSE_URBAN = dense
     w = world(name)
-    _W.update(w=w, lid=cache_dir(w) / "lidar", naip=Naip(w), hz=haze_field(w))
+    _W.update(w=w, lid=cache_dir(w) / "lidar", naip=Naip(w), hz=haze_field(w), true=truecolour.load(w["name"], "s10"))
 
 
 def _one(k: str):

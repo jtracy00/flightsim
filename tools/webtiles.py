@@ -467,6 +467,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None, keep: dict 
     colour is baked after the imagery, once the slow 40 m ring has arrived)."""
     slug = slug or w["name"]
     import region
+    from rb import truecolour
     out = region.region_dir(slug)
     cx, cy = w["centre"]
     index: dict = {"height": {}, "colour": {}}
@@ -487,6 +488,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None, keep: dict 
             if not (cache_dir(w) / f"{kind}_{ring}.json").exists():
                 print(f"{kind} {ring}: not fetched, skipped")
                 continue
+            tc = truecolour.load(slug, ring) if kind == "colour" else None
             for r, a, meta in ring_mips(w, kind, ring):
                 L = int(round(np.log2(ROOT / (r * CELLS))))
                 if abs(ROOT / 2 ** L / CELLS - r) > 1e-6 * r:
@@ -497,7 +499,7 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None, keep: dict 
                 hi = int(np.floor((half + ROOT / 2) / S + 1e-9))    # exclusive upper tile index
                 lv = index[kind].setdefault(str(L), {})
 
-                def one(ij, a=a, r=r, S=S, L=L, kind=kind, half=half):
+                def one(ij, a=a, r=r, S=S, L=L, kind=kind, half=half, tc=tc):
                     i, j = ij
                     x0 = -ROOT / 2 + i * S               # tile west edge, world metres
                     y1 = -ROOT / 2 + (j + 1) * S         # tile north edge
@@ -520,7 +522,10 @@ def tiles(w: dict, only: str | None = None, slug: str | None = None, keep: dict 
                     xs = x0 + (np.arange(CELLS + 2) - 0.5) * r
                     ys = y1 - (np.arange(CELLS + 2) - 0.5) * r
                     D = haze_at(hz, xs[None, :], ys[:, None])
-                    rgba[..., :3] = dehaze(win[..., :3], D)
+                    if tc is None:
+                        rgba[..., :3] = dehaze(win[..., :3], D)
+                    else:                                     # matched to satellite reflectance (rb/truecolour.py)
+                        rgba[..., :3] = truecolour.correct(win[..., :3], D, truecolour.at(tc, xs, ys))
                     rgba[..., 3] = (water_mask(win) * 255).astype(np.uint8)
                     save_colour(out / "c" / str(L) / f"{i}_{j}", rgba)   # alpha is the water mask
                     m = None

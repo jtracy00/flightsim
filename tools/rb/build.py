@@ -161,8 +161,10 @@ def st_bake_surroundings(r: Region) -> dict:
         if meta.get("source", "").startswith("planetary") and coarse:
             surround.fill_gaps(r.slug, ring, coarse[0])
     keep = {str(L): {f"{i}_{j}" for i, j in r.tiles(L)} for L in range(5, imagery.BLOCK_L)}
+    from . import truecolour
+    true = truecolour.build(r, webtiles.haze_field(world(r)), *truecolour.season(imagery_selection(r)))
     webtiles.tiles(world(r), only="colour", slug=r.slug, keep=keep)
-    return {"seconds": round(time.time() - t)}
+    return {"seconds": round(time.time() - t), "true_colour": true}
 
 
 def imagery_analysis(r: Region, sel: dict) -> dict:
@@ -328,11 +330,13 @@ def st_bake_imagery(r: Region, jobs: int = 4) -> dict:
     print(f"imagery gains: {an['pairs']} overlaps, mean |log ratio| {an['overlap_log_diff_before']} -> {an['overlap_log_diff_after']}", flush=True)
     w = world(r)
     hz = webtiles.haze_field(w)
+    from . import truecolour
+    true = truecolour.build(r, hz, *truecolour.season(sel), only="s10")
     s10 = json.loads((surround.cache_dir(r.slug) / "colour_s10.json").read_text())
     s10["path"] = str(surround.cache_dir(r.slug) / "colour_s10.raw")
     state = {"epsg": r.epsg, "names": [q["name"] for q in sel["quads"]], "footprints": [list(q["footprint"].exterior.coords) for q in sel["quads"]],
              "gains": an["gains"], "tone_lut": an.get("tone_lut"), "gsds": [q["gsd"] for q in sel["quads"]], "centroids": an["centroids"], "centre": r.centre, "half": r.half, "blend_m": elevation.BLEND_M,
-             "haze": hz, "s10": s10, "out": str(reg.region_dir(r.slug)),
+             "haze": hz, "true": truecolour.load(r.slug, "s10"), "s10": s10, "out": str(reg.region_dir(r.slug)),
              "dem": {**json.loads((surround.cache_dir(r.slug) / "height_region.json").read_text()),
                      "path": str(surround.cache_dir(r.slug) / "height_region.raw")}}
     BL = imagery.BLOCK_L
@@ -392,6 +396,8 @@ def composite_coarse(r: Region, coarse: np.ndarray, spacing: float, hz: dict) ->
     s10 = json.loads((d / "colour_s10.json").read_text())
     R = np.memmap(d / "colour_s10.raw", dtype=np.uint8, mode="r", shape=(s10["n"], s10["n"], 4))
     out = reg.region_dir(r.slug)
+    from . import truecolour
+    tc = truecolour.load(r.slug, "s10")
     idx = {}
     reg_a, reg_r = coarse, spacing
     sur_a, sur_r = np.asarray(R), s10["spacing"]
@@ -420,7 +426,8 @@ def composite_coarse(r: Region, coarse: np.ndarray, spacing: float, hz: dict) ->
             m = inside_y[:, None] & inside_x[None, :]
             tile[m] = reg_a[rr][:, ri][m]
             col = np.empty_like(tile)
-            col[..., :3] = dehaze(tile[..., :3], haze_at(hz, xs[None, :], ys[:, None]))
+            D = haze_at(hz, xs[None, :], ys[:, None])
+            col[..., :3] = dehaze(tile[..., :3], D) if tc is None else truecolour.correct(tile[..., :3], D, truecolour.at(tc, xs, ys))
             col[..., 3] = (water_mask(tile) * 255).astype(np.uint8)
             webtiles.save_colour(out / "c" / str(L) / f"{i}_{j}", col)
             idx.setdefault(str(L), {})[f"{i}_{j}"] = 1
@@ -451,11 +458,11 @@ BACKGROUND = {"fetch_far": (None, "bake_surroundings"), "lidar": ("bake_imagery"
 # Code each stage runs (tools/...), for its stamp: a stage whose code changed since it last ran is stale (11.5).
 CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/elevation.py"],
         "fetch_imagery": ["rb/imagery.py"], "fetch_surroundings": ["rb/surround.py"], "fetch_far": ["rb/surround.py"],
-        "bake_surroundings": ["webtiles.py", "rb/surround.py"],
+        "bake_surroundings": ["webtiles.py", "rb/surround.py", "rb/truecolour.py"],
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
-        "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
+        "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py", "rb/truecolour.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
         "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/shade.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],

@@ -615,6 +615,7 @@ def _bake_block(job):
     from PIL import Image
     from webtiles import by_strips, classify, classify_halo, dehaze, haze_at, save_colour, water_mask
     import shapely
+    from rb import truecolour
     i9, j9 = job
     S9 = ROOT / 2 ** BLOCK_L
     M = 32                                                 # margin pixels at level 13 (10 m)
@@ -651,6 +652,7 @@ def _bake_block(job):
     xs = x0w - M * RGB_RES + (np.arange(n) + 0.5) * RGB_RES
     ys = y1w + M * RGB_RES - (np.arange(n) + 0.5) * RGB_RES
     half = _W["half"]
+    own_px = None
     if min((half - np.abs(ys)).min(), (half - np.abs(xs)).min()) < _W["blend_m"] or not ok.all():
         s = _W["s10"]
         R = np.memmap(s["path"], dtype=np.uint8, mode="r", shape=(s["n"], s["n"], 4))
@@ -672,7 +674,11 @@ def _bake_block(job):
             t = np.clip(de / _W["blend_m"], 0, 1)
             wr = (t * t * (3 - 2 * t))[..., None] * okr[..., None]
             return np.clip(np.round(px * wr + sur * (1 - wr)), 0, 255).astype(np.uint8)
+        own_px = rgbn
         rgbn = by_strips(blend, [rgbn, ok, ys], rows=256)
+        # materials come from the region's own sharp pixels: halfway into the 10 m photo a forest has no texture left
+        # and was classed as pavement, a dark frame around every region (13.6)
+        own_px = np.where(ok[..., None], own_px, rgbn)
     out = Path(_W["out"])
     index = {"colour": {}, "mask": {}}
     allowed = water_allowed(xs, ys)
@@ -690,6 +696,9 @@ def _bake_block(job):
             a = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
             allowed = (allowed[0::2, 0::2] + allowed[1::2, 0::2] + allowed[0::2, 1::2] + allowed[1::2, 1::2]) / 4
             m //= 2
+            if own_px is not None:
+                f = own_px.astype(np.uint16)
+                own_px = ((f[0::2, 0::2] + f[1::2, 0::2] + f[0::2, 1::2] + f[1::2, 1::2] + 2) // 4).astype(np.uint8)
             continue
         # the haze field varies over kilometres: evaluate it every 8 pixels and repeat
         st = 8
@@ -698,11 +707,17 @@ def _bake_block(job):
         D = haze_at(_W["haze"], xs_[None, :], ys_[:, None]).astype(np.float32)
         D = np.repeat(np.repeat(D, st, 0), st, 1)[:a.shape[0], :a.shape[1]]
         col = np.empty_like(a)
-        col[..., :3] = by_strips(dehaze, [a[..., :3], D])
+        if _W.get("true") is None:
+            col[..., :3] = by_strips(dehaze, [a[..., :3], D])
+        else:                                             # matched to satellite reflectance (truecolour.py)
+            T = truecolour.at(_W["true"], xs_, ys_)
+            col[..., :3] = by_strips(lambda px, d, k: truecolour.correct(px, d, np.repeat(T[k // st], st, 1)[:, :px.shape[1]]),
+                                     [a[..., :3], D, np.arange(a.shape[0])], rows=192)
         col[..., 3] = by_strips(lambda x, al: (water_mask(x) * al * 255).astype(np.uint8), [a, allowed])
         del D
         if mf is None:
-            mf = by_strips(lambda x: classify(x, r), [a], classify_halo(r), out_dtype=np.float32)
+            mf = by_strips(lambda x: classify(x, r), [a if own_px is None else own_px], classify_halo(r), out_dtype=np.float32)
+            own_px = None
         mask = np.clip(np.round(mf), 0, 255).astype(np.uint8) if L <= MASK_L else None
         if mask is not None:
             (out / "m" / str(L)).mkdir(parents=True, exist_ok=True)
