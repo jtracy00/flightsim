@@ -162,7 +162,9 @@ fn toSRGB(c: vec3f) -> vec3f {
     c = c * q.a + q.rgb;
   }
   // emissive light (afterburner plumes): already depth-tested; dimmed by the same haze as what is behind it
-  c += textureLoad(emisTex, px, 0).rgb;
+  // its alpha hides what is behind (power wires; 0 for light)
+  let em = textureLoad(emisTex, px, 0);
+  c = c * (1.0 - saturate(em.a)) + em.rgb;
   var t = aces(c * F.exposure * max(meterBuf[1], 0.01));
   // dither against banding in the sky gradient
   let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;

@@ -13,7 +13,8 @@ export interface Drawable {
   /** compute work before any pass (culling); cascades: camera-relative shadow view-projections */
   prepare?(enc: GPUCommandEncoder, ctx: FrameContext): void;
   draw(pass: GPURenderPassEncoder, frameGroup: GPUBindGroup, mode: "main" | "shadow", cascade: number): void;
-  /** additive light (flames, lights) drawn after the scene into the emissive target, depth-tested, no depth write */
+  /** drawn after the scene into the emissive target, depth-tested, no depth write: additive light (flames, lights; alpha 0) and
+   *  hairlines (power wires), whose alpha hides that share of what is behind, sky and clouds included */
   drawEmissive?(pass: GPURenderPassEncoder, frameGroup: GPUBindGroup): void;
   /** view-depth range [near, far] (along the camera's forward) of everything this drawable showed last frame,
    *  conservative; lets the first shadow cascade fit what is in view rather than a fixed slice (6B.0) */

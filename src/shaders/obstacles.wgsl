@@ -55,7 +55,7 @@ struct LO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 }
 
 // ---- conductors: camera-facing ribbons at least ~0.8 px wide; thinner than a pixel they fade by coverage
-// (alpha to coverage), so a wire reads as a hairline at any distance instead of breaking up
+// (alpha blended), so a wire reads as a hairline at any distance instead of breaking up
 struct WO { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1) cov: f32, @location(2) side: f32 };
 
 @vertex fn vsWire(@builtin(vertex_index) vi: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> WO {
@@ -69,7 +69,8 @@ struct WO { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(
   let w = max(a.w, 0.8 * pxM);
   o.world = p + side * w * q.y;
   o.pos = F.viewProj * vec4f(o.world - F.camPos, 1.0);
-  o.cov = saturate(a.w / w) * smoothstep(3000.0, 1200.0, distance(p, F.camPos));
+  let D = distance(p, F.camPos);
+  o.cov = max(saturate(a.w / w), mix(0.4, 0.06, smoothstep(100.0, 1200.0, D))) * smoothstep(3000.0, 1200.0, D);   // the eye finds a wire long after it is a pixel wide
   o.side = q.y;
   return o;
 }
@@ -78,5 +79,5 @@ struct WO { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(
   let V = normalize(F.camPos - i.world);
   // weathered aluminium conductor: dull grey, a little sun glint
   let c = shade(vec3f(0.3, 0.3, 0.3), normalize(vec3f(0.0, 0.0, 1.0) + V * 0.5), V, i.world, 0.5, 0.1, 1.0);
-  return vec4f(c, max(i.cov, 0.08));
+  return vec4f(c, i.cov);
 }

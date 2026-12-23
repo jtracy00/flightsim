@@ -409,13 +409,14 @@ export class Obstacles implements Drawable {
       primitive: { topology: "triangle-list" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "greater" }, multisample: { count: MSAA },
     });
+    const over: GPUBlendState = { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" } };
     this.wirePipe = d.createRenderPipeline({
       layout, label: "power wires",
       vertex: { module: mod, entryPoint: "vsWire", buffers: [{ arrayStride: 32, stepMode: "instance", attributes: [
         { shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 1, offset: 16, format: "float32x4" }] }] },
-      fragment: { module: mod, entryPoint: "fsWire", targets: [{ format: HDR_FORMAT }] },
+      fragment: { module: mod, entryPoint: "fsWire", targets: [{ format: HDR_FORMAT, blend: over }] },
       primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" }, multisample: { count: MSAA, alphaToCoverageEnabled: true },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "greater" }, multisample: { count: MSAA },
     });
     this.rebuild();
   }
@@ -448,12 +449,6 @@ export class Obstacles implements Drawable {
 
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {
     if (!this.visible || !this.n) return;
-    if (mode === "main" && this.nw) {
-      pass.setPipeline(this.wirePipe);
-      pass.setBindGroup(0, g);
-      pass.setVertexBuffer(0, this.wb!);
-      pass.draw(6, this.nw);
-    }
     pass.setPipeline(mode === "main" ? this.pipe : this.shadowPipe);
     pass.setBindGroup(0, g);
     pass.setVertexBuffer(0, this.vb!);
@@ -462,7 +457,14 @@ export class Obstacles implements Drawable {
   }
 
   drawEmissive(pass: GPURenderPassEncoder, g: GPUBindGroup) {
-    if (!this.visible || !this.nl) return;
+    if (!this.visible) return;
+    if (this.nw) {   // thinner than a pixel: blended over the finished picture (coverage bits made a dot screen from afar)
+      pass.setPipeline(this.wirePipe);
+      pass.setBindGroup(0, g);
+      pass.setVertexBuffer(0, this.wb!);
+      pass.draw(6, this.nw);
+    }
+    if (!this.nl) return;
     pass.setPipeline(this.lightPipe);
     pass.setBindGroup(0, g);
     pass.setVertexBuffer(0, this.lb!);

@@ -2266,8 +2266,7 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 ### 14.2 3D grass (`src/grass.ts`, `src/shaders/grass.wgsl`)
 - Tufts grown on the GPU each frame on world-fixed cells, in three rings out to 90 m; coloured from the photo; none on pavement, runways or
   water (the photo's or the mapped one). They shrink away between 18 and 35 m above ground: from higher they are under a pixel and still cost 4 ms.
-- Moving the camera 5 cm changes the grass band by 7.4 levels a frame against 3.6 without grass, measured before contrast was cut with distance;
-  not measured again since. No shadows cast by the blades.
+- Moving the camera 5 cm changes the grass band by 6.3 levels a frame against 3.6 without grass (7.4 before contrast was cut with distance). No shadows cast by the blades.
 
 ### 14.3 Where pavement can be (`tools/rb/paved.py`, stage "paved")
 - `webtiles.classify` calls any grey ground asphalt, so desert soil, levee banks and forest shade came out as smooth pavement. `paved.png` (5 m)
@@ -2277,7 +2276,10 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 
 ### 14.4 Results (M1, pax)
 - 60 fps at 2-30 m (p95 18.7 ms); a 150 m/s pass at 30 m: nothing late, nothing popping. forest_canopy_60m 56 fps, p95 35 ms, as before.
+- luke_dev 60 fps (p95 18 ms). boulder 60 fps median at field_2m and house_5m (p95 31-33 ms); edge_4m 32 fps: of 25 ms a frame the trees take 13,
+  the grass 2.4. Trees at a dense forest edge are the next frame-rate target.
 - Built for pax, pax_dev, luke_dev, boulder and nyc; `region.py verify` passes on all five. Other regions need `--stages paved,finalize`.
+- Power lines no longer make a dotted screen from afar: wires are blended in the late (emissive) pass, whose alpha now hides what is behind it.
 - Shot sets: `&shots=ground` in pax, boulder, luke_dev, nyc.
 - Not done: a dark bare strip under Boulder's forest edge (edge_4m) is photo shade (13.7); overruns and sidewalks are still smooth close up; street and
   sidewalk edges are soft at 2 m, the photo's 0.3 m showing.
