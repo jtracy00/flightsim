@@ -88,36 +88,43 @@ fn joint(f: f32, seed: f32, wob: f32) -> vec2f {
   return s * wob;
 }
 struct BO { @builtin(position) pos: vec4f, @location(0) x: f32, @location(1) g: f32 };
+// the trunk, forks reaching down and out from it, twigs off the forks (as in the NOAA photo, reference/sky/photos/lightning.jpg)
+const FORKS = 9u;
+fn trunk(f: f32, H: f32) -> vec3f { return vec3f(P.bolt.xy + joint(f, P.bolt2.x, H * 0.38), P.bolt.z - f * H); }
+fn limb(k: u32, f: f32, H: f32, len: f32, drop: f32) -> vec3f {
+  let h = h33(k * 31u + u32(P.bolt2.x) * 7u); let ang = h.z * 6.2832; let L = len * (0.5 + h.y) * H; let sd = P.bolt2.x + f32(k) * 11.0;
+  let w = joint(f, sd, L * 0.42) - joint(0.0, sd, L * 0.42);
+  return vec3f(vec2f(cos(ang), sin(ang)) * f * L * 0.75 + w, -f * L * drop * (0.35 + h.x) + (w.x + w.y) * 0.15);
+}
+fn boltAt(br: u32, f: f32, H: f32) -> vec3f {
+  if (br == 0u) { return trunk(f, H); }
+  let h = h33(br * 53u + u32(P.bolt2.x) * 13u);
+  if (br <= FORKS) { return trunk(0.06 + 0.78 * (f32(br) - h.x) / f32(FORKS), H) + limb(br, f, H, 0.42 * (1.15 - 0.6 * f32(br) / f32(FORKS)), 1.0); }
+  let pa = 1u + (br - FORKS - 1u) % FORKS;      // the fork this twig leaves
+  let q = h33(pa * 53u + u32(P.bolt2.x) * 13u);
+  return trunk(0.06 + 0.78 * (f32(pa) - q.x) / f32(FORKS), H) + limb(pa, 0.15 + 0.75 * h.y, H, 0.42 * (1.15 - 0.6 * f32(pa) / f32(FORKS)), 1.0) + limb(br, f, H, 0.12, 1.2);
+}
 @vertex fn vsBolt(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> BO {
   var o: BO;
   let br = k / SEG; let sg = k % SEG;
   let q = array<vec2f, 6>(vec2f(-1, 0), vec2f(1, 0), vec2f(1, 1), vec2f(-1, 0), vec2f(1, 1), vec2f(-1, 1))[vi];
   let H = P.bolt.z - P.bolt2.y;
-  var a: array<vec3f, 2>;
-  for (var e = 0; e < 2; e++) {
-    let f = (f32(sg) + f32(e)) / f32(SEG);
-    if (br == 0u) {
-      a[e] = vec3f(P.bolt.xy + joint(f, P.bolt2.x, H * 0.38), P.bolt.z - f * H);
-    } else {
-      let h = h33(br * 31u + u32(P.bolt2.x) * 7u);
-      let f0 = 0.10 + 0.6 * h.x; let len = 0.16 + 0.22 * h.y;
-      let ang = h.z * 6.2832;
-      let st = vec3f(P.bolt.xy + joint(f0, P.bolt2.x, H * 0.38), P.bolt.z - f0 * H);
-      a[e] = st + vec3f(vec2f(cos(ang), sin(ang)) * f * len * H * 0.8 + joint(f, P.bolt2.x + f32(br) * 11.0, H * 0.13) - joint(0.0, P.bolt2.x + f32(br) * 11.0, H * 0.13), -f * len * H * 0.75);
-    }
-  }
-  let p = mix(a[0], a[1], q.y);
-  let d = length(p);
-  let sd = normalize(cross(p / d, a[1] - a[0]));
+  let f0 = f32(sg) / f32(SEG); let f1 = f32(sg + 1u) / f32(SEG);
+  let a0 = boltAt(br, f0, H); let a1 = boltAt(br, f1, H);
+  let p = mix(a0, a1, q.y); let d = length(p);
+  let sd = normalize(cross(p / d, a1 - a0));
   let pxM = 2.0 * d * F.tanHalfFovY / F.viewport.y;
-  let wm = max(select(7.0, 4.0, br > 0u), pxM * select(3.2, 1.7, br > 0u));
+  // thick trunk, forks and twigs running out to a hair
+  let rank = select(select(0.30, 0.55, br <= FORKS), 1.0, br == 0u); let taper = select(1.0 - 0.75 * mix(f0, f1, q.y), 1.0, br == 0u);
+  let wm = max(26.0 * rank * taper, pxM * mix(2.2, 6.0, rank * taper));
   o.pos = F.viewProj * vec4f(p + sd * wm * q.x, 1.0);
   o.x = q.x;
-  o.g = P.bolt.w * select(1.0, 0.35, br > 0u) * exp(-d / 30000.0);
+  o.g = P.bolt.w * mix(0.16, 1.0, rank * taper) * exp(-d / 30000.0);
   return o;
 }
 @fragment fn fsBolt(i: BO) -> @location(0) vec4f {
   let x = abs(i.x);
-  let core = exp(-x * x * 60.0) * 6.0 + exp(-x * x * 7.0) * 0.35 * (1.0 - x);
-  return vec4f(vec3f(0.78, 0.84, 1.0) * core * i.g, 0.0);
+  // a white-hot thread in a blue-violet glow
+  let c = exp(-x * x * 70.0) * 6.0 * vec3f(1.0, 0.94, 0.90) + exp(-x * x * 6.0) * 0.22 * (1.0 - x) * vec3f(0.55, 0.68, 1.0);
+  return vec4f(c * i.g, 0.0);
 }

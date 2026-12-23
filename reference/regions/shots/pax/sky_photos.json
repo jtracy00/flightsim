@@ -267,6 +267,56 @@
     1,
     0.5
    ]
+  },
+  "supercell": {
+   "at": [
+    4983,
+    8336,
+    15
+   ],
+   "look": [
+    9952,
+    11205,
+    1769
+   ],
+   "fov": 75,
+   "weather": "storm",
+   "sun": {
+    "az": 15,
+    "el": 14
+   },
+   "photo": "reference/sky/photos/supercell.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.9
+   ]
+  },
+  "storm_belly": {
+   "at": [
+    18876,
+    8274,
+    12
+   ],
+   "look": [
+    15953,
+    13337,
+    1362
+   ],
+   "fov": 70,
+   "weather": "storm",
+   "sun": {
+    "az": 250,
+    "el": 12
+   },
+   "photo": "reference/sky/photos/storm_belly.jpg",
+   "box": [
+    0,
+    0,
+    1,
+    0.75
+   ]
   }
  }
 }

@@ -27,7 +27,7 @@ export const WEATHER: Record<string, Weather> = {
   broken: { ...FAIR, base: 900, top: 2300, cover: 0.80, sheet: 0.7, cirrus: 0.1 },
   overcast: { ...FAIR, base: 750, top: 1700, cover: 1.25, sheet: 1, dens: 0.8, cirrus: 0, haze: 1.2 },
   rain: { ...FAIR, base: 550, top: 3400, cover: 1.35, sheet: 1, dens: 0.9, cirrus: 0, rain: 0.6, wet: 1, haze: 1.4, wind: [9, 5] },
-  storm: { ...FAIR, base: 950, top: 11500, cover: 0.42, dens: 1.7, storm: 1, alto: 0.35, cirrus: 0.2, rain: 1, wet: 0.8, haze: 1.3, wind: [9, 6] },
+  storm: { ...FAIR, base: 950, top: 11500, cover: 0.2, dens: 1.7, storm: 1, alto: 0.35, cirrus: 0.2, rain: 1, wet: 0.8, haze: 1.3, wind: [9, 6] },
   snow: { ...FAIR, base: 450, top: 2600, cover: 1.4, sheet: 1, dens: 0.55, cirrus: 0, snow: 0.7, haze: 1.1, wind: [4, 2] },
   fog: { ...FAIR, cover: 0.0, cirrus: 0.5, fog: 0.0042, fogH: 40, haze: 1.2, wind: [1.5, 1] },
 };

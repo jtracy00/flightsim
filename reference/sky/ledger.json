@@ -68,5 +68,26 @@
   "title": "Fulll Moon at KSC",
   "source": "https://images.nasa.gov/details/KSC-20220612-PH-JBS01_0034",
   "licence": "NASA image, public domain"
+ },
+ {
+  "file": "photos/supercell.jpg",
+  "id": "Nssl0225",
+  "title": "Nssl0225_-_Flickr_-_NOAA_Photo_Library.jpg",
+  "source": "https://commons.wikimedia.org/wiki/File:Nssl0225_-_Flickr_-_NOAA_Photo_Library.jpg",
+  "licence": "NOAA Photo Library, public domain"
+ },
+ {
+  "file": "photos/storm_belly.jpg",
+  "id": "Nssl0331",
+  "title": "Nssl0331_-_Flickr_-_NOAA_Photo_Library.jpg",
+  "source": "https://commons.wikimedia.org/wiki/File:Nssl0331_-_Flickr_-_NOAA_Photo_Library.jpg",
+  "licence": "NOAA Photo Library, public domain"
+ },
+ {
+  "file": "photos/lightning.jpg",
+  "id": "Lightning_NOAA",
+  "title": "Lightning NOAA.jpg",
+  "source": "https://commons.wikimedia.org/wiki/File:Lightning_NOAA.jpg",
+  "licence": "NOAA, public domain"
  }
 ]

@@ -5,7 +5,7 @@ import { shader } from "./gpu";
 import wgsl from "./shaders/precip.wgsl?raw";
 import { Flash, Weather, meanSun } from "./weather";
 
-const BOX = 9, BRANCHES = 7, SEG = 40;
+const BOX = 9, BRANCHES = 37, SEG = 40;
 
 export class Precip {
   /** drops drawn in a downpour (a stronger GPU can take more) */

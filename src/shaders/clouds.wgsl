@@ -20,7 +20,7 @@ struct Prev { vp: mat4x4f, cam: vec3f, frame: f32, keep: f32 };            // la
 @group(0) @binding(13) var<uniform> Q: Prev;
 @group(0) @binding(14) var histC: texture_2d<f32>;
 @group(0) @binding(15) var histD: texture_2d<f32>;
-@group(0) @binding(16) var mapT: texture_2d<f32>;      // where clouds stand: cover, column top, rain, anvil
+@group(0) @binding(16) var mapT: texture_2d<f32>;      // where clouds stand: column top, slope factor, rain
 @group(0) @binding(17) var shadeT: texture_2d<f32>;    // sunlight on the base plane
 @group(0) @binding(18) var skyLUT: texture_2d<f32>;
 
@@ -102,6 +102,61 @@ fn mounds(xy: vec2f, L: f32, seed: i32) -> f32 {
   } }
   return b;
 }
+// A thunderstorm in metres to its wall (> 0 inside). A height map cannot hold a wall that stands upright or leans out, so
+// each storm is built of columns with round tops: the main one, a flanking line of younger and lower ones on its
+// upwind side, the smooth bell the low air is drawn up through, and the anvil. Its shape does not hang on the weather, so it is
+// worked out once into a volume. x: distance, y: 1 where the bell is the wall, z: distance to the anvil's lens, w: half its thickness here
+fn column(l: vec2f, y: f32, R: f32, H: f32) -> f32 { return R - length(vec3f(l, max(y - (H - R), 0.0))); }
+const SD = 10550.0;             // a storm's height, m
+const SLOW = -500.0;            // the volume's lowest and highest level over the base
+const SHIGH = 11500.0;
+fn stormAt(q: vec3f, y: f32) -> vec4f {
+  let D = SD; let S = PER / f32(CELLS);
+  let wd = vec2f(0.832, 0.555); let fl = normalize(-wd + 0.75 * vec2f(wd.y, -wd.x));
+  let c0 = vec2i(floor(q.xy / S - 0.5));
+  var o = vec4f(-3.0e4, 0.0, -3.0e4, 0.0); var bu = vec2f(9.0, 0.0); var rings = 0.0;
+  for (var n = 0; n < 4; n++) {
+    let k = c0 + vec2i(n & 1, n >> 1); let m = ((k % CELLS) + CELLS) % CELLS;
+    let c = stormCell(m); let r = c.z;
+    var l = q.xy - c.xy - vec2f(k - m) * S;
+    let away = length(l) - 2.0 * r;
+    // the anvil: a lens under the tropopause, blown downwind, its rim lobed and drawn into fibres
+    let a = l - wd * r * 1.1;
+    let rim = (nz(vec3f(q.xy / 24576.0, 0.21), 24576.0).g - 0.5) * 0.7 + (nz(vec3f(q.xy / 7022.0, 0.43), 7022.0).g - 0.5) * 0.35;
+    let af = 1.0 - length(vec2f(dot(a, wd) / 2.5, dot(a, vec2f(-wd.y, wd.x)) / 1.75)) / r - rim;
+    let hw = 0.13 * D * sqrt(max(af, 0.0)); let mid = 0.89 * D;
+    let v0 = abs(y - mid) - hw; o.w = max(o.w, hw);
+    o.z = max(o.z, select(-length(vec2f(af * r * 1.5, max(abs(y - mid), 0.0))), -v0, af > 0.0));
+    if (away > 1200.0) { o.x = max(o.x, -away); continue; }
+    // walls bulge and lean by height
+    if (bu.x > 8.0) {
+      bu = nz(q / 12288.0 + 0.17, 12288.0).gb - vec2f(0.5, 0.45);
+      if (y < 3500.0) { rings = (nz(vec3f(q.xy / 16384.0, (y + dot(l, wd.yx) * 0.10) / 1500.0), 1500.0).g - 0.5) * 700.0 * smoothstep(3500.0, 1800.0, y); }
+    }
+    l += bu * 0.75 * r * smoothstep(0.0, 2500.0, y);
+    l -= wd * 0.10 * y;
+    let hv = hash3(vec3i(m, 9), CELLS);
+    var t = column(l, y, r * (0.60 + 0.35 * smoothstep(0.55 * D, 0.95 * D, y)), D * 0.98);
+    t = smax(t, column(l - fl * r * 0.62, y, r * 0.42, D * (0.60 + 0.12 * hv.x)), 500.0);
+    t = smax(t, column(l - fl * r * 1.05 + wd.yx * r * 0.2 * (hv.y - 0.5), y, r * 0.34, D * (0.38 + 0.10 * hv.y)), 400.0);
+    t = smax(t, column(l - fl * r * 1.42, y, r * 0.26, D * (0.23 + 0.07 * hv.z)), 300.0);
+    let e = 0.78 * exp(-max(y, 0.0) / 1300.0);
+    let bell = (r * (0.52 + e) - length(l) + rings) / sqrt(1.0 + pow(e * r / 1300.0, 2.0));
+    let v = smax(t, bell, 500.0);
+    if (v > o.x) { o.x = v; o.y = smoothstep(-200.0, 300.0, bell - t) * smoothstep(3200.0, 1800.0, y); }
+  }
+  return o;
+}
+@group(0) @binding(20) var stormT: texture_3d<f32>;
+@compute @workgroup_size(4, 4, 4) fn storms(@builtin(global_invocation_id) id: vec3u) {
+  let p = (vec3f(id) + 0.5) / vec3f(textureDimensions(outN)); let y = mix(SLOW, SHIGH, p.z);
+  let v = stormAt(vec3f(p.xy * PER, y), y);
+  textureStore(outN, id, vec4f(v.x / 1000.0, v.y, v.z / 1000.0, v.w / 1000.0));
+}
+fn stormVol(xy: vec2f, y: f32) -> vec4f {
+  let n = f32(textureDimensions(stormT).z); let k = clamp((y - SLOW) / (SHIGH - SLOW), 0.5 / n, 1.0 - 0.5 / n);
+  return textureSampleLevel(stormT, rep, vec3f(xy / PER, k), 0.0) * vec4f(1000.0, 1.0, 1000.0, 1000.0);
+}
 fn smax(a: f32, b: f32, k: f32) -> f32 { let h = max(k - abs(a - b), 0.0) / k; return max(a, b) + h * h * k * 0.25; }
 // height of the cloud's top over its base, m; below 0 beside clouds (a rough distance)
 fn topAt(xy0: vec2f) -> f32 {
@@ -113,7 +168,7 @@ fn topAt(xy0: vec2f) -> f32 {
   var H = -3000.0;
   if (cover > 0.01) {
     let hv = saturate((n3(vec3f(xy / (PER / 3.0), 0.13)).g - 0.5) * 2.4 + 0.55);
-    let Dl = mix(D, 0.28 * D, storm);            // the heaps between storms stay low
+    let Dl = mix(D, 0.12 * D, storm);            // the heaps between storms stay low
     H = min(Dl * mix(0.75, 1.5, hv), 4600.0) * (mounds(xy, PER / 10.0, 3) + u * 1.1 - 0.42);
     H = smax(H, min(Dl * 0.8, 1900.0) * (mounds(xy, PER / 20.0, 7) + u * 1.2 - 0.62), 260.0);
     H = smax(H, min(Dl * 0.5, 700.0) * (mounds(xy, PER / 44.0, 11) + u * 1.2 - 0.80), 120.0);
@@ -133,7 +188,6 @@ fn topAt(xy0: vec2f) -> f32 {
   var H = topAt(xy);
   var g = vec2f(topAt(xy + vec2f(90.0, 0.0)) - H, topAt(xy + vec2f(0.0, 90.0)) - H) / 90.0;
   var rain = F.wx[2].x * sheet * smoothstep(0.30, 0.62, n3(vec3f(xy / (PER / 4.0), 0.55)).g + 0.12) * saturate(H / 400.0);
-  var anvil = 0.0;
   if (storm > 0.0) {
     let S = PER / f32(CELLS); let c0 = vec2i(floor(xy / S));
     let wd = F.wx[4].xy / max(length(F.wx[4].xy), 1e-3);
@@ -142,19 +196,10 @@ fn topAt(xy0: vec2f) -> f32 {
       let k = c0 + vec2i(i, j);
       let m = ((k % CELLS) + CELLS) % CELLS;
       let q = stormCell(m); let ctr = q.xy + vec2f(k - m) * S;
-      let d = length(xy - ctr) / q.z + wob;
-      // the tower, and the wide low deck it draws in
-      let lump = 700.0 * (mounds(xy, PER / 26.0, 23) * 0.7 + 0.1);
-      let T = mix(-2500.0, min(D * 1.02 * (1.25 - 0.95 * d * d), D * 0.95) + lump, storm);
-      let shelf = mix(-2500.0, 2000.0 * (1.0 - d * d * 0.42) + lump * 0.8, storm);
-      let Hs = max(T, shelf);
-      if (Hs > H) { H = Hs; g = select(vec2f(0.0), vec2f(D * 1.9 * d / q.z, 0.0), T > shelf); }
       rain = max(rain, F.wx[2].x * smoothstep(0.75, 0.25, length(xy - ctr + wd * q.z * 0.2) / q.z + wob * 0.6) * storm);
-      let a = xy - ctr - wd * q.z * 1.1; let al = dot(a, wd); let ac = dot(a, vec2f(-wd.y, wd.x));
-      anvil = max(anvil, saturate(1.35 * (1.0 - length(vec2f(al / 2.5, ac / 1.75)) / q.z - wob * 0.35)) * storm);
     } }
   }
-  textureStore(outS, id.xy, vec4f(H / 1000.0, 1.0 / sqrt(1.0 + dot(g, g)), rain, anvil));
+  textureStore(outS, id.xy, vec4f(H / 1000.0, 1.0 / sqrt(1.0 + dot(g, g)), rain, 0.0));
 }
 
 // ---------------------------------------------------------------- density of the low deck; z = height over the ground
@@ -163,6 +208,8 @@ fn topAt(xy0: vec2f) -> f32 {
 // lod 0: all of it (fine: share of the smallest heads), 1: the largest heads, 2: their mean, 3: metres to the hull (> 0 inside)
 var<private> above: f32;      // metres of cloud between a sample and its nearest open sky
 var<private> icy: f32;        // 1 in an anvil: thin, smooth, walked in long steps
+var<private> belly: f32;      // relief of a storm's torn underside, 1 on average
+var<private> under: f32;      // 1 in and near a storm's tower
 var<private> crease: f32;     // 0 on a crown .. 1 deep between heads, set by lod 0
 fn dens(xy: vec2f, z: f32, lod: i32, fine: f32) -> f32 {
   let B = cBase(); let D = cTop() - B; let y = z - B; let h = y / D;
@@ -171,7 +218,7 @@ fn dens(xy: vec2f, z: f32, lod: i32, fine: f32) -> f32 {
   let sheet = F.wx[0].w; let storm = F.wx[1].x;
   // tall clouds bulge and lean: each height looks the flat map up a little elsewhere
   var mp = q.xy;
-  let tall = smoothstep(1500.0, 8000.0, D) * (1.0 - sheet);
+  let tall = smoothstep(1500.0, 8000.0, D) * (1.0 - sheet) * (1.0 - storm);
   if (tall > 0.0) {
     let r = q / vec3f(12288.0, 12288.0, 7000.0);
     mp += (vec2f(nz(r + vec3f(0.0, 0.0, 0.17), 3000.0).g, nz(r.yxz + vec3f(0.5, 0.25, 0.61), 3000.0).g) - 0.5) * tall * 4200.0 * smoothstep(0.0, 0.25, h);
@@ -180,23 +227,35 @@ fn dens(xy: vec2f, z: f32, lod: i32, fine: f32) -> f32 {
   // a sheet hangs lower here and there
   var hang = 0.0;
   if (sheet > 0.0) { hang = (nz(vec3f(q.xy / 5200.0, 0.4), 5200.0).g - 0.42) * 420.0 * sheet; }
-  var sd = min((m.r * 1000.0 - y) * m.g, y - hang);
-  above = max((m.r * 1000.0 - y) * m.g, 0.0) * 1.1;
-  var ice = 0.0;
-  if (m.a > 0.0) {
-    // the anvil: flat on top under the tropopause, thinning outward, hollow below
-    let zt = D * 0.97; let th = D * 0.26 * sqrt(m.a);
-    let sa = min(zt - y, y - (zt - th));
-    ice = smoothstep(-200.0, 500.0, sa - sd) * smoothstep(0.55, 0.75, h);
-    sd = max(sd, sa);
-    above += 0.35 * clamp(zt - y, 0.0, th);
+  var hull = (m.r * 1000.0 - y) * m.g; var bell = 0.0; var sa = -1.0e5; var hw = 0.0; belly = 1.0; under = 0.0;
+  if (storm > 0.0) {
+    let s = stormVol(q.xy, y); let v = s.x - 9000.0 * (1.0 - storm); sa = s.z - 9000.0 * (1.0 - storm); hw = s.w;
+    if (v > hull) { bell = s.y; }
+    under = smoothstep(-2500.0, 300.0, v);
+    hull = max(hull, v);
+    // the underside of a storm hangs low and torn
+    let u = nz(vec3f(q.xy / 7000.0, 0.7), 7000.0); 
+    let u2 = nz(vec3f((q.xy + (u.gb - 0.5) * 1800.0) / 2100.0, 0.3), 2100.0);
+    let tear = (u.g - 0.5) * 1.6 + (u.b - 0.45) * 0.7 + (u2.b - 0.45) * 0.8;
+    hang = -storm * smoothstep(0.0, 1500.0, v) * clamp(170.0 + 330.0 * tear, 0.0, 410.0);
+    // the thinner places between the tatters let light down
+    let u3 = select(0.45, nz(vec3f((q.xy + u2.gb * 900.0) / 900.0, 0.8), 900.0).b, lod == 0);
+    belly = mix(1.0, clamp(0.85 - 2.2 * tear - 1.8 * (u3 - 0.45), 0.15, 2.4), storm * smoothstep(900.0, 0.0, y));
   }
-  let c1 = mix(clamp(D * 0.34, 340.0, 1500.0), 520.0, sheet);
+  var sd = min(hull, y - hang);
+  above = max(hull, 0.0) * 1.1;
+  var ice = 0.0;
+  if (sa > -1500.0) {
+    ice = smoothstep(-200.0, 500.0, sa - sd);
+    above += 0.6 * clamp(0.89 * SD + hw - y, 0.0, 2.0 * hw) * smoothstep(-1500.0, 0.0, sa);
+  }
+  sd = max(sd, sa);
+  let c1 = mix(clamp(D * 0.34, 340.0, 1500.0), 520.0, sheet) * mix(1.0, 0.52, storm);
   if (lod == 3) { return sd + 0.20 * c1; }
   if (sd < -0.20 * c1) { return 0.0; }
   // crowns above, torn wisps below
   let up = smoothstep(0.0, clamp(0.16 * D, 90.0, 420.0), y);
-  let am = mix(0.45, 1.0, up) * mix(1.0, 0.85, sheet) * mix(1.0, 0.16, ice);
+  let am = mix(0.45, 1.0, up) * mix(1.0, 0.85, sheet) * mix(1.0, 0.16, ice) * mix(1.0, 0.62, bell);
   icy = ice;
   let water = mix(mix(0.45, 1.0, saturate(y / 500.0)), 0.20, ice);
   if (lod == 2) { return saturate((sd - 0.03 * c1) / (mix(150.0, 60.0, up) + 500.0 * ice + 0.25 * c1)) * water; }
@@ -220,7 +279,7 @@ fn dens(xy: vec2f, z: f32, lod: i32, fine: f32) -> f32 {
     cut += e3 * 0.60 * c3 + e4 * 0.60 * c4;
     crease = saturate(e1 * 0.45 + e2 * 0.40 + e3 * 0.25) * am;
   } else { cut += 0.42 * 0.60 * c1 * 0.54; crease = e1 * 0.7 * am; }
-  return saturate((sd + 0.17 * c1 - cut * am) / soft) * water;
+  return saturate((sd + mix(0.17, 0.09, storm) * c1 - cut * am) / soft) * water;
 }
 
 fn hg(c: f32, g: f32) -> f32 { let k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (4.0 * PI * k * sqrt(k)); }
@@ -267,6 +326,7 @@ struct Acc { L: vec3f, T: f32, t: f32, w: f32 };
 fn over(front: Acc, back: Acc) -> Acc {
   return Acc(front.L + front.T * back.L, front.T * back.T, front.t + front.T * back.t, front.w + front.T * back.w);
 }
+fn nearer(a: Acc, b: Acc) -> bool { return a.t * b.w < b.t * a.w; }
 // haze between the eye and something t metres off, over light L behind transmittance T
 fn aerial(uv: vec2f, x: Acc) -> Acc {
   if (x.w < 1e-4) { return x; }
@@ -384,7 +444,7 @@ fn trace(id: vec2u, carried: bool) {
   }
   // each frame starts its rays somewhere else along the step; the frames are averaged below
   let dn = fract(52.9829189 * fract(dot(vec2f(id), vec2f(0.06711056, 0.00583715))) + 0.61803399 * Q.frame);
-  let B = cBase(); let top = cTop() + 40.0;
+  let B = cBase() - 420.0 * F.wx[1].x; let top = cTop() + 40.0;
   var t0 = 0.0; var t1 = -1.0;
   if (F.wx[0].z > 0.01 || F.wx[1].x > 0.01) {
     let sb = shell(B, z0, dir.z); let st = shell(top, z0, dir.z);
@@ -404,9 +464,9 @@ fn trace(id: vec2u, carried: bool) {
   let low = normalize(vec3f(S.xy + vec2f(1e-4, 0.0), 0.12 * length(S.xy) + 0.01));
   let glow = skyAt(low) * smoothstep(0.30, 0.02, S.z);
   if (t1 > t0) {
-    let D = cTop() - B;
+    let D = cTop() - cBase();
     let s0 = clamp(D / 40.0, 26.0, 160.0);
-    let stride = mix(4000.0, 1100.0, F.wx[1].x);      // storm walls are steep: the hull distance cannot see them coming
+    let stride = mix(4000.0, 2500.0, F.wx[1].x);      // an anvil's thin edge can be stepped over
     var t = t0; var skip = true; var run = 0.0; var inside = 0.0; var tl = t0; var tau = 0.0;
     t += dn * max(s0, t * 0.007);
     for (var i = 0; i < 120 && t < t1 && A.T > 0.05; i++) {
@@ -431,16 +491,19 @@ fn trace(id: vec2u, carried: bool) {
         t = a1; inside = max(8.0, t * 0.0026) + 90.0 * icy;
         p = F.camPos + dir * t; zz = hgt(t, z0, dir.z); d = dens(p.xy, zz, 0, fine);
       }
-      let cr = crease; let Z = above;
+      let cr = crease; let Z = above; let be = belly; let un = under;
       st = min(st * (1.0 + 1.5 * icy), inside); inside *= 1.6;
       run = 0.0;
       if (A.T > 0.7 || (i & 1) == 0) {      // deeper in, every other sample borrows the last one's light
-      tau = 0.0; var ls = clamp(D / 55.0, 22.0, 60.0); var lp = 0.0;
+      tau = 0.0; var ls = clamp(D / 55.0, 22.0, 60.0) * mix(1.0, 1.5, F.wx[1].x); var lp = 0.0;
       let sz = max(S.z, 0.02);
       for (var k = 0; k < 5; k++) {
-        let q = lp + ls * 0.5; tau += dens(p.xy + S.xy * q, zz + S.z * q, select(2, 1, k < 1 && A.T > 0.6), 0.0) * ls; lp += ls; ls *= 2.15;
+        let q = lp + ls * 0.5; tau += dens(p.xy + S.xy * q, zz + S.z * q, select(2, 1, k < 1 && A.T > 0.6), 0.0) * ls; lp += ls; ls *= mix(2.15, 2.7, F.wx[1].x);
         if (tau * EXT > 14.0) { break; }
       }
+      // the anvil far overhead, past the last of those samples
+      let up = 0.89 * SD - (zz - cBase());
+      if (F.wx[1].x > 0.5 && up > 0.0) { tau += stormVol(p.xy + S.xy * (up / sz) - drift(), 0.89 * SD).w * 0.4 / max(S.z, 0.25) * smoothstep(0.0, 3000.0, up); }
       tau *= EXT * F.wx[1].w;
       }
       let h = saturate((zz - B) / D);
@@ -449,8 +512,9 @@ fn trace(id: vec2u, carried: bool) {
       let E = sunAt(p.z);
       // what soaks through cloud Z metres deep, scattered over and over (two-stream: 1 / (1 + 3/4 (1 - g) tau))
       let soak = 1.0 / (1.0 + 0.0056 * F.wx[1].w * Z);
-      var amb = amb0 * (0.05 + 0.60 * soak) + E * max(S.z, 0.0) / PI * 0.80 * soak * (1.0 - exp(-tau * 0.25)) + E * max(S.z, 0.0) * 0.035 * saturate((zz - B) / 1500.0) + gam * F.wx[3].w * 0.40 * exp(-(zz - B) / 500.0) + glow * 0.10 * exp(-(zz - B) / 900.0);
-      amb *= mix(1.0, 0.30 + 0.70 * saturate((zz - B) / 3500.0), F.wx[1].x);      // under a storm it is dark: kilometres of cloud all round
+      var amb = amb0 * (0.05 + 0.60 * soak) + E * max(S.z, 0.0) / PI * 0.80 * soak * (1.0 - exp(-tau * 0.25)) * mix(1.0, exp(-tau * 0.025), F.wx[1].x) + E * max(S.z, 0.0) * 0.035 * saturate((zz - B) / 1500.0) + gam * F.wx[3].w * 0.40 * exp(-(zz - B) / 500.0) + glow * 0.10 * exp(-(zz - B) / 900.0);
+      amb = mix(amb, mix(1.0, 0.14 * be + 0.86 * saturate((zz - B) / 3500.0), un) * mix(vec3f(dot(amb, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.94, 1.0, 1.06), amb, 0.35), F.wx[1].x);      // under a storm it is dark: kilometres of cloud all round
+      amb += amb0 * 0.17 * be * be * un * exp(-max(zz - cBase(), 0.0) / 700.0);
       // little light finds its way down between the heads
       let deep = mix(1.0, 0.22, smoothstep(0.12, 0.65, cr)); amb *= mix(1.0, deep, 0.75);
       let a = 1.0 - exp(-d * EXT * F.wx[1].w * st);
@@ -471,14 +535,14 @@ fn trace(id: vec2u, carried: bool) {
     let Lh = atmo.skyAmbient.rgb * 0.85;
     A = Acc(mix(A.L, Lh, u), A.T * (1.0 - u), mix(A.t, 60000.0, u), mix(A.w, 1.0, u));
   }
-  // the layers over it, in the order the ray meets them
+  // the layers over it, in the order the ray meets them (a storm's tower stands in front of the layer behind it)
   if (F.wx[1].z > 0.01) {
     let ci = layer(1, dir, z0, far, uv, c);
-    if (z0 > 9800.0) { A = over(ci, A); } else { A = over(A, ci); }
+    if (nearer(ci, A)) { A = over(ci, A); } else { A = over(A, ci); }
   }
   if (F.wx[1].y > 0.01) {
     let ac = layer(0, dir, z0, far, uv, c);
-    if (z0 > 4300.0) { A = over(ac, A); } else { A = over(A, ac); }
+    if (nearer(ac, A)) { A = over(ac, A); } else { A = over(A, ac); }
   }
 
   // ---- the air under the deck: haze out of the sun (its light was counted in the aerial perspective: taken back, which
@@ -496,7 +560,7 @@ fn trace(id: vec2u, carried: bool) {
     let bow = vec3f(exp(-pow((ba - 42.2) / 0.55, 2.0)), exp(-pow((ba - 41.4) / 0.55, 2.0)), exp(-pow((ba - 40.6) / 0.60, 2.0))) * 0.30
             + 0.10 * vec3f(exp(-pow((ba - 50.6) / 0.9, 2.0)), exp(-pow((ba - 51.9) / 0.9, 2.0)), exp(-pow((ba - 53.2) / 1.0, 2.0)))
             + 0.045 * smoothstep(42.5, 39.0, ba);
-    let phR = mix(hg(c, 0.65), 1.0 / (4.0 * PI), 0.5);
+    let phR = min(mix(hg(c, 0.65), 1.0 / (4.0 * PI), 0.5), mix(0.075, 0.045, F.wx[1].x));     // (light passes a whole shaft, not one drop)
     var hT = vec3f(1.0); var sub = vec3f(0.0);
     let sm = F.wx[3].w;                                  // sunlight the whole sky lets through, for the light among the drops
     let ambG = atmo.skyAmbient.rgb;
@@ -534,7 +598,9 @@ fn trace(id: vec2u, carried: bool) {
       let sig = sg + fgd;
       if (sig > 0.0) {
         let a = 1.0 - exp(-sig * ds);
-        let j = E * shd * (select(vec3f(phR), vec3f(phR) + bow * smoothstep(0.45, 0.85, shd), sg > 0.0 && rn > 0.0) + fgd / sig * 0.10) + ambG * mix(0.75, 0.95, fgd / sig) * mix(1.0, mix(0.10, 1.0, shd), F.wx[1].x) + flashAt(vec3f(p, zz + gnd())) * 0.25;
+        // far off a step spans many cloud shadows: their mean, not the one it fell in
+        let shR = mix(shd, sm, smoothstep(1500.0, 7000.0, ds));
+        let j = E * shR * (select(vec3f(phR), vec3f(phR) + bow * smoothstep(0.45, 0.85, shd), sg > 0.0 && rn > 0.0) + fgd / sig * 0.10) + ambG * mix(0.75, 0.95, fgd / sig) * mix(1.0, mix(0.10, 0.30, shR), F.wx[1].x) + flashAt(vec3f(p, zz + gnd())) * 0.05;
         G.L += G.T * a * j;
         G.t += G.T * a * t; G.w += G.T * a;
         G.T *= 1.0 - a;
@@ -542,7 +608,7 @@ fn trace(id: vec2u, carried: bool) {
     }
     G = aerial(uv, G);
     // (what the shade takes is near grey by day: light scattered many times fills it with sky)
-    let sg3 = mix(sub, vec3f(dot(sub, vec3f(0.3, 0.6, 0.1))), smoothstep(0.1, 0.35, S.z) * 0.85) * mix(0.8, 0.55, smoothstep(0.1, 0.35, S.z));
+    let sg3 = mix(sub, vec3f(dot(sub, vec3f(0.3, 0.6, 0.1))), smoothstep(0.1, 0.35, S.z) * 0.85 * (1.0 - 0.6 * F.wx[1].x)) * mix(0.8, 0.55, smoothstep(0.1, 0.35, S.z));
     G.L -= sg3 * G.T * mix(1.0, 1.7, F.wx[1].x);        // seen through all the rain in front
   }
   let front = z0 < B + 60.0;
