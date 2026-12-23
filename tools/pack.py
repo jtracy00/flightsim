@@ -97,6 +97,36 @@ def unit(d: Path, folder: str, L: int, I: int, J: int, keys: set) -> np.ndarray:
     return _fill(a, have)
 
 
+M = 48                                  # what the water's wide mean sees past a unit's edge (px)
+_K: dict = {}
+
+
+def surround(d: Path, L: int, I: int, J: int, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The unit x with M px of its neighbours all round, and where there is a photo. Smoothed on its own, each unit's
+    water ended in its own mean: steps of 7-13 levels along the unit borders, large faint squares on the bay."""
+    if d not in _K:
+        _K[d] = {int(q): set(ks) for q, ks in json.loads((d / "manifest.json").read_text())["layers"]["colour"]["tiles"].items()}
+    ks, n = _K[d].get(L, set()), U + 2 * M
+    a, have = np.zeros((n, n, 4), np.uint8), np.zeros((n, n), bool)
+    for tj in range(-1, 5):
+        for ti in range(-1, 5):
+            k = f"{4 * I + ti}_{4 * J + 3 - tj}"
+            if (0 <= tj < 4 and 0 <= ti < 4) or k not in ks:
+                continue
+            t = np.asarray(Image.open(d / "c" / str(L) / f"{k}.avif").convert("RGBA"))[1:257, 1:257]
+            r0, c0 = tj * 256 + A + M, ti * 256 + A + M
+            rs, cs, re_, ce = max(0, -r0), max(0, -c0), min(256, n - r0), min(256, n - c0)
+            a[r0 + rs:r0 + re_, c0 + cs:c0 + ce] = t[rs:re_, cs:ce]
+            have[r0 + rs:r0 + re_, c0 + cs:c0 + ce] = True
+    a[M + A:-M - A, M + A:-M - A] = x[A:-A, A:-A]
+    have[M + A:-M - A, M + A:-M - A] = True
+    ap = np.zeros((n, n), bool)
+    ap[M:-M, M:-M] = True
+    ap &= ~have
+    a[ap] = np.pad(x, ((M, M), (M, M), (0, 0)))[ap]              # the edge of the photo: the unit's own apron
+    return a, have | ap
+
+
 def smooth_hidden(a: np.ndarray, w: np.ndarray, sigma: float) -> np.ndarray:
     """replace the colour by a wide mean where w (0..1) says nothing shows it"""
     from scipy import ndimage
@@ -258,16 +288,18 @@ def job_colour(a) -> tuple[str, bytes]:
     roof = roof_weight(d, root, L, I, J) if L >= 11 else None
     ow = open_water(d, -root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024, U) if L >= 9 else None
     if x[..., 3].max() > 0 or ow is not None and ow.max() > 0:
-        al = x[..., 3].astype(np.float32)
-        t = water_types(d, (-root / 2 + I * S, -root / 2 + (J + 1) * S, S / 1024), U) if L >= 9 else None
+        y, have = surround(d, L, I, J, x)
+        p, n = S / 1024, U + 2 * M
+        at = (-root / 2 + I * S - M * p, -root / 2 + (J + 1) * S + M * p)
+        ow = open_water(d, *at, p, n) if L >= 9 else None
+        al = y[..., 3].astype(np.float32)
+        t = water_types(d, (*at, p), n) if L >= 9 else None
         if t is not None:
             al[t == 7] = 0                                 # dark pavement and shade the photo took for water
         if roof is not None:
-            al *= 1 - roof
+            al[M:-M, M:-M] *= 1 - roof
         if ow is not None:
             al = np.maximum(al, ow * 255)                  # glint speckles the photo's own water mask: solid there
-        x = x.copy()
-        x[..., 3] = al.astype(np.uint8)
         # the runtime shades water itself and takes only a tint from the photo: no bits for waves and glint there. The
         # shore band keeps the photo
         w = np.clip((al / 255 - 0.5) * 4, 0, 1)
@@ -275,7 +307,8 @@ def job_colour(a) -> tuple[str, bytes]:
             w *= (t > 0) & (t < 7)
         if ow is not None:
             w = np.maximum(w, ow)
-        x = smooth_hidden(x, w, 12)
+        y[..., 3] = al.astype(np.uint8)
+        x = smooth_hidden(y, w * have, 12)[M:-M, M:-M].copy()
     if L >= 12:
         w = canopy_weight(d, I, J, U) if L == 13 else None
         cw = crown_weight(d, root, L, I, J) if L == 13 else None
