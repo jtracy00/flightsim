@@ -147,18 +147,31 @@ function footprints(i: number, j: number): Promise<Foot[]> {
 }
 
 /** TIGER roads of a level-9 tile (r/, tools/rb roads stage): segments (ax, ay, bx, by, half width) on a 16 m grid */
-interface Roads { seg: number[]; grid: Map<number, number[]> }
+/** fitted: segments below this index are fitted city streets (their width is measured, not nominal) */
+interface Roads { seg: number[]; grid: Map<number, number[]>; fitted: number }
 const roadCache = new Map<string, Promise<Roads>>();
 function roads(i: number, j: number): Promise<Roads> {
   const k = `${i}_${j}`;
   if (!roadCache.has(k)) {
     if (roadCache.size > 64) roadCache.delete(roadCache.keys().next().value!);
     roadCache.set(k, files.then((f) => f.json(`r/${k}.json`)).catch(() => null).then((d) => d ?? { r: [] }).then((d) => {
-      const out: Roads = { seg: [], grid: new Map() };
-      for (const rr of d.r as number[][]) {
+      const out: Roads = { seg: [], grid: new Map(), fitted: Infinity };
+      // city blocks fitted between the building lines (tools/rb/streets.py) come first; TIGER's own line of the same
+      // street, a few metres off and of a nominal width, is left out where a fitted one covers it
+      const street = (d.s ?? []) as number[][];
+      const nStreet = street.reduce((a, q) => a + Math.max(0, q.length / 2 - 2), 0);
+      const onStreet = (x: number, y: number) => (out.grid.get(Math.floor(x / 16) * 100003 + Math.floor(y / 16)) ?? []).some((id) => {
+        if (id >= out.fitted) return false;
+        const o = id * 5, ex = out.seg[o + 2] - out.seg[o], ey = out.seg[o + 3] - out.seg[o + 1];
+        const t = Math.max(0, Math.min(1, ((x - out.seg[o]) * ex + (y - out.seg[o + 1]) * ey) / Math.max(ex * ex + ey * ey, 1e-6)));
+        return Math.hypot(x - out.seg[o] - ex * t, y - out.seg[o + 1] - ey * t) < out.seg[o + 4] + 3;
+      });
+      let n = 0;
+      for (const rr of [...street.map((q) => [0, 2 * q[0], ...q.slice(2)]), ...(d.r as number[][])]) {
         const hw = rr[1] / 2;
         for (let q = 2; q + 3 < rr.length; q += 2) {
           const id = out.seg.length / 5, ax = rr[q], ay = rr[q + 1], bx = rr[q + 2], by = rr[q + 3];
+          if (n++ >= nStreet) { out.fitted = Math.min(out.fitted, id); if (onStreet((ax + bx) / 2, (ay + by) / 2)) continue; }
           out.seg.push(ax, ay, bx, by, hw);
           const e = hw + 1;
           for (let gi = Math.floor((Math.min(ax, bx) - e) / 16); gi <= Math.floor((Math.max(ax, bx) + e) / 16); gi++)
@@ -187,7 +200,7 @@ function curb(R: Roads, x: number, y: number): [number, number] {
     const px = ax + ex * t, py = ay + ey * t, dx = x - px, dy = y - py, d = Math.hypot(dx, dy);
     if (d >= hw) continue;
     const move = hw + 1.2 - d;
-    if (move > 8 || move >= best) continue;
+    if ((move > 8 && id >= R.fitted) || move >= best) continue;
     // away from the centreline (perpendicular; a trunk right on it goes to the left side)
     let nx = dx, ny = dy;
     if (d < 1e-3) { const L = Math.sqrt(L2); nx = -ey / L; ny = ex / L; } else { nx /= d; ny /= d; }

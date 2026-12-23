@@ -479,16 +479,17 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     let has = step(0.004, max(ph.r, max(ph.g, ph.b)));     // a missing colour tile leaves the layer black
     var pc = pow(max(ph.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
     // At 1.25 m a tree's shadow or an overhanging branch smears over a third of a small roof. The photo may vary round
-    // the roof's measured median (the vertex colour), less on pitched roofs than on flat ones (which do have patches and
-    // plant); far darker or greener texels are not the roof, and take the median.
+    // the roof's measured median (the vertex colour); far darker or greener texels are not the roof, and take the median.
     let flatR = fract(t4) * 4.0 > 2.99;
     let lw = vec3f(0.299, 0.587, 0.114);
     let l0 = max(dot(vc.rgb, lw), 0.02);
     let rl = dot(pc, lw) / l0;
     let green = (pc.g - max(pc.r, pc.b)) - max(vc.g - max(vc.r, vc.b), 0.0);
-    let own = smoothstep(select(0.62, 0.35, flatR), select(0.85, 0.6, flatR), rl) * (1.0 - smoothstep(0.01, 0.05, green));
+    // A flat city roof carries its neighbours' shadows, leaning walls and treetops at any brightness: there the photo only
+    // gives a soft +-12 % of brightness, never a hue (green, brown and navy blotches on Manhattan's roofs)
+    let own = select(smoothstep(0.62, 0.85, rl) * (1.0 - smoothstep(0.01, 0.05, green)), 0.0, flatR);
     // brightness is only clamped, never faded back to the median: that would draw a contour round every shadow
-    let kl = clamp(rl, select(0.96, 0.8, flatR), select(1.15, 1.6, flatR));
+    let kl = select(clamp(rl, 0.96, 1.15), 1.0 + 0.12 * (rl - 1.0) / (abs(rl - 1.0) + 0.3), flatR);
     pc = mix(vc.rgb, pc / max(rl, 0.02), own) * kl;
     vc = vec4f(mix(vc.rgb, pc, has), vc.a);
   }
@@ -571,6 +572,11 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
       lit += env * Fg * gw;
     }
   }
+  // A roof in a neighbour's shadow is not lit by blue sky alone: sunlit facades round it send warm light back (as for the
+  // walls above). Without it every shaded roof in Manhattan was navy.
+  let am = ambientFor(n);
+  let up = saturate(n.z) * step(2.5, typW);
+  lit += s.col * (dot(am, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) - am) * 0.6 * up;
   return vec4f(lit + bounce, 1.0);
 }
 

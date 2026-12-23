@@ -5,7 +5,8 @@ cars found in the photo (and taken out of its finest levels), structured by the 
       "paint":  [[style, width_m, u0, x0, y0, x1, y1, ...], ...]   painted lines, world metres. style: bit 0 yellow,
                 bits 1-2 pattern (0 solid, 1 dashed 3 m on / 9 m off, 2 dotted), bit 3 double. u0: distance along
                 the line at its first point, phased so drawn dashes fall on the photo's dashes.
-      "cars":   [[x, y, heading_deg, length_m, width_m, r, g, b], ...]   parked cars (colour 0..255 sRGB)
+      "cars":   [[x, y, heading_deg, length_m, width_m, r, g, b], ...]   parked cars (colour 0..255 sRGB; rb/vehicles.py)
+      "boats":  the same, heading 0-360 to the bow (rb/boats.py)
       "stats":  per tile counts and the fit residuals
     manifest layer "features"
 
@@ -60,8 +61,8 @@ def _book(slug: str) -> dict:
     return _BOOK[slug]
 
 
-def _orig_of(slug: str, L: int, p: Path):
-    """The kept original of a colour tile this stage edited, if the tile still holds that edit."""
+def _orig_of(slug: str, L, p: Path):
+    """The kept original of a colour (L) or mask ("m" + L) tile this stage edited, if the tile still holds that edit."""
     import hashlib
     from .spec import fspaths as _fsp
     key = f"{L}/{p.stem}"
@@ -103,6 +104,8 @@ class Mosaic:
                     o = _orig_of(slug, L, p)
                     if o is not None:
                         src = o                           # this stage edited the tile: read the photo as baked
+                else:
+                    src = _orig_of(slug, f"m{L}", p) or p
                 t = np.asarray(Image.open(src).convert(mode))[1:-1, 1:-1]
                 if t.ndim == 2:
                     t = t[..., None]
@@ -607,248 +610,93 @@ def stalls(slug: str, cm: Mosaic, mm: Mosaic, road_corr: np.ndarray, x0: float, 
 
 
 # ---------------------------------------------------------------- parked cars (WORKPLAN 6.5, 6.1)
-CAR_MIN_LEN, CAR_MAX_LEN = 3.2, 14.8
 
 
-def cars(slug: str, cm: Mosaic, mm: Mosaic, roof: np.ndarray, bays: list, x0: float, y0: float, x1: float, y1: float, stats: dict):
-    """Vehicles on pavement: compact objects brighter, darker or more colourful than the asphalt around them, of
-    car to bus size and shape. Returns (records for cars centred in the tile, mask of every vehicle and its shadow
-    over the mosaic, the smooth pavement to fill it with)."""
-    from scipy import ndimage as ndi
-    rgb = cm.a.astype(np.float32)
-    L_ = lum(rgb)
-    pave = np.where(roof, 0.0, mm.onto(cm, (0, 1)))
-    # asphalt or concrete (driveways), grown 2 m: a car hides the pavement under it, so the mask is patchy there
-    paved = ndi.binary_dilation(pave > 0.45, iterations=6) & ~roof
-    if not paved.any():
-        return [], None, None
-    # brighter (wth, 3.4 m) or darker (bth: dark cars, shadows) than the pavement around, or more colourful (sat_x);
-    # in 60 m blocks, and only those with pavement (most of a rural tile has none)
-    wth, bth, sat_x = (np.zeros(L_.shape, np.float32) for _ in range(3))
-    B, G = 192, 12                                         # margin: past the filters' reach
-    H, W = L_.shape
-    for r0 in range(0, H, B):
-        for c0 in range(0, W, B):
-            if not paved[max(0, r0 - 4):r0 + B + 4, max(0, c0 - 4):c0 + B + 4].any():
-                continue
-            ra, ca_ = max(0, r0 - G), max(0, c0 - G)
-            w_ = (slice(ra, min(H, r0 + B + G)), slice(ca_, min(W, c0 + B + G)))
-            i_ = (slice(r0 - ra, min(H, r0 + B) - ra), slice(c0 - ca_, min(W, c0 + B) - ca_))
-            o_ = (slice(r0, min(H, r0 + B)), slice(c0, min(W, c0 + B)))
-            l_, q_ = L_[w_], rgb[w_]
-            wth[o_] = (l_ - ndi.grey_opening(l_, size=(11, 11)))[i_]
-            bth[o_] = (ndi.grey_closing(l_, size=(11, 11)) - l_)[i_]
-            sat = q_.max(-1) - q_.min(-1)
-            sat_x[o_] = (sat - np.asarray(Image.fromarray(sat.astype(np.uint8)).filter(ImageFilter.MedianFilter(9)), np.float32))[i_]
-    # brightness above the pavement's own level (a top-hat alone misses clusters of vehicles wider than it)
-    pave_w = (paved & ~ndi.binary_dilation((wth > 28) | (bth > 24) | (sat_x > 28), iterations=3)).astype(np.float32)
-    bg = wide_blur(L_ * pave_w, 15) / np.maximum(wide_blur(pave_w, 15), 1e-3)
-    body = paved & ((wth > 28) | (L_ - bg > 34) | (sat_x > 28))
-    body = ndi.binary_opening(ndi.binary_closing(body, iterations=1), iterations=1)
-    dark = paved & (bth > 24)
-    out = []
-    keep = np.zeros(body.shape, bool)
-    a_px = cm.px * cm.px
-
-    def shape(m, sl):
-        r_, c_ = np.nonzero(m)
-        P = np.stack([(c_ + sl[1].start + 0.5) * cm.px, -(r_ + sl[0].start + 0.5) * cm.px], 1)
-        mu = P.mean(0)
-        ev, evec = np.linalg.eigh(np.cov((P - mu).T) + np.eye(2) * 1e-6)
-        d = evec[:, 1]
-        pr = (P - mu) @ d
-        pq = (P - mu) @ np.array([-d[1], d[0]])
-        ln = pr.max() - pr.min() + cm.px
-        wd = pq.max() - pq.min() + cm.px
-        return mu, d, ln, wd, m.sum() * a_px / max(ln * wd, 1e-6)
-
-    def ok(ln, wd, fill):
-        return CAR_MIN_LEN - 0.4 <= ln <= CAR_MAX_LEN and 1.2 <= wd <= 3.8 and ln / wd >= 1.5 and fill > 0.55
-
-    pv = pave > 0.45
-    place = car_places(slug, cm, roof, bays)
-
-    def stands(mu, d, ln, wd, col) -> bool:
-        """Is this a thing standing on pavement, not a piece of it? A driveway's apron or a length of sidewalk is as
-        bright and as big as a van (pax's suburbs filled with buses, their lawns painted grey). A vehicle ends on all
-        four sides, does not lie between lawns, and a long one is far from the ground's own brightness."""
-        nr = np.array([-d[1], d[0]])
-        t = np.linspace(-0.4, 0.4, 7)
-        o = np.array([0.45, 0.8, 1.15])
-        st = []
-        for u, v, hu, hv in ((nr, d, wd / 2, ln), (-nr, d, wd / 2, ln), (d, nr, ln / 2, wd), (-d, nr, ln / 2, wd)):
-            q = (mu + u * (hu + o)[:, None, None] + v * (t * hv)[None, :, None]).reshape(-1, 2)
-            c_ = np.clip((q[:, 0] / cm.px).astype(int), 0, rgb.shape[1] - 1)
-            r_ = np.clip((-q[:, 1] / cm.px).astype(int), 0, rgb.shape[0] - 1)
-            st.append(rgb[r_, c_])
-        gr = [float((2 * q[:, 1] - q[:, 0] - q[:, 2] > 0.08 * q.sum(1) + 2).mean()) for q in st]
-        df = [float(np.abs(np.median(q, 0) - col).max()) for q in st]
-        lc = float(lum(np.asarray(col, np.float32)[None])[0])
-        lq = [float(np.median(lum(q))) for q in st]
-        con = min(abs(lc - v) for v in lq[:2])              # against the ground along both flanks
-        if min(df) < 14:                                    # the same stuff goes on past it
-            return False
-        # the colour of bare earth: Arizona's yards were full of sand-coloured buses and cars (strips of dirt and
-        # walk). A beige car lost this way stays in the photo.
-        if col[0] >= col[1] - 1 and col[1] >= col[2] and 12 <= col[0] - col[2] <= 60:
-            return False
-        if ln > 6.5:
-            return max(gr[:2]) < 0.35 and con > 38
-        if max(gr[:2]) > 0.5:                               # a lawn along one flank: a strip of walk, unless it stands out
-            return min(gr[:2]) < 0.3 and wd > 1.6 and con > 45
-        return True
-
-    def add(mu, d, ln, wd, col, m, sl):
-        # pavement around it (a sidewalk strip or a roof edge has grass or roof around)
-        ring = ndi.binary_dilation(m, iterations=4) & ~ndi.binary_dilation(m, iterations=1)
-        if ring.any() and pv[sl][ring].mean() < 0.5:
-            return
-        if place is not None and not place[int(-mu[1] / cm.px) // 8, int(mu[0] / cm.px) // 8]:
-            return
-        keep[sl] |= m
-        wx, wy = cm.ox + mu[0], cm.oy + mu[1]
-        if not (x0 <= wx < x1 and y0 <= wy < y1):
-            return
-        hd = (math.degrees(math.atan2(d[0], d[1])) + 360) % 180
-        out.append([round(wx, 2), round(wy, 2), round(hd, 1), round(float(np.clip(ln, 3.6, CAR_MAX_LEN)), 2),
-                    round(float(np.clip(wd, 1.6, 2.6)), 2), *[int(v) for v in np.clip(col, 0, 255)]])
-
-    lab, n = ndi.label(body)
-    for k, sl in enumerate(ndi.find_objects(lab)):
-        m0 = lab[sl] == k + 1
-        area = m0.sum() * a_px
-        if area < 2.5:
-            continue
-        pieces = [(m0, sl)]
-        mu, d, ln, wd, fill = shape(m0, sl)
-        if not ok(ln, wd, fill) and area > 6.0:
-            # touching vehicles: erode until they come apart, then grow each piece back inside the blob
-            for it in (1, 2, 3, 4):
-                er = ndi.binary_erosion(m0, iterations=it)
-                l2, n2 = ndi.label(er)
-                if n2 >= 2:
-                    # each in its own window (a car park is one blob of hundreds of pieces)
-                    pieces = []
-                    g = it + 6
-                    for q, s2 in enumerate(ndi.find_objects(l2)):
-                        a0, b0 = max(0, s2[0].start - g), max(0, s2[1].start - g)
-                        w2 = (slice(a0, min(m0.shape[0], s2[0].stop + g)), slice(b0, min(m0.shape[1], s2[1].stop + g)))
-                        pieces.append((ndi.binary_dilation(l2[w2] == q + 1, iterations=it) & m0[w2],
-                                       (slice(sl[0].start + a0, sl[0].start + w2[0].stop), slice(sl[1].start + b0, sl[1].start + w2[1].stop))))
-                    break
-        for m, sl in pieces:
-            if m.sum() * a_px < 2.5:
-                continue
-            mu, d, ln, wd, fill = shape(m, sl)
-            col = np.median(rgb[sl][m], 0)
-            if not stands(mu, d, ln, wd, col):
-                continue
-            if ok(ln, wd, fill):
-                add(mu, d, ln, wd, col, m, sl)
-                continue
-            # vehicles parked side by side with no gap the photo resolves: k abreast across the blob
-            kk = int(round(wd / 3.0))
-            if CAR_MIN_LEN <= ln <= CAR_MAX_LEN and fill > 0.55 and 2 <= kk <= 4:
-                nrm = np.array([-d[1], d[0]])
-                for q in range(kk):
-                    off = (q - (kk - 1) / 2) * wd / kk
-                    add(mu + nrm * off, d, ln, wd / kk - 0.3, col, m if q == 0 else np.zeros_like(m), sl)
-    # dark cars: car-shaped, solidly dark blobs not next to a bright body (those darks are its shadow)
-    near_body = ndi.binary_dilation(keep, iterations=4)
-    dk = ndi.binary_opening(dark & ~near_body, iterations=1)
-    lab, n = ndi.label(dk)
-    for k, sl in enumerate(ndi.find_objects(lab)):
-        m = lab[sl] == k + 1
-        if not (3.5 <= m.sum() * a_px <= 13.0):
-            continue
-        mu, d, ln, wd, fill = shape(m, sl)
-        if not (3.6 <= ln <= 6.0 and 1.5 <= wd <= 2.6 and fill > 0.7):
-            continue
-        if stands(mu, d, ln, wd, np.median(rgb[sl][m], 0)):
-            add(mu, d, ln - 0.3, wd - 0.2, np.percentile(rgb[sl][m], 30, axis=0), m, sl)
-    # the vehicles' shadows go with them
-    keep |= dark & ndi.binary_dilation(keep, iterations=5)
-    keep = ndi.binary_dilation(keep, iterations=2)
-    if not keep.any():
-        stats["cars"] = stats.get("cars", 0)
-        return out, None, None
-    # smooth pavement under the cars: the pavement's own colour around them, every vehicle candidate (found or
-    # not) and its shadow left out, at 5 m; 12 m where a big removed area leaves nothing nearby
-    w = (pave_w > 0) & ~ndi.binary_dilation(body | dark, iterations=2)
-    w = w.astype(np.float32)
-    fillc = np.zeros_like(rgb)
-    d1, d2 = wide_blur(w, 16), wide_blur(w, 40)
-    for c in range(3):
-        f1 = wide_blur(rgb[..., c] * w, 16) / np.maximum(d1, 1e-4)
-        f2 = wide_blur(rgb[..., c] * w, 40) / np.maximum(d2, 1e-4)
-        t = np.clip(d1 / 0.15, 0, 1)
-        fillc[..., c] = f1 * t + f2 * (1 - t)
-    fillc = np.where((np.maximum(d1, d2) < 1e-3)[..., None], rgb, fillc)
-    stats["cars"] = stats.get("cars", 0) + len(out)
-    return out, keep, fillc
+def _half(a: np.ndarray) -> np.ndarray:
+    return (a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2]) / 4
 
 
-def inpaint(slug: str, cm: Mosaic, keep: np.ndarray, fillc: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> int:
-    """Take the vehicles out of the photo's two finest levels (13, 12) inside the tile, so the 3D cars aren't drawn
-    over their own smears; coarser levels keep them (the 3D cars fade out before those are used). The tiles as
-    baked are kept once in cache/<r>/c_orig (detection always reads those), so the stage can re-run."""
+def repaint(slug: str, cm: Mosaic, keep, fillc, street, x0: float, y0: float, x1: float, y1: float, wet=None) -> int:
+    """Edit the photo inside the tile. keep / fillc: vehicles (and shrubs) taken out of the two finest levels (13, 12), so
+    the 3D ones aren't drawn over their own smears; coarser levels keep them (the 3D ones fade out before those are used).
+    street (rb/streets.py draw: zone, colour, roadway): redrawn city streets, in every level down to 10 and in the
+    material mask. The tiles as baked are kept once in cache/<r>/c_orig (detection always reads those), so the stage can
+    re-run. Each level is the level-13 edit averaged down over the original, aprons included."""
     import hashlib
     import region as reg
     from webtiles import save_colour
     from .spec import fspaths as _fsp
-    orig = _fsp.CACHE / slug / "c_orig"
-    book = _book(slug)
-    wdir = reg.region_dir(slug)
-    a = cm.a.copy()
-    k3 = keep[..., None]
-    a = np.where(k3, np.clip(fillc + 0.5, 0, 255).astype(np.uint8), a)
-    n = 0
-    edited_now: set = set()
-    root = reg.load(slug)["root"]
-    for k, (r0, c0, path) in cm.keys.items():
-        i, j = (int(v) for v in k.split("_"))
-        S = root / 2 ** LC
-        tx, ty = -root / 2 + i * S, -root / 2 + j * S
-        if not (x0 <= tx + S / 2 < x1 and y0 <= ty + S / 2 < y1):
-            continue
-        if not keep[r0:r0 + 256, c0:c0 + 256].any():
-            continue
-        if r0 < 1 or c0 < 1 or r0 + 257 > a.shape[0] or c0 + 257 > a.shape[1]:
-            continue
-        o13 = orig / str(LC) / Path(str(path)).name
-        if _orig_of(slug, LC, Path(str(path))) is None:   # unedited (or rebaked): this is the original
-            o13.parent.mkdir(parents=True, exist_ok=True)
-            o13.write_bytes(Path(str(path)).read_bytes())
-        src = np.asarray(Image.open(o13).convert("RGBA"))
-        t = src.copy()
-        t[..., :3] = a[r0 - 1:r0 + 257, c0 - 1:c0 + 257]
-        p = save_colour(Path(str(path)).with_suffix(""), t)
-        book[f"{LC}/{k}"] = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-        n += 1
-        # level 12: the parent tile, rebuilt from the edited level 13 where its quarter was edited
-        pi, pj = i // 2, j // 2
-        pk = f"{pi}_{pj}"
-        pp = reg.colour_tile(wdir, 12, pk)
-        if pp.exists():
-            orig_p = orig / "12" / f"{pk}{pp.suffix}"
-            if _orig_of(slug, 12, pp) is None and f"12/{pk}" not in edited_now:
-                orig_p.parent.mkdir(parents=True, exist_ok=True)
-                orig_p.write_bytes(pp.read_bytes())
-            # the parent may have been edited for a sibling in this run already: build on the current tile then
-            par = np.asarray(Image.open(pp if f"12/{pk}" in edited_now else orig_p).convert("RGBA")).copy()
-            qi, qj = i - 2 * pi, j - 2 * pj
-            # quarter of the parent's interior covered by this child (rows run south)
-            pr0, pc0 = 1 + (1 - qj) * 128, 1 + qi * 128
-            ch = a[r0:r0 + 256, c0:c0 + 256].astype(np.float32)
-            half = (ch[0::2, 0::2] + ch[1::2, 0::2] + ch[0::2, 1::2] + ch[1::2, 1::2]) / 4
-            km = keep[r0:r0 + 256, c0:c0 + 256]
-            kh = (km[0::2, 0::2] | km[1::2, 0::2] | km[0::2, 1::2] | km[1::2, 1::2])[..., None]
-            cur = par[pr0:pr0 + 128, pc0:pc0 + 128, :3]
-            par[pr0:pr0 + 128, pc0:pc0 + 128, :3] = np.where(kh, np.clip(half + 0.5, 0, 255).astype(np.uint8), cur)
-            p2 = save_colour(pp.with_suffix(""), par)
-            book[f"12/{pk}"] = hashlib.sha256(p2.read_bytes()).hexdigest()[:16]
-            edited_now.add(f"12/{pk}")
-    _EDITED.update({k: book[k] for k in [f"{LC}/{q}" for q in cm.keys] + list(edited_now) if k in book})
+    orig, book = _fsp.CACHE / slug / "c_orig", _book(slug)
+    wdir, m = reg.region_dir(slug), reg.load(slug)
+    root, n, done = m["root"], 0, []
+    H, W = cm.a.shape[:2]
+    zone, col, road, solid = street if street is not None else (None,) * 4
+
+    def edit(layer: str, L: int, w: np.ndarray, f: np.ndarray, zw, wt_=None):
+        """w: share of each pixel redrawn, f: its colour x share, on level L's grid from the mosaic's corner."""
+        nonlocal n
+        S = root / 2 ** L
+        px = S / 256
+        idx = m["layers"]["colour" if layer == "c" else "mask"]["tiles"].get(str(L), {})
+        tag = str(L) if layer == "c" else f"m{L}"
+        for j in range(math.floor((y0 + root / 2) / S + 1e-6), math.ceil((y1 + root / 2) / S - 1e-6)):
+            for i in range(math.floor((x0 + root / 2) / S + 1e-6), math.ceil((x1 + root / 2) / S - 1e-6)):
+                k = f"{i}_{j}"
+                if k not in idx:
+                    continue
+                r0, c0 = round((cm.oy - (-root / 2 + (j + 1) * S)) / px), round((-root / 2 + i * S - cm.ox) / px)
+                sl = (slice(r0 - 1, r0 + 257), slice(c0 - 1, c0 + 257))
+                if r0 < 1 or c0 < 1 or r0 + 257 > w.shape[0] or c0 + 257 > w.shape[1] or not w[sl].any():
+                    continue
+                p = reg.colour_tile(wdir, L, k) if layer == "c" else wdir / "m" / str(L) / f"{k}.webp"
+                if not p.exists():
+                    continue
+                o = orig / tag / p.name
+                if _orig_of(slug, tag, p) is None:         # unedited (or rebaked): this is the original
+                    o.parent.mkdir(parents=True, exist_ok=True)
+                    o.write_bytes(p.read_bytes())
+                t = np.asarray(Image.open(o).convert("RGBA")).astype(np.float32)
+                wt = w[sl][..., None]
+                nb = f.shape[2]
+                t[..., :nb] = t[..., :nb] * (1 - wt) + f[sl]
+                if layer == "c" and zw is not None:
+                    t[..., 3] *= 1 - zw[sl]                 # a shaded street the photo step took for water
+                if layer == "c" and wt_ is not None:
+                    t[..., 3] = np.maximum(t[..., 3], 255 * wt_[sl])   # water again where a boat lay
+                t = np.clip(t + 0.5, 0, 255).astype(np.uint8)
+                if layer == "c":
+                    p = save_colour(p.with_suffix(""), t)
+                    n += L == LC
+                else:
+                    Image.fromarray(np.ascontiguousarray(t), "RGBA").save(p, "WEBP", quality=95, method=4, exact=True)
+                book[f"{tag}/{k}"] = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+                done.append(f"{tag}/{k}")
+
+    zw = zf = None
+    w = np.zeros((H, W), np.float32)
+    f = np.zeros((H, W, 3), np.float32)
+    if keep is not None:
+        w[keep], f[keep] = 1, fillc[keep]
+    if zone is not None:
+        # fades into the photo over 2 m where a fitted street simply ends (a park, a plaza); hard against buildings
+        from scipy import ndimage as ndi
+        zw = np.where(zone, np.clip(ndi.distance_transform_edt(zone | solid) * cm.px / 2.0, 0, 1), 0).astype(np.float32)
+        zf = col.astype(np.float32) * zw[..., None]
+        w = np.maximum(w * (1 - zw), 0) + zw
+        f = f * (1 - zw[..., None]) + zf
+    edit("c", LC, w, f, zw, wet)
+    if zone is not None:
+        zw, zf = _half(zw), _half(zf)
+    edit("c", LC - 1, _half(w), _half(f), zw, None if wet is None else _half(wet))
+    if zone is not None:
+        g = np.zeros((H, W, 4), np.float32)                 # asphalt, concrete, grass, forest floor
+        g[zone & road, 0], g[zone & ~road, 1] = 255, 255
+        g = _half(g)
+        for L in (11, 10):
+            zw, zf, g = _half(zw), _half(zf), _half(g)
+            edit("c", L, zw, zf, zw)
+            edit("m", L, zw, g, None)
+    _EDITED.update({k: book[k] for k in done})
     return n
 
 
@@ -857,10 +705,10 @@ _EDITED: dict = {}             # tiles this process edited: the stage merges the
 
 def _job(a) -> tuple[str, dict, dict]:
     """One tile in a worker process; a batch's tiles never touch (bake), so files and the book are safe."""
-    slug, i, j, roads, book = a
+    slug, i, j, roads, book, blocks, tone = a
     _BOOK[slug] = book
     _EDITED.clear()
-    return f"{i}_{j}", bake_tile(slug, i, j, roads), dict(_EDITED)
+    return f"{i}_{j}", bake_tile(slug, i, j, roads, blocks=blocks, tone=tone), dict(_EDITED)
 
 
 # ---------------------------------------------------------------- dry-land shrubs (6B.3)
@@ -955,12 +803,12 @@ def shrubs_out(slug: str, cm: Mosaic, i: int, j: int, stats: dict):
 
 
 # ---------------------------------------------------------------- stage
-def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> dict:
+def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True, blocks: list = (), tone: tuple = ()) -> dict:
     S = ROOT / 2 ** L9
     x0, y0 = -ROOT / 2 + i * S, -ROOT / 2 + j * S
     x1, y1 = x0 + S, y0 + S
     cm = Mosaic(slug, "c", LC, x0 - MARGIN_M, y0 - MARGIN_M, x1 + MARGIN_M, y1 + MARGIN_M)
-    if not cm.keys:
+    if not cm.keys and not blocks:
         return {}
     mm = Mosaic(slug, "m", LM, x0 - MARGIN_M, y0 - MARGIN_M, x1 + MARGIN_M, y1 + MARGIN_M, mode="RGBA")
     stats: dict = {}
@@ -993,13 +841,34 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
         dr.line(c, fill=255, width=max(1, int((float(r[1]) + 3.0) / cm.px)))
     corr = np.asarray(corr) > 0
     roof = roofs_on(slug, cm)
-    st = stalls(slug, cm, mm, corr | roof, x0, y0, x1, y1, stats)
+    street = None
+    if blocks:                                             # redrawn city streets (rb/streets.py)
+        from . import streets
+        street = streets.draw(blocks, cm, roofs_on(slug, cm, 0.3), tone)
+    if street is not None:
+        # the photo's paint on these streets is facades and glare as often as paint: theirs comes from the fitted street
+        def on_street(rec, k0):
+            r_, c_ = cm.rc(np.array(rec[k0::2], float), np.array(rec[k0 + 1::2], float))
+            r_, c_ = np.clip(r_.round().astype(int), 0, cm.a.shape[0] - 1), np.clip(c_.round().astype(int), 0, cm.a.shape[1] - 1)
+            return street[0][r_, c_].mean() > 0.3
+        paint = [q for q in paint if not on_street(q, 3)]
+        paint += streets.paint(blocks, x0, y0, x1, y1)
+        stats["street_m2"] = int(street[0].sum() * cm.px ** 2)
+    st = stalls(slug, cm, mm, corr | roof | (street[0] if street is not None else False), x0, y0, x1, y1, stats)
     bays = [q[3:5] for q in st]
     paint += st
-    car_recs = []
+    car_recs, boat_recs, wet = [], [], None
     keep = fillc = None
     if cars_on and ONLY != "shrubs":
-        car_recs, keep, fillc = cars(slug, cm, mm, roof, bays, x0, y0, x1, y1, stats)
+        from . import boats, vehicles
+        car_recs, keep, fillc = vehicles.find(slug, cm, mm, roof, roads, blocks, car_places(slug, cm, roof, bays), x0, y0, x1, y1, stats)
+        boat_recs, bk, bf = boats.find(slug, cm, mm, roof, x0, y0, x1, y1, stats)
+        if bk is not None:
+            wet = bk.astype(np.float32)
+            fillc = bf if keep is None else np.where(bk[..., None], bf, fillc)
+            keep = bk if keep is None else keep | bk
+            if car_recs:                                   # a boat at a quay is not a van
+                car_recs = [q for q in car_recs if not any((q[0] - b[0]) ** 2 + (q[1] - b[1]) ** 2 < (b[3] / 2) ** 2 for b in boat_recs)]
     sh = shrubs_out(slug, cm, i, j, stats)
     if sh is not None:
         sk, sf = sh
@@ -1008,12 +877,18 @@ def bake_tile(slug: str, i: int, j: int, roads: list, cars_on: bool = True) -> d
         else:
             fillc = np.where((sk & ~keep)[..., None], sf, fillc)
             keep = keep | sk
-    if keep is not None:
-        stats["tiles_inpainted"] = inpaint(slug, cm, keep, fillc, x0, y0, x1, y1)
+    if street is not None and car_recs:                    # a car found on what turns out to be sidewalk was not a car
+        r_, c_ = cm.rc(np.array([q[0] for q in car_recs]), np.array([q[1] for q in car_recs]))
+        r_, c_ = np.clip(r_.round().astype(int), 0, cm.a.shape[0] - 1), np.clip(c_.round().astype(int), 0, cm.a.shape[1] - 1)
+        n0 = len(car_recs)
+        car_recs = [q for q, a_, b_ in zip(car_recs, r_, c_) if not (street[0][a_, b_] and not street[2][a_, b_])]
+        stats["cars"] = stats.get("cars", n0) - (n0 - len(car_recs))
+    if keep is not None or street is not None:
+        stats["tiles_inpainted"] = repaint(slug, cm, keep, fillc, street, x0, y0, x1, y1, wet)
     res = stats.pop("resid", [])
     if res:
         stats["resid_m"] = {"mean": round(float(np.mean(res)), 3), "p95": round(float(np.percentile(res, 95)), 3), "n": len(res)}
-    return {"paint": paint, "cars": car_recs, "stats": stats}
+    return {"paint": paint, "cars": car_recs, "boats": boat_recs, "stats": stats}
 
 
 def bake(r: Region) -> dict:
@@ -1027,7 +902,7 @@ def bake(r: Region) -> dict:
     m = reg.load(r.slug)
     prev = (m.get("layers", {}).get("features") or {}).get("tiles", {}) if r.area() else {}
     index = dict(prev)
-    tot = {"lines": 0, "length_m": 0.0, "stall_lines": 0, "stall_filled": 0, "cars": 0, "tiles_inpainted": 0}
+    tot = {"lines": 0, "length_m": 0.0, "stall_lines": 0, "stall_filled": 0, "cars": 0, "boats": 0, "tiles_inpainted": 0}
     resid = []
     t0 = time.time()
     # Side by side (WORKPLAN 12.4: one tile at a time took 13 of pax_dev's 19 build minutes). A tile reads 40 m of
@@ -1044,12 +919,26 @@ def bake(r: Region) -> dict:
         at = load_state(r.slug).get("bake_imagery", {}).get("at")
         baked = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) if at else time.time()
         for o in (_fsp.CACHE / r.slug / "c_orig").glob("*/*_*.*"):
-            L, k = int(o.parent.name), o.stem
-            p = reg.colour_tile(wdir, L, k)
+            tag, k = o.parent.name, o.stem
+            L = tag if tag[0] == "m" else int(tag)
+            p = wdir / "m" / tag[1:] / o.name if tag[0] == "m" else reg.colour_tile(wdir, L, k)
             if p.exists() and p.suffix == o.suffix and (_orig_of(r.slug, L, p) is not None or o.stat().st_mtime > baked):
                 p.write_bytes(o.read_bytes())
         book.clear()
         bp.write_text("{}")
+
+    blocks, tone = [], ()
+    if m["layers"].get("buildings", {}).get("dense_urban"):
+        from . import streets
+        blocks = streets.model(r.slug)
+        tone = streets.tone(r.slug, blocks)
+        streets.write(r.slug, blocks)
+        print(f"    {len(blocks)} city blocks fitted ({time.time() - t0:.0f} s)", flush=True)
+
+    def blocks_of(i, j):
+        S, g = ROOT / 2 ** L9, 340.0                          # a mosaic holds whole level-13 tiles: up to 80 m past the margin
+        a, b = -ROOT / 2 + i * S, -ROOT / 2 + j * S
+        return [q for q in blocks if q["p"][:, 0].max() > a - g and q["p"][:, 0].min() < a + S + g and q["p"][:, 1].max() > b - g and q["p"][:, 1].min() < b + S + g]
 
     def roads_of(k):
         p = rd / f"{k}.json"
@@ -1057,7 +946,7 @@ def bake(r: Region) -> dict:
     with ProcessPoolExecutor(int(os.environ.get("FEATURES_JOBS", "2"))) as ex:
         for ph in range(4):
             batch = [(i, j) for i, j in tiles if (i % 2) + 2 * (j % 2) == ph]
-            for k, res, ed in ex.map(_job, [(r.slug, i, j, roads_of(f"{i}_{j}"), book) for i, j in batch]):
+            for k, res, ed in ex.map(_job, [(r.slug, i, j, roads_of(f"{i}_{j}"), book, blocks_of(i, j), tone) for i, j in batch]):
                 book.update(ed)
                 if not res:
                     continue

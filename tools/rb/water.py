@@ -131,6 +131,31 @@ def _ndwi(slug: str, half: float, px: float) -> np.ndarray:
     return np.asarray(im, np.float32)
 
 
+def _built(slug: str, half: float, px: float) -> np.ndarray:
+    """Building footprints and mapped roads on the raster: dry land, whatever the photo looks like."""
+    import region as reg
+    from PIL import ImageDraw
+    im = Image.new("1", (N, N))
+    d = ImageDraw.Draw(im)
+    wdir = reg.region_dir(slug)
+    S9 = ROOT / 2 ** L9
+    n = math.ceil(half / S9)
+    for i in range(2 ** L9 // 2 - n, 2 ** L9 // 2 + n):
+        for j in range(2 ** L9 // 2 - n, 2 ** L9 // 2 + n):
+            p = wdir / "b" / f"{i}_{j}.json"
+            if p.exists():
+                for b in json.loads(p.read_text())["b"]:
+                    if isinstance(b, dict):
+                        q = np.array(b["o"], float).reshape(-1, 2)
+                        d.polygon([((x + half) / px, (half - y) / px) for x, y in q], fill=1, outline=1)
+            p = wdir / "r" / f"{i}_{j}.json"
+            if p.exists():
+                for q in json.loads(p.read_text())["r"]:
+                    c = np.array(q[2:], float).reshape(-1, 2)
+                    d.line([((x + half) / px, (half - y) / px) for x, y in c], fill=1, width=max(1, round((float(q[1]) + 4) / px)))
+    return np.asarray(im)
+
+
 def bake(r: Region) -> dict:
     import shapely
     from pyproj import Transformer
@@ -245,6 +270,19 @@ def bake(r: Region) -> dict:
     # the photo's water: merge, give it the nearest NHD type within 60 m; veto small blobs far from any NHD water
     ndwi = _ndwi(r.slug, half, px)
     photo = ndwi > 0.5
+    # The photo's water test is a guess from colour: shade and some flights' haze pass it too (a strip over Jersey City
+    # and lower Manhattan came out as bay, streets, roofs and all). Roofs and roads are its check: they are never water,
+    # so where more than 6 % of them within ~400 m pass, the test is worth nothing and only the survey counts; and
+    # nowhere are they, or the ground within 10 m of them, water the survey doesn't know.
+    nhd_near = ndi.distance_transform_edt(~(nhd_poly | ndi.binary_dilation(has, iterations=1))) * px
+    built = _built(r.slug, half, px) & (nhd_near > 15)
+    claimed = photo.copy()
+    if built.any():
+        sg = 400.0 / px / 2
+        den = ndi.gaussian_filter(built.astype(np.float32), sg)
+        bad = ndi.gaussian_filter((built & photo).astype(np.float32), sg) / np.maximum(den, 1e-6)
+        junk = (bad > 0.06) & (den > 0.02)
+        photo &= ~((junk | ndi.binary_dilation(built, iterations=max(1, round(10 / px)))) & (nhd_near > 5))
     lab, nl = ndi.label(photo)
     near_px = max(1, int(round(60.0 / px)))
     dist_nhd, (ri, ci) = ndi.distance_transform_edt(typ == 0, return_indices=True)
@@ -262,6 +300,8 @@ def bake(r: Region) -> dict:
                 vetoed += 1
             else:
                 typ[blob] = T_POND if sizes[k] < POND_M2 else T_LAKE
+    refused = claimed & ~photo & (typ == 0)
+    typ[ndi.binary_dilation(refused, iterations=1) & (typ == 0)] = T_VETO
     # flow: nearest flowline direction, on streams and rivers
     fx = np.zeros((N, N), np.float32)
     fy = np.zeros((N, N), np.float32)
@@ -300,7 +340,7 @@ def bake(r: Region) -> dict:
                             "licence": "public domain (USGS)",
                             "used_for": "water_info.png: water type, flow direction, shore distance; hydro/ narrow streams"})
     return {"px_m": round(px, 2), "nhd": {"waterbody": len(wbs), "area": len(areas), "flowline": len(flows)},
-            "types_px": counts, "photo_blobs": int(nl), "vetoed_blobs": vetoed, "stream_pieces": nstream}
+            "types_px": counts, "photo_blobs": int(nl), "vetoed_blobs": vetoed, "refused_km2": round(float(refused.sum()) * px * px / 1e6, 3), "stream_pieces": nstream}
 
 
 def st_water(r: Region) -> dict:

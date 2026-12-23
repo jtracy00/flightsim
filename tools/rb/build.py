@@ -455,13 +455,13 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
         "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery"], "features": ["bake_imagery", "roads", "buildings"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery", "buildings", "roads"], "features": ["bake_imagery", "roads", "buildings", "water"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
         "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features", "water", "airfields"]}
 
 

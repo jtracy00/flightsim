@@ -461,6 +461,17 @@ function denseFacade(R: () => number, t: number, floors: number): Facade {
   return of(M.VINYL, 1, PAINT);
 }
 /** roof material: pitched houses are asphalt shingle (Mid-Atlantic), flat roofs membrane or gravel ballast */
+/** Colour of a flat (or metal) roof from the photo's median. Roofing is white or grey membrane, gravel or black bitumen,
+ *  sometimes red or tan; it is not blue or green. A blue median is a roof photographed in a neighbour's shadow (lit by
+ *  the sky alone), a green one has a tree or moss over it: both keep their brightness and lose the hue. Warm hues stay,
+ *  up to a brick red. */
+function flatRoof(c: number[]): number[] {
+  const L = Math.max(0.05, 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]), l = Math.min(0.88, Math.max(0.24, L * 1.05));
+  const warm = c[0] >= c[1] && c[1] >= c[2] * 0.98;
+  if (!warm) return [l, l, l * 0.985];
+  const k = Math.min(1, 0.45 / Math.max(1e-3, (c[0] - c[2]) / L));      // (r - b) at most 0.45 of the brightness
+  return c.map((v) => Math.min(0.9, l * (1 + k * (v / L - 1))));
+}
 function roofMaterial(R: () => number, t: number, f: number, area: number): number {
   if (f === ARCHED || f === DOME) return pick(R, [[M.SEAM, 5], [M.CORRUGATED, 5]]);
   if (f === FLAT) return area > 3000 ? pick(R, [[M.MEMBRANE, 7], [M.GRAVEL, 3]]) : pick(R, [[M.MEMBRANE, 6], [M.GRAVEL, 4]]);
@@ -599,7 +610,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     // the measured colour (the drape is held near it, meshes.wgsl); greenish is a crown's tint: keep its brightness only
     const green = meas[1] > 1.04 * Math.max(meas[0], meas[2]), lum = 0.3 * meas[0] + 0.59 * meas[1] + 0.11 * meas[2];
     roof = (green ? [lum, lum, lum * 0.97] : meas).map((c) => Math.min(0.9, Math.max(0.12, c)));
-  } else roof = meas.map((c) => Math.min(0.9, Math.max(0.12, c * 1.05)));
+  } else roof = flatRoof(meas);
   // roofs low enough that the ortho's lean (relief displacement) stays within ~2-4 m take their colour from
   // the photo itself (style + 2, meshes.wgsl), the rest keep the measured median colour
   // broad roofs also drape when taller: a lean of up to ~0.4 x height is a small slip on a roof 4+ heights wide
@@ -855,7 +866,7 @@ function rooftop(B: Builder, r: V2, z0: number, R: () => number, draped: boolean
       // NYC water tower: a wooden tank on a steel frame, conical roof
       const rad = Math.max(1.2, Math.min(4.5, Math.max(hu, hv) * 0.95));
       const cone = rad * 0.45, tank = Math.min(Math.max(2.5, h * 0.55), rad * 2.6), legs = Math.max(1.0, h - tank - cone * 0.6);
-      const wood = [0.40 + 0.08 * R(), 0.31 + 0.05 * R(), 0.24, surf(T_PLAIN, 0, 3)];
+      const wood = [0.36 + 0.06 * R(), 0.31 + 0.05 * R(), 0.27, surf(T_PLAIN, 3)];      // style 3: untextured (style 0 took the brown for brick and drew it orange)
       const steel = [0.12, 0.12, 0.12, surf(T_PLAIN, 3)];
       const n = 12, zt = z0 + legs, zc = zt + tank;
       for (let k = 0; k < n; k++) {

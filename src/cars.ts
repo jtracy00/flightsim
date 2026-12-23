@@ -1,7 +1,7 @@
 // Parked vehicles (WORKPLAN 6.5): every car, van and bus the features stage found in the photo (regions/<r>/f/,
 // tools/rb/features.py "cars") drawn as a 3D vehicle where it stood, in its roof colour, while the photo's own
 // image of it was taken out of the two finest imagery levels. Three procedural shapes (sedan, SUV/pickup,
-// van/bus) chosen by the measured length; instanced, one draw per shape for all resident tiles.
+// van/bus) chosen by the measured length, and two boats ("boats", rb/boats.py); instanced, one draw per shape for all resident tiles.
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
@@ -12,6 +12,7 @@ const L = 9;
 const RANGE_M = 900;            // the photo's levels 13 and 12 (cars removed) are used about this far at 1280 px
 const MAX_AGL = 1500;
 const MAX_CARS = 40000;
+const KINDS = 5;                // sedan, SUV / pickup, van / bus, open boat, cabin boat
 const FLOATS = 12;              // x y z heading | length width height type | r g b 0
 
 /** parts: 0 body, 1 glass, 2 tyre, 3 dark trim, 4 lamp */
@@ -59,9 +60,32 @@ const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b
 const norm = (a: number[]) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Unit vehicle: length 1 along +y (front), width 1 along x, heights in metres (scaled by the instance height). */
-function vehicle(kind: 0 | 1 | 2): MeshBuilder {
+function vehicle(kind: number): MeshBuilder {
   const m = new MeshBuilder();
   const W = 0.5;
+  if (kind >= 3) {
+    // boats, bow at +y, z from the waterline: 3 open runabout (white hull, dark cockpit, windscreen), 4 cabin cruiser.
+    // [y, half width at the waterline, half width at the deck, deck height]
+    const hull = [[-0.5, 0.42, 0.46, 0.62], [-0.2, 0.44, 0.5, 0.66], [0.1, 0.4, 0.5, 0.74], [0.28, 0.28, 0.41, 0.84], [0.4, 0.15, 0.26, 0.92], [0.5, 0.0, 0.02, 1.0]];
+    for (let k = 0; k + 1 < hull.length; k++) {
+      const [a, b] = [hull[k], hull[k + 1]];
+      m.slab(a[0], b[0], [a[1], -0.3, a[2], a[3]], [b[1], -0.3, b[2], b[3]], 0, 0, k === 0);
+    }
+    if (kind === 3) {
+      m.quad([-0.34, -0.44, 0.66], [0.34, -0.44, 0.66], [0.36, 0.08, 0.75], [-0.36, 0.08, 0.75], 3);          // cockpit
+      m.slab(0.08, 0.16, [0.36, 0.72, 0.28, 1.2], [0.3, 0.74, 0.3, 0.8], 1, 1, true);                         // windscreen
+      m.slab(-0.56, -0.5, [0.1, 0.0, 0.1, 1.0], [0.1, 0.0, 0.1, 1.0], 3, 3, true);                            // outboard
+      m.slab(-0.2, -0.08, [0.26, 0.66, 0.26, 1.0], [0.26, 0.66, 0.26, 1.0], 0, 0, true);                      // seats
+    } else {
+      m.quad([-0.38, -0.47, 0.67], [0.38, -0.47, 0.67], [0.38, -0.24, 0.69], [-0.38, -0.24, 0.69], 3);        // aft deck
+      m.slab(-0.24, 0.06, [0.4, 0.66, 0.38, 1.15], [0.38, 0.7, 0.35, 1.15], 0, 0, true);                      // cabin
+      m.slab(-0.23, 0.05, [0.385, 1.15, 0.34, 1.75], [0.355, 1.15, 0.3, 1.75], 1, 0, true);                   // windows + roof
+      m.slab(0.05, 0.15, [0.355, 1.15, 0.3, 1.75], [0.3, 1.1, 0.3, 1.12], 1, 1, false);                       // front glass
+      m.slab(0.06, 0.28, [0.34, 0.7, 0.32, 1.12], [0.16, 0.8, 0.14, 0.98], 0, 0, true);                       // foredeck trunk
+      m.slab(-0.25, 0.0, [0.36, 1.75, 0.35, 1.84], [0.32, 1.75, 0.31, 1.84], 0, 0, true);
+    }
+    return m;
+  }
   if (kind === 2) {
     // bus / large van / RV: a box with a near-flat front (body below, windscreen above), a side window band,
     // a dark skirt (school and transit buses, 2.6 m wide, ~3.2 m tall at height scale 1)
@@ -107,8 +131,8 @@ export class Cars implements Drawable {
   private shadowPipe!: GPURenderPipeline;
   private meshes: { vb: GPUBuffer; ib: GPUBuffer; n: number }[] = [];
   private inst!: GPUBuffer;
-  private counts = [0, 0, 0];
-  private offsets = [0, 0, 0];
+  private counts = new Array(KINDS).fill(0) as number[];
+  private offsets = new Array(KINDS).fill(0) as number[];
   private frame = 0;
   stats = { tiles: 0, cars: 0, pending: 0 };
   private dirty = false;
@@ -119,7 +143,7 @@ export class Cars implements Drawable {
     const lay = this.world.meta.layers as unknown as Record<string, { tiles?: Record<string, number> } | undefined>;
     for (const k of Object.keys(lay.features?.tiles ?? {})) this.have.add(k);
     const d = this.device;
-    for (const kind of [0, 1, 2] as const) {
+    for (let kind = 0; kind < KINDS; kind++) {
       const m = vehicle(kind);
       this.meshes.push({ vb: buffer(d, new Float32Array(m.v), GPUBufferUsage.VERTEX), ib: buffer(d, new Uint32Array(m.i), GPUBufferUsage.INDEX), n: m.i.length });
     }
@@ -159,7 +183,7 @@ export class Cars implements Drawable {
       this.pending.add(k);
       this.world.files.json(`f/${k}.json`).catch(() => null).then((j) => {
         this.pending.delete(k);
-        this.tiles.set(k, { key: k, cars: (j?.cars ?? []) as number[][], zAt: -1 });
+        this.tiles.set(k, { key: k, cars: [...((j?.cars ?? []) as number[][]), ...((j?.boats ?? []) as number[][]).map((b) => [...b, 1])], zAt: -1 });
         this.dirty = true;
       });
     }
@@ -168,20 +192,20 @@ export class Cars implements Drawable {
     this.stats.pending = this.pending.size + (this.dirty ? 1 : 0);
     if (this.frame % 60 !== 1 && !this.dirty) return;
     this.dirty = false;
-    const per: number[][] = [[], [], []];
+    const per: number[][] = Array.from({ length: KINDS }, () => []);
     let n = 0;
     for (const t of this.tiles.values()) for (const c of t.cars) {
       const dx = c[0] - cam[0], dy = c[1] - cam[1];
       if (dx * dx + dy * dy > RANGE_M * RANGE_M || n >= MAX_CARS) continue;
-      const len = c[3], kind = len > 6.4 ? 2 : len > 4.95 ? 1 : 0;
-      const h = kind === 2 ? Math.min(1.08, Math.max(0.8, len / 11)) : 1;   // vans and short buses lower
+      const len = c[3], kind = c[8] ? (len > 7.5 ? 4 : 3) : len > 6.4 ? 2 : len > 4.95 ? 1 : 0;
+      const h = kind === 4 ? Math.min(2.2, 0.85 + len / 22) : kind === 3 ? 0.75 + len / 24 : kind === 2 ? Math.min(1.08, Math.max(0.8, len / 11)) : 1;   // vans and short buses lower
       const z = this.world.heightAt(c[0], c[1]);
       per[kind].push(c[0], c[1], z, c[2], len, c[4], h, kind, c[5] / 255, c[6] / 255, c[7] / 255, 0);
       n++;
     }
     const all = new Float32Array(n * FLOATS);
     let o = 0;
-    for (let k = 0; k < 3; k++) { this.offsets[k] = o / FLOATS; this.counts[k] = per[k].length / FLOATS; all.set(per[k], o); o += per[k].length; }
+    for (let k = 0; k < KINDS; k++) { this.offsets[k] = o / FLOATS; this.counts[k] = per[k].length / FLOATS; all.set(per[k], o); o += per[k].length; }
     if (n) this.device.queue.writeBuffer(this.inst, 0, all);
     this.stats = { tiles: this.tiles.size, cars: n, pending: this.pending.size };
   }
@@ -196,7 +220,7 @@ export class Cars implements Drawable {
     pass.setPipeline(mode === "main" ? this.pipe : this.shadowPipe);
     pass.setBindGroup(0, g);
     pass.setVertexBuffer(1, this.inst);
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < KINDS; k++) {
       if (!this.counts[k]) continue;
       const m = this.meshes[k];
       pass.setVertexBuffer(0, m.vb);
