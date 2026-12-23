@@ -595,8 +595,10 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const meas = [r.c[0] / 255, r.c[1] / 255, r.c[2] / 255];
   let roof: number[];
   if (r.f !== FLAT && r.f !== ARCHED && r.f !== DOME && (t === HOUSE || t === ROWHOUSE)) {
-    const sh = SHINGLES[Math.floor(R() * SHINGLES.length)], lum = 0.3 * meas[0] + 0.59 * meas[1] + 0.11 * meas[2];
-    roof = sh.map((c) => Math.min(0.6, Math.max(0.08, c * (0.8 + 0.8 * lum))));
+    R();   // (was a shingle pick; kept so each building's later random choices stay as they were)
+    // the measured colour (the drape is held near it, meshes.wgsl); greenish is a crown's tint: keep its brightness only
+    const green = meas[1] > 1.04 * Math.max(meas[0], meas[2]), lum = 0.3 * meas[0] + 0.59 * meas[1] + 0.11 * meas[2];
+    roof = (green ? [lum, lum, lum * 0.97] : meas).map((c) => Math.min(0.9, Math.max(0.12, c)));
   } else roof = meas.map((c) => Math.min(0.9, Math.max(0.12, c * 1.05)));
   // roofs low enough that the ortho's lean (relief displacement) stays within ~2-4 m take their colour from
   // the photo itself (style + 2, meshes.wgsl), the rest keep the measured median colour

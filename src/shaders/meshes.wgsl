@@ -477,7 +477,20 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   if (floor(t4) > 2.5 && fract(t4) * 4.0 > 1.99 && ti.w >= 0.0 && all(duv >= vec2f(0.0)) && all(duv <= vec2f(1.0))) {
     let ph = textureSampleGrad(drapeTex, drapeSmp, duv, i32(ti.w), gx, gy);
     let has = step(0.004, max(ph.r, max(ph.g, ph.b)));     // a missing colour tile leaves the layer black
-    vc = vec4f(mix(vc.rgb, pow(max(ph.rgb, vec3f(0.0)), vec3f(1.0 / 2.2)), has), vc.a);
+    var pc = pow(max(ph.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
+    // At 1.25 m a tree's shadow or an overhanging branch smears over a third of a small roof. The photo may vary round
+    // the roof's measured median (the vertex colour), less on pitched roofs than on flat ones (which do have patches and
+    // plant); far darker or greener texels are not the roof, and take the median.
+    let flatR = fract(t4) * 4.0 > 2.99;
+    let lw = vec3f(0.299, 0.587, 0.114);
+    let l0 = max(dot(vc.rgb, lw), 0.02);
+    let rl = dot(pc, lw) / l0;
+    let green = (pc.g - max(pc.r, pc.b)) - max(vc.g - max(vc.r, vc.b), 0.0);
+    let own = smoothstep(select(0.62, 0.35, flatR), select(0.85, 0.6, flatR), rl) * (1.0 - smoothstep(0.01, 0.05, green));
+    // brightness is only clamped, never faded back to the median: that would draw a contour round every shadow
+    let kl = clamp(rl, select(0.96, 0.8, flatR), select(1.15, 1.6, flatR));
+    pc = mix(vc.rgb, pc / max(rl, 0.02), own) * kl;
+    vc = vec4f(mix(vc.rgb, pc, has), vc.a);
   }
   let vt = vec3f(dot(V, tt), dot(V, bb), dot(V, n));
   let mpu = vec2f(fwidth(dot(i.world, tt)) / max(wUV.x, 1e-6), fwidth(i.world.z) / max(wUV.y, 1e-6));
