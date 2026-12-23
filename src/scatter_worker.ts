@@ -17,7 +17,7 @@ export interface ScatterInit {
   ftype?: { half: number; px: number; conif?: string; palettes?: { conifer?: Record<string, number>; shrub?: Record<string, number>; tree?: Record<string, number> }[]; fallback?: Record<string, string[]> };
 }
 export interface ScatterJob { type: "gen"; key: string; i: number; j: number; far: boolean; cap: number; id: number }
-export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number }
+export interface ScatterResult { type: "done"; id: number; data: Float32Array; count: number; box: Float32Array; ms?: number; cpu?: number }
 
 const L = 10;
 const HN = 259;
@@ -235,6 +235,19 @@ function lidarTrees(i9: number, j9: number, dir = cfg.treeDir ?? "t"): Promise<L
   return treeCache.get(k)!;
 }
 
+/** Bounds of a slot's instances (x, y, z base), padded by the widest crown (20 m) and the tallest tree (55 m). */
+function boxOf(a: Float32Array): Float32Array {
+  const b = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  for (let k = 0; k < a.length; k += 12) {
+    const x = a[k], y = a[k + 1], z = a[k + 2];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
+    if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+  }
+  b[0] -= 20; b[1] -= 20; b[2] -= 5; b[3] += 20; b[4] += 20; b[5] += 55;
+  return b;
+}
+
+let cpuMs = 0;
 async function gen(job: ScatterJob): Promise<ScatterResult> {
   const S = cfg.root / 2 ** L, half = cfg.root / 2;
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S;
@@ -249,7 +262,9 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   if (lidar) {
     occ = new Uint8Array(ON * ON);
     const i9 = job.i >> 1, j9 = job.j >> 1, near: Promise<LidarTree[]>[] = [];
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    // this tile is a quarter of its level-9 tile: the margin only reaches the neighbours on its own side (3, not 8)
+    const si = (job.i & 1) * 2 - 1, sj = (job.j & 1) * 2 - 1;
+    for (const dj of [0, sj]) for (const di of [0, si]) {
       if (di === 0 && dj === 0) near.push(Promise.resolve(found));
       else if (treeSet.has(`${i9 + di}_${j9 + dj}`)) near.push(lidarTrees(i9 + di, j9 + dj));
     }
@@ -261,6 +276,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
           if ((c - cx) ** 2 + (r - cy) ** 2 <= rr * rr) occ[r * ON + c] = 1;
     }
   }
+  const tc = performance.now();
   const canopyAt = (x: number, y: number) => {
     const c = Math.floor((x - (x0 - OM)) / OG), r = Math.floor((y1 + OM - y) / OG);
     return c < 0 || r < 0 || c >= ON || r >= ON ? 1 : occ![r * ON + c];
@@ -268,17 +284,31 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   /** outward unit vector if open ground lies beside this crown (two neighbouring directions open at r + 4 and
    *  r + 10 m), else null */
   const edgeOut = (t: LidarTree): number[] | null => {
-    let ox = 0, oy = 0, nOpen = 0, run = 0, best = 0;
-    const open = DIRS.map(([dx, dy]) => !canopyAt(t.x + dx * (t.r + 4), t.y + dy * (t.r + 4)) && !canopyAt(t.x + dx * (t.r + 10), t.y + dy * (t.r + 10)));
-    for (let k = 0; k < 16; k++) { run = open[k % 8] ? run + 1 : 0; best = Math.max(best, Math.min(run, 8)); }
+    let ox = 0, oy = 0, nOpen = 0, run = 0, best = 0, open = 0;
+    const r4 = t.r + 4, r10 = t.r + 10;
+    for (let k = 0; k < 8; k++) {
+      const dx = DIRS[k][0], dy = DIRS[k][1];
+      if (canopyAt(t.x + dx * r4, t.y + dy * r4) || canopyAt(t.x + dx * r10, t.y + dy * r10)) continue;
+      open |= 1 << k; ox += dx; oy += dy; nOpen++;
+    }
+    if (nOpen < 2) return null;
+    for (let k = 0; k < 16; k++) { run = (open >> (k & 7)) & 1 ? run + 1 : 0; best = Math.max(best, Math.min(run, 8)); }
     if (best < 2) return null;
-    open.forEach((o, k) => { if (o) { ox += DIRS[k][0]; oy += DIRS[k][1]; nOpen++; } });
     const L = Math.hypot(ox, oy);
     return L < 1e-3 ? null : [ox / L, oy / L, nOpen];
   };
   // no tree grows through a roof (lidar building footprints, 1.5 m clearance)
+  // (footprints on a 32 m grid: a town tile tested every tree against every building of the level-9 tile)
+  const bins = new Map<number, Foot[]>();
+  for (const b of blds) {
+    if (b.maxx < x0 - 40 || b.minx > x0 + S + 40 || b.maxy < y1 - S - 40 || b.miny > y1 + 40) continue;
+    for (let gi = Math.floor(b.minx / 32); gi <= Math.floor(b.maxx / 32); gi++) for (let gj = Math.floor(b.miny / 32); gj <= Math.floor(b.maxy / 32); gj++) {
+      const k = gi * 100003 + gj, l = bins.get(k);
+      if (l) l.push(b); else bins.set(k, [b]);
+    }
+  }
   const onRoof = (x: number, y: number) => {
-    for (const b of blds) {
+    for (const b of bins.get(Math.floor(x / 32) * 100003 + Math.floor(y / 32)) ?? []) {
       if (x < b.minx || x > b.maxx || y < b.miny || y > b.maxy) continue;
       if (b.rect) {
         const dx = x - b.rect[0], dy = y - b.rect[1];
@@ -356,34 +386,41 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     // neighbours at random, and 1,200 trees/ha with crowns summing to 1.1x the ground covered only 64 % of it from
     // above where the photo's stand covers 81 % (6B.0). A few passes push overlapping crowns apart, each move kept
     // inside the lidar's canopy and the tile
-    const CG = 4, cn = Math.ceil(S / CG);
+    // (typed arrays and a counting sort into 4 m cells: a dense tile holds 20,000 trees)
+    const CG = 4, cn = Math.ceil(S / CG) + 1, m = found2.length;
+    const X = new Float64Array(m), Y = new Float64Array(m), Rr = new Float64Array(m), Sp = new Uint8Array(m);
+    found2.forEach((t, k) => { X[k] = t.x; Y[k] = t.y; Rr[k] = t.r; Sp[k] = t.split ? 1 : 0; });
+    const cellOf = new Int32Array(m), at = new Int32Array(cn * cn + 1), ids = new Int32Array(m), MX = new Float64Array(m), MY = new Float64Array(m);
     for (let it = 0; it < 4; it++) {
-      const cells = new Map<number, number[]>();
-      found2.forEach((t, k) => {
-        const key = Math.floor((t.x - x0) / CG) + Math.floor((y1 - t.y) / CG) * cn;
-        const l = cells.get(key);
-        if (l) l.push(k); else cells.set(key, [k]);
-      });
-      const mv = found2.map(() => [0, 0]);
-      found2.forEach((t, k) => {
-        if (!t.split) return;
-        const c0 = Math.floor((t.x - x0) / CG), r0 = Math.floor((y1 - t.y) / CG);
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) for (const j of cells.get(c0 + dc + (r0 + dr) * cn) ?? []) {
-          if (j === k) continue;
-          const o = found2[j], dx = t.x - o.x, dy = t.y - o.y, dd = Math.hypot(dx, dy), want = 1.0 * (t.r + o.r);
-          if (dd >= want) continue;
-          const push = (want - dd) * (o.split ? 0.5 : 1) * 0.5, ux = dd > 1e-3 ? dx / dd : Math.cos(k), uy = dd > 1e-3 ? dy / dd : Math.sin(k);
-          mv[k][0] += ux * push; mv[k][1] += uy * push;
+      at.fill(0);
+      for (let k = 0; k < m; k++) at[(cellOf[k] = Math.floor((X[k] - x0) / CG) + Math.floor((y1 - Y[k]) / CG) * cn) + 1]++;
+      for (let c = 0; c < cn * cn; c++) at[c + 1] += at[c];
+      const fill = at.slice();
+      for (let k = 0; k < m; k++) ids[fill[cellOf[k]]++] = k;
+      for (let k = 0; k < m; k++) {
+        MX[k] = MY[k] = 0;
+        if (!Sp[k]) continue;
+        const c0 = cellOf[k] % cn, r0 = Math.floor(cellOf[k] / cn);
+        for (let rr = Math.max(0, r0 - 1); rr <= Math.min(cn - 1, r0 + 1); rr++) for (let cc = Math.max(0, c0 - 1); cc <= Math.min(cn - 1, c0 + 1); cc++) {
+          for (let q = at[cc + rr * cn], z = at[cc + rr * cn + 1]; q < z; q++) {
+            const j = ids[q];
+            if (j === k) continue;
+            const dx = X[k] - X[j], dy = Y[k] - Y[j], want = Rr[k] + Rr[j], d2 = dx * dx + dy * dy;
+            if (d2 >= want * want) continue;
+            const dd = Math.sqrt(d2), push = (want - dd) * (Sp[j] ? 0.5 : 1) * 0.5;
+            MX[k] += (dd > 1e-3 ? dx / dd : Math.cos(k)) * push; MY[k] += (dd > 1e-3 ? dy / dd : Math.sin(k)) * push;
+          }
         }
-      });
-      found2.forEach((t, k) => {
-        if (!t.split) return;
-        const l = Math.hypot(mv[k][0], mv[k][1]), cap = Math.min(1, (0.5 * t.r) / Math.max(l, 1e-6));
-        const nx = t.x + mv[k][0] * cap, ny = t.y + mv[k][1] * cap;
-        if (nx < x0 || nx >= x0 + S || ny <= y1 - S || ny > y1 || (occ && !canopyAt(nx, ny))) return;
-        t.x = nx; t.y = ny;
-      });
+      }
+      for (let k = 0; k < m; k++) {
+        if (!Sp[k]) continue;
+        const l = Math.sqrt(MX[k] * MX[k] + MY[k] * MY[k]), cap = Math.min(1, (0.5 * Rr[k]) / Math.max(l, 1e-6));
+        const nx = X[k] + MX[k] * cap, ny = Y[k] + MY[k] * cap;
+        if (nx < x0 || nx >= x0 + S || ny <= y1 - S || ny > y1 || (occ && !canopyAt(nx, ny))) continue;
+        X[k] = nx; Y[k] = ny;
+      }
     }
+    found2.forEach((t, k) => { if (t.split) { t.x = X[k]; t.y = Y[k]; } });
   }
   // a tile over its cap loses the trees drawn last: in hash order that thins it evenly, in the lidar's file order
   // it cut a 60 m bare patch out of one corner of a dense Boulder stand (34,436 trees against 33,856)
@@ -615,7 +652,9 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       n++;
     }
   }
-  return { type: "done", id: job.id, data: out_, count: n };
+  const data = out_.slice(0, n * 12), box = boxOf(data);
+  cpuMs = performance.now() - tc;
+  return { type: "done", id: job.id, data, count: n, box };
 }
 
 // forest type grid (region square, north up); null until loaded or when the region has none
@@ -758,10 +797,12 @@ self.onmessage = async (e: MessageEvent<ScatterInit | ScatterJob>) => {
   }
   try {
     await ftReady;
+    const t0 = performance.now();
     const r = await gen(m);
+    r.ms = performance.now() - t0; r.cpu = cpuMs;
     (self as unknown as Worker).postMessage(r, [r.data.buffer]);
   } catch (err) {
     console.warn("scatter", m.key, err);
-    (self as unknown as Worker).postMessage({ type: "done", id: m.id, data: new Float32Array(0), count: 0 });
+    (self as unknown as Worker).postMessage({ type: "done", id: m.id, data: new Float32Array(0), count: 0, box: boxOf(new Float32Array(0)) });
   }
 };

@@ -1,6 +1,7 @@
 // Forest everywhere: a streamed pool of trees grown from the world's vegetation tiles (tools/veg_tiles.py) in
-// a worker, around the camera. Tiles within NEAR_M get every tree; out to FAR_M a quarter of them with wider
-// crowns. Nothing is stored per tree: a tile regrows the same trees whenever it comes back into range.
+// a worker, around the camera. Near tiles have every tree; out to FAR_M a quarter of them with wider crowns. Tree by
+// tree the one set gives way to the other between BAND[0] and BAND[1] (tree_cull.wgsl), where both are loaded.
+// Nothing is stored per tree: a tile regrows the same trees whenever it comes back into range.
 // Drawn by a Trees pool that shares the hero trees' meshes and impostors (same variant list).
 import type { Meta, TreeVariant } from "./meta";
 import type { Drawable, FrameContext } from "./renderer";
@@ -9,12 +10,17 @@ import type { World } from "./world";
 import type { ScatterInit, ScatterJob, ScatterResult } from "./scatter_worker";
 
 const L = 10;
-const NEAR_M = 2000, FAR_M = 4200, MAX_AGL = 6000;
-const NEAR_SLOTS = 44, FAR_SLOTS = 120;
+/** ?forest=N (0.75-2): how far out the forest reaches, for a stronger graphics card (memory grows with its square) */
+const REACH = Math.min(2, Math.max(0.75, Number(new URLSearchParams((globalThis as { location?: Location }).location?.search ?? "").get("forest")) || 1));
+const FAR_M = 4200 * REACH, MAX_AGL = 6000;
+// a whole tile used to swap from a quarter of its trees to all of them in one frame: a 640 m block of forest filled in and
+// darkened at once. NEAR_LOAD: near tiles are fetched this far out, before any of their trees shows
+const BAND: [number, number] = [1550 * REACH, 1950 * REACH], NEAR_LOAD = BAND[1] + 300, RAMP_S = 1.0;
+const NEAR_SLOTS = Math.ceil(58 * REACH ** 2), FAR_SLOTS = Math.ceil(180 * REACH ** 2);
 // near: trees, edge shrubs and the understory layer (4.4); 4.0 x the grid since dense western conifer stands split into
 // several hundred narrow crowns a hectare (6B.0: at 2.2 x, 25 of Boulder's 152 near tiles ran out and left bare patches)
 const NEAR_CAP = Math.ceil(92 * 92 * 4.0), FAR_CAP = 46 * 46;
-const WORKERS = 3;
+const WORKERS = Math.min(8, Math.max(3, (globalThis.navigator?.hardwareConcurrency ?? 6) >> 1));
 // Species tints (linear albedo multipliers) as calibrated for the hero lidar trees against the same imagery
 // (tools/prep_web.py medians for knhk_hero); the scatter scales them by each tree's own canopy colour.
 const HERO_TINTS: Record<string, number[]> = { deciduous: [0.336, 0.486, 0.332], evergreen: [0.16, 0.268, 0.215] };
@@ -42,7 +48,7 @@ function regionTints(ref: number[], treed?: number): Record<string, number[]> {
 }
 
 interface Veg { level: number; px: number; tiles: string[]; forest_ref_lin: number[] }
-interface Slot { key: string; far: boolean; ready: boolean; job: number }
+interface Slot { key: string; far: boolean; ready: boolean; job: number; born: number }
 
 /** Variant list in the order prep_web assigns indices (sorted names), from the generator's trees.json. */
 export async function treeVariants(): Promise<TreeVariant[]> {
@@ -91,13 +97,17 @@ export class Scatter implements Drawable {
   private slots: (Slot | null)[] = [];
   private workers: Worker[] = [];
   private busy = 0;
+  private jobsOn = new Array(WORKERS).fill(0) as number[];
+  /** Jobs of one 4 x 4 block go to one worker: they share its height unit, tree lists, roads and footprints, which each
+   *  worker unpacks for itself (spread at random, that was three quarters of a tile's time). */
+  private home(i: number, j: number) { return ((i >> 2) + 2 * (j >> 2)) % WORKERS; }
   private jobs = new Map<number, number>();   // job id -> slot
   private nextJob = 1;
-  private zeros = new Float32Array(NEAR_CAP * 12);
-  stats = { tiles: 0, trees: 0, pending: 0, missing: 0, starved: 0 };
+  stats = { tiles: 0, trees: 0, pending: 0, missing: 0, starved: 0, late: 0 };
   private cpu: (Float32Array | null)[] = [];
   /** every placed instance (12 floats each: x, y, z, rot, sxy, sz, variant, ...) of the ready slots */
-  instances(): Float32Array[] { return this.slots.map((sl, k) => (sl && sl.ready ? this.cpu[k] : null)).filter((a): a is Float32Array => !!a); }
+  instances(): Float32Array[] { const near = new Set(this.slots.filter((o) => o && !o.far && o.ready).map((o) => o!.key));
+    return this.slots.map((sl, k) => (sl && sl.ready && !(sl.far && near.has(sl.key)) ? this.cpu[k] : null)).filter((a): a is Float32Array => !!a); }
   get variantList() { return this.trees.vars; }
   private counts: number[] = [];
   private boxes: Float32Array[] = [];
@@ -130,12 +140,16 @@ export class Scatter implements Drawable {
     // from 1500 m the whole young stand vanished into a dark hole in the canopy (6B.0, Boulder forest_top_1500m)
     this.trees.lodScreen = [0.45, 0.15, 0.0015];
     this.trees.shadowCascades = 2;
+    this.trees.band = BAND;
     // cull only filled slots in each pass's frustum (was the whole 1.07 M capacity, four times a frame)
     this.trees.ranges = () => {
-      const out: { start: number; count: number; box: ArrayLike<number> }[] = [];
+      const out: { start: number; count: number; box: ArrayLike<number>; near: number; far: boolean }[] = [];
+      // how far a tile's near set has come in since it arrived (0..1): late ones ramp up as the far set steps back
+      const now = performance.now(), up = new Map<string, number>();
+      for (const o of this.slots) if (o?.ready && !o.far) up.set(o.key, Math.min(1, (now - o.born) / 1000 / RAMP_S));
       for (let k = 0; k < this.slots.length; k++) {
         if (!this.counts[k] || !this.boxes[k]) continue;
-        out.push({ start: this.slotRange(k)[0], count: this.counts[k], box: this.boxes[k] });
+        out.push({ start: this.slotRange(k)[0], count: this.counts[k], box: this.boxes[k], near: up.get(this.slots[k]!.key) ?? 0, far: this.slots[k]!.far });
       }
       return out;
     };
@@ -171,7 +185,7 @@ export class Scatter implements Drawable {
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./scatter_worker.ts", import.meta.url), { type: "module" });
       wk.postMessage(init);
-      wk.onmessage = (e: MessageEvent<ScatterResult>) => this.done(e.data);
+      wk.onmessage = (e: MessageEvent<ScatterResult>) => { this.jobsOn[k]--; this.done(e.data); };
       this.workers.push(wk);
     }
   }
@@ -181,8 +195,7 @@ export class Scatter implements Drawable {
     return s < NEAR_SLOTS ? [s * NEAR_CAP, NEAR_CAP] : [NEAR_SLOTS * NEAR_CAP + (s - NEAR_SLOTS) * FAR_CAP, FAR_CAP];
   }
   private clear(s: number) {
-    const [at, cap] = this.slotRange(s);
-    this.trees.setInstances(at, this.zeros.subarray(0, cap * 12));
+    // (only ranges() is ever drawn: an empty slot needs no zeros written, 1.6 MB each time a near tile left)
     this.slots[s] = null;
     this.counts[s] = 0;
   }
@@ -199,24 +212,26 @@ export class Scatter implements Drawable {
     this.jobs.delete(r.id);
     if (s == null) return;
     const slot = this.slots[s];
+    (this.times ??= []).push([slot?.far ? 1 : 0, r.ms ?? 0, r.cpu ?? 0, r.count]);
     if (!slot || slot.job !== r.id) return;   // released or reassigned while the worker was busy
     const [at] = this.slotRange(s);
-    if (r.data.length) this.trees.setInstances(at, r.data);
-    this.cpu[s] = r.data.subarray(0, r.count * 12);   // for sim.edgeCover and other checks
-    this.boxes[s] = boxOf(this.cpu[s]);
+    this.cpu[s] = r.data;                             // for sim.edgeCover and other checks
+    if (r.count) this.trees.setInstances(at, r.data);
+    this.boxes[s] = r.box;
     slot.ready = true;
     this.counts[s] = r.count;
-    // the other density of the same tile can go now that this one is drawn
-    for (let k = 0; k < this.slots.length; k++) {
-      const o = this.slots[k];
-      if (k !== s && o && o.key === slot.key && o.far !== slot.far) this.clear(k);
-    }
+    slot.born = performance.now();
   }
 
+  /** per finished tile: far, ms in the worker, of which placing the trees, count */
+  times?: number[][];
+  private prev?: number[];
+  private prevT = 0;
+  private vel = [0, 0];
   private update(cam: ArrayLike<number>, view?: { fovY: number; aspect: number; forward: ArrayLike<number> }) {
     const S = this.world.meta.root / 2 ** L, half = this.world.meta.root / 2;
     const agl = cam[2] - this.world.heightAt(cam[0], cam[1]);
-    const want = new Map<string, { far: boolean; d: number; i: number; j: number }>();
+    const want = new Map<string, { key: string; far: boolean; d: number; i: number; j: number }>();     // "n" or "f" + tile
     // zoomed in (narrower than the 75 deg default): trees reach farther inside the view, so a long lens doesn't
     // show them thinning out at a fixed distance; the extra tiles are only those in the view cone, so the slots
     // still suffice (WORKPLAN 4.8 loose end). Fade moves out with the reach.
@@ -245,32 +260,45 @@ export class Scatter implements Drawable {
           const cx = x0 + S / 2 - cam[0], cy = y0 + S / 2 - cam[1], cl = Math.hypot(cx, cy);
           if ((cx * fx + cy * fy) / cl < cosC) continue;
         }
-        want.set(key, { far: d > NEAR_M, d, i, j });
+        if (d <= NEAR_LOAD) want.set("n" + key, { key, far: false, d, i, j });
+        const e = Math.hypot(Math.max(Math.abs(x0 - cam[0]), Math.abs(x0 + S - cam[0])), Math.max(Math.abs(y0 - cam[1]), Math.abs(y0 + S - cam[1])), agl);
+        if (e > BAND[0]) want.set("f" + key, { key, far: true, d: d + 1, i, j });
       }
     }
-    // release what is no longer wanted at that density (keep a ready tile until its replacement is ready)
-    for (let s = 0; s < this.slots.length; s++) {
-      const o = this.slots[s];
-      if (!o) continue;
-      const w = want.get(o.key);
-      if (!w) { this.clear(s); continue; }
-      if (w.far !== o.far && !o.ready) this.clear(s);
-    }
-    // request missing tiles, nearest first
-    const order = [...want].sort((a, b) => a[1].d - b[1].d);
-    for (const [key, w] of order) {
+    const id_ = (o: { key: string; far: boolean }) => (o.far ? "f" : "n") + o.key;
+    for (let s = 0; s < this.slots.length; s++) { const o = this.slots[s]; if (o && !want.has(id_(o))) this.clear(s); }
+    const held = new Map<string, Slot>();
+    for (const o of this.slots) if (o) held.set(id_(o), o);
+    // request missing tiles in the order they come into sight: what already shows (nearest first), then by how far the
+    // camera still has to go, ahead of it before beside and behind
+    const now = performance.now(), dt = (now - this.prevT) / 1000;
+    if (this.prev && dt > 0 && dt < 0.5) for (const k of [0, 1]) this.vel[k] = this.vel[k] * 0.9 + 0.1 * (cam[k] - this.prev[k]) / dt;
+    this.prev = [cam[0], cam[1]]; this.prevT = now;
+    const due = (w: { far: boolean; d: number; i: number; j: number }) => {
+      const x = -half + (w.i + 0.5) * S - cam[0], y = -half + (w.j + 0.5) * S - cam[1], l = Math.hypot(x, y) || 1;
+      const reach = w.far ? farM - 150 : BAND[1], gap = w.d - reach;
+      const c = view ? (x * view.forward[0] + y * view.forward[1]) / l : 1;      // 1 in the middle of the view, -1 behind
+      const close = (x * this.vel[0] + y * this.vel[1]) / l;                      // m/s toward it
+      if (gap <= 0) return (w.d / reach) * (c > 0.5 || l < S ? 0.5 : 1);
+      return 1 + gap / Math.max(20, close) + (1 - c);
+    };
+    const order = [...want].filter(([k]) => !held.has(k)).map((e) => [due(e[1]), e] as const).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+    for (const [wk, w] of order) {
       if (this.busy >= WORKERS * 2) break;
-      if (this.slots.some((o) => o && o.key === key && o.far === w.far)) continue;
+      const home = this.home(w.i, w.j);
+      if (this.jobsOn[home] >= 2) continue;
+      const key = w.key;
       const lo = w.far ? NEAR_SLOTS : 0, hi = w.far ? this.slots.length : NEAR_SLOTS;
       let s = -1;
       for (let k = lo; k < hi; k++) if (!this.slots[k]) { s = k; break; }
       if (s < 0) continue;
       const id = this.nextJob++;
-      this.slots[s] = { key, far: w.far, ready: false, job: id };
+      held.set(wk, this.slots[s] = { key, far: w.far, ready: false, job: id, born: 0 });
       this.jobs.set(id, s);
       const [, cap] = this.slotRange(s);
       const job: ScatterJob = { type: "gen", key, i: w.i, j: w.j, far: w.far, cap, id };
-      this.workers[id % WORKERS].postMessage(job);
+      this.workers[home].postMessage(job);
+      this.jobsOn[home]++;
       this.busy++;
     }
     this.stats.tiles = this.slots.filter((o) => o?.ready).length;
@@ -278,16 +306,19 @@ export class Scatter implements Drawable {
     this.stats.pending = this.busy;
     // wanted tiles not yet drawn at the wanted density (capture code waits for 0)
     // ("starved": wanted but every slot of that density is taken, so it will not load; drawn coarser or not at all)
-    let missing = 0, starved = 0;
+    let missing = 0, starved = 0, late = 0;
     const free = (far: boolean) => { const lo = far ? NEAR_SLOTS : 0, hi = far ? this.slots.length : NEAR_SLOTS; for (let k = lo; k < hi; k++) if (!this.slots[k]) return true; return false; };
     const freeNear = free(false), freeFar = free(true);
-    for (const [key, w] of want) {
-      if (this.slots.some((o) => o && o.ready && o.key === key && o.far === w.far)) continue;
-      if (this.slots.some((o) => o && o.key === key && o.far === w.far) || (w.far ? freeFar : freeNear)) missing++;
+    for (const [wk, w] of want) {
+      const o = held.get(wk);
+      if (o?.ready) continue;
+      if (w.d < (w.far ? farM - 150 : BAND[1])) late++;
+      if (o || (w.far ? freeFar : freeNear)) missing++;
       else starved++;
     }
     this.stats.missing = missing;
     this.stats.starved = starved;
+    this.stats.late = late;
   }
 
   prepare(enc: GPUCommandEncoder, ctx: FrameContext) {
@@ -298,16 +329,4 @@ export class Scatter implements Drawable {
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade: number) {
     if (this.visible) this.trees.draw(pass, g, mode, cascade);
   }
-}
-
-/** Bounds of a slot's instances (x, y, z base), padded by the widest crown (20 m) and the tallest tree (55 m). */
-function boxOf(a: Float32Array): Float32Array {
-  const b = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-  for (let k = 0; k < a.length; k += 12) {
-    const x = a[k], y = a[k + 1], z = a[k + 2];
-    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
-    if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
-  }
-  b[0] -= 20; b[1] -= 20; b[2] -= 5; b[3] += 20; b[4] += 20; b[5] += 55;
-  return b;
 }

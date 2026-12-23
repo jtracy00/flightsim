@@ -262,6 +262,32 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       coarseFramePct: +((100 * (world.coarseFrames - c0)) / Math.max(1, world.frames - f0)).toFixed(2), ...world.stats };
   };
 
+  /** Does the ground hold its sharpness in flight? Flies a leg at `alt` m, then a hard 180 deg turn, and reports for each the
+   *  share of the picture drawn from a photo coarser than wanted (late %) and how much of it visibly jumped a level a
+   *  second (pop %/s: 100 = the whole picture, one level). 0 and 0 is a picture that never sharpens in flight. */
+  const steady = async (from: V3, heading: number, alt = 300, speed = 250, secs = 14) => {
+    const out: Record<string, unknown> = {};
+    const h = heading * Math.PI / 180;
+    const start = (t: number) => [from[0] + Math.sin(h) * speed * t, from[1] + Math.cos(h) * speed * t];
+    const look = (x: number, y: number, a: number) => { const z = world.heightAt(from[0], from[1]) + alt; cam.lookAt([x, y, z], [x + Math.sin(a) * 1000, y + Math.cos(a) * 1000, z - 120]); };
+    path = () => { const [x, y] = start(0); look(x, y, h); };
+    await settle(30000);
+    const leg = async (name: string, T: number, at: (t: number) => void) => {
+      frameMs.length = 0; pathT = 0;
+      const w = world.watch = { area: 0, late: 0, pop: 0, fade: 0, level: new Map(), now: new Map() };
+      const f0 = world.frames;
+      await new Promise<void>((done) => { path = (t) => { at(Math.min(t, T)); if (t >= T) done(); }; });
+      const s = [...frameMs].sort((a, b) => a - b), n = world.frames - f0;
+      out[name] = { late_pct: +(100 * w.late / w.area).toFixed(2), pop_pct_s: +(100 * w.pop / (w.area / n) / T).toFixed(1), faded_pct_s: +(100 * w.fade / (w.area / n) / T).toFixed(1), ms_p50: +s[s.length >> 1].toFixed(1), ms_p95: +s[Math.floor(s.length * 0.95)].toFixed(1),
+        over33: s.filter((v) => v > 34).length, frames: n, pages: world.stats.cPages, demand: world.stats.cDemand, fit: world.stats.detailFit };
+    };
+    await leg("straight", secs, (t) => { const [x, y] = start(t); look(x, y, h); });
+    const [ex, ey] = start(secs), R = 1500;
+    await leg("turn", Math.PI * R / speed, (t) => { const a = speed * t / R; look(ex + R * (Math.cos(h) - Math.cos(h + a)), ey - R * (Math.sin(h) - Math.sin(h + a)), h + a); });
+    path = undefined; world.watch = undefined;
+    return out;
+  };
+
   // save a frame to renders/<name>.png through the dev server (reference comparisons)
   const save = async (name: string) => {
     const img = await renderer.capture();
@@ -774,7 +800,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, frameMs, save, probe, flight };
+  (window as any).sim = { cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

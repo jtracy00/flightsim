@@ -10,7 +10,8 @@ struct Inst {
   hB: vec4f,    // coarse height page, same layout
   cA: vec4f,    // colour page: layer, texel x of node SW corner, texel y (from the north edge), texels per grid unit
   ex: vec4f,    // x: fade toward the coarse data while a just-arrived fine tile blends in; y: 1 if the colour page has material weights;
-                // z: what may lie on this patch (1 a runway, 2 painted lines or stream ribbons)
+                // z: what may lie on this patch (1 a runway, 2 painted lines or stream ribbons);
+                // w: the same fade for a just-arrived colour page, negative where the patch has no ring blend
   cB: vec4f,    // the parent level's colour page, same layout: blended in across the morph zone (WORKPLAN 3.3)
 };
 struct WorldP {
@@ -153,7 +154,7 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
   o.clayer = i32(I.cA.x);
   o.cuvB = vec2f(I.cB.y + g.x * I.cB.w, I.cB.z - g.y * I.cB.w) / CN;
   o.clayerB = i32(I.cB.x);
-  o.k = vec2f(km, k);
+  o.k = vec2f(select(max(km, I.ex.w), -I.ex.w, I.ex.w < 0.0), k);
   o.hasMat = I.ex.y;
   return o;
 }

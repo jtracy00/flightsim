@@ -9,7 +9,7 @@ struct CullP {
   lod: vec4f,                // screen-size thresholds: lod0, lod1, cull; w = tan(half fov y)
   info: vec4u,               // total instances, pass index, isShadow, variants
   info2: vec4u,              // visible-list stride per pass, draws per pass
-  fade: vec4f,               // streamed pools: thin out by the instance's random between these distances (m)
+  fade: vec4f,               // streamed pools: thin out by the instance's random between these distances (m); zw: near set gives way to the far set between these
 };
 struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };
 
@@ -26,9 +26,10 @@ struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f };
 @compute @workgroup_size(128)
 fn cull(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
   let ch = chunks[wg.x];
-  let i = ch.x + li;
+  let farSet = (ch.x >> 31u) == 1u;
+  let i = (ch.x & 0x7fffffffu) + li;
   let total = C.info.x;
-  if (i >= ch.y || i >= total) { return; }
+  if (i >= (ch.y & 0xffffffu) || i >= total) { return; }
   let a = inst[i * 3u];
   let b = inst[i * 3u + 1u];
   if (b.x <= 0.0) { return; }   // empty pool entry
@@ -47,6 +48,12 @@ fn cull(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
   }
   let dist = max(length(centre - C.camPos.xyz), 1.0);
   if (C.fade.y > 0.0 && b.w > 1.0 - smoothstep(C.fade.x, C.fade.y, dist)) { return; }
+  // the near and the far set of a tile share each tree's random number, so a tree in both is drawn exactly once at every
+  // distance, and the near set's extra trees go one at a time instead of a tile at a time
+  if (C.fade.w > 0.0) {
+    let k = (1.0 - smoothstep(C.fade.z, C.fade.w, dist)) * f32(ch.y >> 24u) / 255.0;
+    if ((b.w < k) == farSet) { return; }
+  }
   let ss = R / (dist * C.lod.w);
   if (ss < C.lod.z) { return; }
   var lod = 2u;

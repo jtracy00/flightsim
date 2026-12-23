@@ -29,22 +29,27 @@ const CMAX = 13;              // finest colour level (0.3125 m)
 const MAX_INST = 6000;
 const INST_FLOATS = 24;
 const FADE_S = 0.6;
+const FADE_C = 1.2;           // a photo tile that arrives while its patch is on screen blends in over this long
+const RING_LEAD_S = 1.6;      // tiles are fetched this far ahead of being needed, all round the camera
+const RING_MARGIN = 1.12;
+const UPLOADS = 2, UPLOADS_LATE = 4;   // tile uploads a frame (~2 ms of GPU each): arrivals spread out instead of hitching; more while the view waits
 /** Interior vertex steps a patch may be drawn with (its edges always keep every vertex, so neighbours still meet),
  *  and the height error allowed, in pixels at the patch's nearest point. Flat ground at full density was 0.5 M
  *  triangles of 1-3 px, and the GPU shades every 2x2 quad each one touches: ~10 ms a frame (WORKPLAN 12.2). */
 const STEPS = [1, 2, 4, 8, 16];
 const NSHADE_MIPS = 4;
 const H_LAYERS = 320;
-const C_LAYERS_DEFAULT = 512;         // colour + material pages (~0.7 MB each with mips): 512 = ~360 MB; 256 filled up at eye level with 3.1
-/** ?cpages=N: a bigger colour cache. Views narrower than 75 deg (the snapshots' 50-55) need more than 512 pages at full
- *  detail; past the cache the detail distance shrinks to what fits (World.fitCache). The gallery is taken with 896
- *  (~630 MB). Not the default: 1600 pages drove an 8 GB Mac into swap (about 1 frame a second). */
+const C_LAYERS_DEFAULT = 1280;        // colour + material pages, 0.18 MB each as BC7 with mips: 1280 = ~230 MB. The view takes 300-550; the
+                                      // rest holds what lies around and ahead, so nothing sharpens on screen (World.ring)
+/** ?cpages=N: another colour cache size. Past the cache the detail distance shrinks to what fits (World.fitCache). */
 const C_LAYERS = Math.min(2048, Math.max(256, Number(new URLSearchParams((globalThis as { location?: Location }).location?.search ?? "").get("cpages")) || C_LAYERS_DEFAULT));
 const HN = 259, CN = 258;
+const C_MIPS = 7;               // the shader reads level 6 at the most
 const PN = 260;                 // colour / material page side as stored: CN padded to whole 4 x 4 compression blocks
+const RING_PRIO = 5e7;
 const PIN_LEVELS = 2;         // levels 0..2 are loaded up front and never evicted
 const EARTH_R = 6371000;
-const MAX_INFLIGHT = 16;
+const MAX_INFLIGHT = 96, MAX_UNITS = 8;      // tiles, and the packed images they are decoded from
 
 /** A 258 px tile into the 260 px page: the last column and row repeat. */
 // a tile (258 px) onto its page; half: from a 516 px piece of the level below, averaged as the bake does (in stored
@@ -90,6 +95,8 @@ class PageCache {
   }
 }
 
+interface RingTile { kind: "h" | "c"; k: string; u: string; pr: number }
+interface Tile3 { L: number; i: number; j: number; k: string }
 const key = (L: number, i: number, j: number) => `${L}/${i}_${j}`;
 
 /** The sun the region's imagery was most likely flown under (as tools/shots.py photo_sun: the middle flight date at
@@ -158,6 +165,20 @@ export class World {
   private upGroup!: GPUBindGroup;
   private h = new PageCache(H_LAYERS);
   private c = new PageCache(C_LAYERS);
+  private gate: { cost: number; k: string; go: () => void }[] = [];
+  /** wait for a turn to upload: a few tiles a frame */
+  private turn(cost: number, k: string) { return new Promise<void>((go) => this.gate.push({ cost, k, go })); }
+  private lateNow = false;
+  private viewWants = new Set<string>();     // tiles on their way that a drawn patch has asked for
+  private openGate() {
+    const max = this.lateNow ? UPLOADS_LATE : UPLOADS;
+    for (let n = 0; this.gate.length && n < max; ) {
+      // what the picture is waiting for goes first
+      let at = this.lateNow || this.viewWants.size ? this.gate.findIndex((g) => this.viewWants.has(g.k)) : 0;
+      if (at < 0) at = 0;
+      const g = this.gate.splice(at, 1)[0]; n += g.cost; g.go();
+    }
+  }
   private wants = new Map<string, number>();   // "h:L/i_j" -> priority (lower first)
   private inflight = 0;
   private frame = 0;
@@ -205,8 +226,9 @@ export class World {
     else if (this.fit < 1 && this.demand.size * 1.55 < cap) this.fit = Math.min(1, this.fit * 2 ** 0.25);   // a step back up costs at most x1.41
     this.demand.clear();
   }
-  private setZoom(fovY: number) {
-    const z = Math.min(4, Math.max(1, Math.tan((75 * Math.PI) / 360) / Math.tan(fovY / 2)));
+  private setZoom(fovY: number, vh: number) {
+    // the ranges keep a texel near a pixel at 800 lines; a taller window has smaller pixels
+    const z = Math.min(4, Math.max(1, (Math.tan((75 * Math.PI) / 360) / Math.tan(fovY / 2)) * Math.max(1, vh / 800)));
     const zq = 2 ** (Math.round(Math.log2(z) * 4) / 4) * this.fit;   // quarter-octave steps: the morph uniforms rarely change
     if (zq === this.zoom) return;
     this.zoom = zq;
@@ -252,7 +274,7 @@ export class World {
     const L = this.meta.layers;
     this.index = { height: L.height.tiles as Index["height"], colour: L.colour.tiles as Index["colour"], mask: L.mask?.tiles as Index["mask"] };
     const cExt = (L.colour as { ext?: string }).ext ?? ".webp", packed = !!this.meta.pack;
-    this.files = await Files.open(this.base, packed, cExt, 16);
+    this.files = await Files.open(this.base, packed, cExt, 20);
     for (let k = 0; k < 2; k++) {
       const w = new Worker(new URL("./height_worker.ts", import.meta.url), { type: "module" });
       w.postMessage({ type: "init", base: this.base, packed, cExt });
@@ -271,8 +293,8 @@ export class World {
     }
     // colour and material pages are compressed on the GPU as they arrive (bc7.ts): 360 -> 90 MB for 512 pages
     this.bc = bc7(d);
-    this.cTex = this.bc.array(PN, PN, C_LAYERS, 9, true, "colour pages");
-    this.mTex = this.bc.array(PN, PN, C_LAYERS, 9, false, "material pages");
+    this.cTex = this.bc.array(PN, PN, C_LAYERS, C_MIPS, true, "colour pages");
+    this.mTex = this.bc.array(PN, PN, C_LAYERS, C_MIPS, false, "material pages");
     const inTex = (format: GPUTextureFormat, label: string, n = 2 * CN) => d.createTexture({ size: [n, n], format, label,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
     this.cIn = inTex("rgba8unorm-srgb", "colour tile in");
@@ -280,8 +302,8 @@ export class World {
     this.mIn = inTex("rgba8unorm", "mask tile in");
     this.mUp = inTex("rgba8unorm", "coarse mask in", CN);
     this.padU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.cStage = this.bc.stage(PN, PN, 9, true);
-    this.mStage = this.bc.stage(PN, PN, 9, false, GPUTextureUsage.STORAGE_BINDING);
+    this.cStage = this.bc.stage(PN, PN, C_MIPS, true);
+    this.mStage = this.bc.stage(PN, PN, C_MIPS, false, GPUTextureUsage.STORAGE_BINDING);
     const pm = shader(d, PAD_WGSL, "page pad");
     const padder = (format: GPUTextureFormat, src: GPUTexture, dst: GPUTexture) => {
       const pipe = d.createRenderPipeline({ layout: "auto", vertex: { module: pm, entryPoint: "vs" }, fragment: { module: pm, entryPoint: "fs", targets: [{ format }] } });
@@ -524,6 +546,7 @@ export class World {
         const t = await this.heightTile(+L, i, j);
         this.bytes += t.bytes;
         const heights = t.heights;
+        if (!pinned) await this.turn(2, `h:${k}`);
         const layer = cache.alloc(this.frame);
         if (layer == null) return;
         this.device.queue.writeTexture({ texture: this.hTex, origin: [0, 0, layer] }, heights, { bytesPerRow: HN * 2, rowsPerImage: HN }, [HN, HN, 1]);
@@ -541,6 +564,7 @@ export class World {
           own ? this.files.tile("m", lv, ti, tj) : up ? this.files.tile("m", 11, ti >> (lv - 11), tj >> (lv - 11)) : null]);
         if (!col) throw new Error(`${k}: no colour tile`);
         this.bytes += col.bytes;
+        if (!pinned) await this.turn(1, `c:${k}`);
         const layer = cache.alloc(this.frame);
         if (layer == null) return;
         const q = this.device.queue;
@@ -566,7 +590,7 @@ export class World {
           }
           this.bc.encode(this.mStage, this.mTex, layer);
         }
-        cache.pages.set(k, { layer, used: this.frame, pinned, mask });
+        cache.pages.set(k, { layer, used: this.frame, pinned, mask, born: pinned ? undefined : performance.now() });
       }
       this.loaded++;
     } catch (e) {
@@ -601,15 +625,21 @@ export class World {
     });
   }
 
+  /** units being read: tiles in them */
+  private units = new Map<string, number>();
   private pump() {
     if (this.inflight >= MAX_INFLIGHT || !this.wants.size) return;
     const list = [...this.wants].sort((a, b) => a[1] - b[1]);
     const room = { h: this.h.room(this.frame), c: this.c.room(this.frame) };
-    for (const [w] of list) {
+    for (const [w, pr] of list) {
       if (this.inflight >= MAX_INFLIGHT) break;
-      const kind = w[0] as "h" | "c";
+      const kind = w[0] as "h" | "c", k = w.slice(2), [l, ij] = k.split("/"), [i, j] = ij.split("_").map(Number);
+      const u = this.files.unit(kind, +l, i, j), n = this.units.get(u) ?? 0;
+      // a decode costs ~20-60 ms and serves up to 16 tiles: the limit is on decodes, with room left for what the view needs
+      if (!n && this.units.size >= (pr >= RING_PRIO ? MAX_UNITS - 2 : MAX_UNITS)) continue;
       if (room[kind]-- <= 0) continue;                   // nowhere to put it: fetching would only throw it away
-      void this.fetchTile(kind, w.slice(2));
+      this.units.set(u, n + 1);
+      void this.fetchTile(kind, k).finally(() => { const m = this.units.get(u)! - 1; if (m) this.units.set(u, m); else this.units.delete(u); });
     }
   }
 
@@ -640,10 +670,12 @@ export class World {
           const n = L + 1, [ni, nj] = this.tileOf(n, x, y);
           const wk = `${kind}:${key(n, ni, nj)}`;
           const pr = n * 1e6 + prio;
-          if (!cache.pending.has(key(n, ni, nj)) && (!this.wants.has(wk) || this.wants.get(wk)! > pr)) this.wants.set(wk, pr);
+          if (cache.pending.has(key(n, ni, nj))) this.viewWants.add(wk);
+          else if ((!this.wants.has(wk) || this.wants.get(wk)! > pr)) this.wants.set(wk, pr);
           if (target - L >= 2) {                         // 3.2: and the wanted level itself, in parallel
             const [ti, tj] = this.tileOf(target, x, y), tk = `${kind}:${key(target, ti, tj)}`, tp = n * 1e6 + 5e5 + prio;
-            if (!cache.pending.has(key(target, ti, tj)) && !cache.pages.has(key(target, ti, tj)) && (!this.wants.has(tk) || this.wants.get(tk)! > tp)) this.wants.set(tk, tp);
+            if (cache.pending.has(key(target, ti, tj))) this.viewWants.add(tk);
+            else if (!cache.pages.has(key(target, ti, tj)) && (!this.wants.has(tk) || this.wants.get(tk)! > tp)) this.wants.set(tk, tp);
           }
           if (target - L >= 2) this.stalls++;
         }
@@ -653,17 +685,20 @@ export class World {
     return undefined;
   }
 
+  /** Ground height from one resident page. */
+  private sample(t: { L: number; i: number; j: number; p: Page }, x: number, y: number): number {
+    const H = t.p.heights;
+    if (!H) return 0;
+    const S = this.tileSize(t.L), s = S / this.meta.cells, h = this.meta.root / 2;
+    const cx = (x - (-h + t.i * S)) / s + 1, ry = ((-h + (t.j + 1) * S) - y) / s + 1;
+    const c0 = Math.min(HN - 2, Math.max(0, Math.floor(cx))), r0 = Math.min(HN - 2, Math.max(0, Math.floor(ry)));
+    const fx = cx - c0, fy = ry - r0, o = r0 * HN + c0;
+    return (((H[o] * (1 - fx) + H[o + 1] * fx) * (1 - fy) + (H[o + HN] * (1 - fx) + H[o + HN + 1] * fx) * fy) - this.meta.height_offset) * this.meta.height_scale;
+  }
   heightAt(x: number, y: number): number {
     for (let L = 11; L >= 0; L--) {
-      const [i, j] = this.tileOf(L, x, y);
-      const p = this.h.pages.get(key(L, i, j));
-      if (!p?.heights) continue;
-      const S = this.tileSize(L), s = S / this.meta.cells, h = this.meta.root / 2;
-      const cx = (x - (-h + i * S)) / s + 1, ry = ((-h + (j + 1) * S) - y) / s + 1;
-      const c0 = Math.min(HN - 2, Math.max(0, Math.floor(cx))), r0 = Math.min(HN - 2, Math.max(0, Math.floor(ry)));
-      const fx = cx - c0, fy = ry - r0;
-      const g = (c: number, r: number) => (p.heights![r * HN + c] - this.meta.height_offset) * this.meta.height_scale;
-      return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
+      const [i, j] = this.tileOf(L, x, y), p = this.h.pages.get(key(L, i, j));
+      if (p?.heights) return this.sample({ L, i, j, p }, x, y);
     }
     return 0;
   }
@@ -692,37 +727,80 @@ export class World {
     this.device.queue.writeBuffer(this.gParams, 0, this.gU);
   }
 
+  /** What never changes about a quadtree node: its height range and whether finer data exists below it. Looked up for
+   *  some 1500 nodes a frame; building the string keys each time was half the terrain's CPU time. */
+  private nodes = new Map<number, { zmin: number; zmax: number; finer: boolean }>();
+  private node(L: number, i: number, j: number) {
+    const id = (L * 16384 + i) * 16384 + j;
+    let n = this.nodes.get(id);
+    if (n) return n;
+    const s = this.tileSize(L), H = this.meta.root / 2, cx = -H + (i + 0.5) * s, cy = -H + (j + 0.5) * s;
+    // conservative: min/max of the finest indexed height tile at or above the node's data level
+    let mm: [number, number] = [0, 2000];
+    for (let T = Math.max(0, L - HD); T >= 0; T--) {
+      const [a, b] = this.tileOf(T, cx, cy), q = this.index.height[T]?.[`${a}_${b}`];
+      if (q) { mm = q; break; }
+    }
+    // only refine where finer data exists for the children
+    const T = L + 1 - HD, C = Math.min(L + 1, CMAX);
+    const finer = T <= 0 || this.available("height", T, ...this.tileOf(T, cx, cy)) || (L + 1 <= CMAX && this.available("colour", C, ...this.tileOf(C, cx, cy)));
+    if (this.nodes.size > 200000) this.nodes.clear();
+    this.nodes.set(id, n = { zmin: mm[0], zmax: mm[1], finer });
+    return n;
+  }
+  /** The tiles a drawn patch wants (its own level's, or the finest there is, and the parents'), also fixed. */
+  private patches = new Map<number, { hw: Tile3; hp: Tile3; cw: Tile3; cp: Tile3 }>();
+  private patch(L: number, cx: number, cy: number, quad: boolean) {
+    const s = this.tileSize(quad ? L + 1 : L), H = this.meta.root / 2;
+    const id = ((quad ? 16 : 0) + L) * 2 ** 30 + Math.floor((cx + H) / s) * 32768 + Math.floor((cy + H) / s);
+    let q = this.patches.get(id);
+    if (q) return q;
+    const at = (ik: "height" | "colour", l: number): Tile3 => {
+      for (; l > 0; l--) { const [i, j] = this.tileOf(l, cx, cy); if (this.available(ik, l, i, j)) break; }
+      const [i, j] = this.tileOf(l, cx, cy);
+      return { L: l, i, j, k: key(l, i, j) };
+    };
+    const want = Math.max(0, L - HD), cw = at("colour", Math.min(L, CMAX));
+    if (this.patches.size > 100000) this.patches.clear();
+    this.patches.set(id, q = { hw: at("height", want), hp: at("height", Math.max(0, want - 1)), cw, cp: at("colour", Math.max(0, cw.L - 1)) });
+    return q;
+  }
+  /** Deepest resident page at or above a wanted tile. */
+  private get(kind: "h" | "c", t: Tile3, x: number, y: number, prio: number) {
+    const p = (kind === "h" ? this.h : this.c).pages.get(t.k);
+    if (p) { p.used = this.frame; return { L: t.L, i: t.i, j: t.j, p }; }
+    return this.resolve(kind, t.L, x, y, prio);
+  }
+
   prepare(_enc: GPUCommandEncoder, ctx: FrameContext) {
     this.frame++;
     this.writeRunways(ctx.cam.pos);
     this.wants.clear();
     const cam = ctx.cam.pos;
-    let eye: ArrayLike<number> = cam;                    // the selection's viewpoint (moved ahead once for prefetch)
+    const eye: ArrayLike<number> = cam;
     const planes = frustumPlanes(ctx.viewProj);
     const R = this.meta.root, H = R / 2;
-    let full: number[] = [], quad: number[] = [];
+    const full: number[] = [], quad: number[] = [];
     this.fitCache();
-    this.setZoom(ctx.cam.fovY);
+    const vh = (globalThis as { document?: Document }).document?.querySelector("canvas")?.height ?? 800;
+    this.openGate();
+    this.viewWants.clear();
+    this.setZoom(ctx.cam.fovY, vh);
     const zr = this.zoom;
 
     const zRange = (L: number, x0: number, y0: number, s: number): [number, number] => {
-      // conservative: min/max of the finest indexed height tile at or above the node's data level
-      let T = Math.max(0, L - HD);
-      for (; T >= 0; T--) {
-        const [i, j] = this.tileOf(T, x0 + s / 2, y0 + s / 2);
-        const mm = this.index.height[T]?.[`${i}_${j}`];
-        if (mm) return mm;
-      }
-      return [0, 2000];
+      const n = this.node(L, Math.round((x0 + H) / s), Math.round((y0 + H) / s));
+      return [n.zmin, n.zmax];
     };
     const nodeBox = (L: number, i: number, j: number) => {
       const s = R / 2 ** L, x0 = -H + i * s, y0 = -H + j * s;
-      let [zmin, zmax] = zRange(L, x0, y0, s);
+      const nd = this.node(L, i, j);
+      let zmin = nd.zmin, zmax = nd.zmax;
       // curvature: farther ground sits lower in the camera's frame
       const dx = Math.max(Math.abs(x0 - eye[0]), Math.abs(x0 + s - eye[0])), dy = Math.max(Math.abs(y0 - eye[1]), Math.abs(y0 + s - eye[1]));
       zmin -= (dx * dx + dy * dy) / (2 * EARTH_R);
       zmax += 5;
-      return { x0, y0, s, zmin, zmax };
+      return { x0, y0, s, zmin, zmax, finer: nd.finer };
     };
     type B = ReturnType<typeof nodeBox>;
     const sphereHits = (b: B, r: number) => {
@@ -732,20 +810,11 @@ export class World {
       return dx * dx + dy * dy + dz * dz <= r * r;
     };
     const visible = (b: B) => boxVisible(planes, [b.x0 - eye[0], b.y0 - eye[1], b.zmin - eye[2]], [b.x0 + b.s - eye[0], b.y0 + b.s - eye[1], b.zmax - eye[2]]);
-    // only refine where finer data exists for the children
-    const finerData = (L: number, b: B) => {
-      const T = L + 1 - HD;
-      if (T <= 0) return true;
-      const [i, j] = this.tileOf(T, b.x0 + b.s / 2, b.y0 + b.s / 2);
-      const C = Math.min(L + 1, CMAX);
-      return this.available("height", T, i, j) || (L + 1 <= CMAX && this.available("colour", C, ...this.tileOf(C, b.x0 + b.s / 2, b.y0 + b.s / 2)));
-    };
-
     const sel = (L: number, i: number, j: number): boolean => {
       const b = nodeBox(L, i, j);
       if (!visible(b)) return true;
       if (!sphereHits(b, this.ranges[L] * zr)) return false;
-      if (L === LMAX || !finerData(L, b) || !sphereHits(b, this.ranges[L + 1] * zr)) { full.push(L, b.x0, b.y0, b.s); return true; }
+      if (L === LMAX || !b.finer || !sphereHits(b, this.ranges[L + 1] * zr)) { full.push(L, b.x0, b.y0, b.s); return true; }
       for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) {
         const ci = i * 2 + di, cj = j * 2 + dj;
         if (!sel(L + 1, ci, cj)) {
@@ -755,7 +824,6 @@ export class World {
       }
       return true;
     };
-    // 3.2 prefetch: select from where the camera will be in 1.5 s and queue those tiles behind the visible ones
     const t0 = performance.now();
     if (this.prevCam && t0 > this.prevT) {
       const dt = Math.min(0.25, (t0 - this.prevT) / 1000);
@@ -763,18 +831,6 @@ export class World {
     }
     this.prevCam = [cam[0], cam[1], cam[2]];
     this.prevT = t0;
-    if (Math.hypot(this.vel[0], this.vel[1]) > 30) {
-      eye = [cam[0] + this.vel[0] * 1.5, cam[1] + this.vel[1] * 1.5, cam[2] + this.vel[2] * 1.5];
-      sel(0, 0, 0);
-      const ahead = [...full, ...quad];
-      for (let k = 0; k < ahead.length; k += 4) {
-        const L = ahead[k], c = ahead[k + 3] / 2, cx = ahead[k + 1] + c, cy = ahead[k + 2] + c;
-        const pr = 5e7 + Math.hypot(cx - eye[0], cy - eye[1]);
-        this.resolve("h", Math.max(0, L - HD), cx, cy, pr);
-        this.resolve("c", Math.min(L, CMAX), cx, cy, pr);
-      }
-      full = []; quad = []; eye = cam;
-    }
     if (!sel(0, 0, 0)) { const b = nodeBox(0, 0, 0); full.push(0, b.x0, b.y0, b.s); }
     // depth range of the selected ground along the view, for the shadow cascades: ground at the boxes' zmin
     // bounds the far side; the near side allows CONTENT_UP above zmax for trees and towers
@@ -799,7 +855,6 @@ export class World {
     const out = new Float32Array((full.length + quad.length) / 4 * INST_FLOATS);
     const now = performance.now();
     let n = 0;
-    const vh = (globalThis as { document?: Document }).document?.querySelector("canvas")?.height ?? 800;
     const pxK = 2 * Math.tan(ctx.cam.fovY / 2) / vh;       // metres per pixel per metre of distance
     const tpx: [number, number][] = [];
     let coarse = 0;
@@ -821,24 +876,34 @@ export class World {
       const cx = x0 + area / 2, cy = y0 + area / 2;
       const dist = Math.hypot(cx - cam[0], cy - cam[1]);
       const want = Math.max(0, L - HD);
-      const hA = this.resolve("h", want, cx, cy, dist);
+      const pt = this.patch(L, cx, cy, !!quadArea);
+      const hA = this.get("h", pt.hw, cx, cy, dist);
       if (!hA) return;
-      const hB = hA.L === want && want > 0 ? (this.resolve("h", want - 1, cx, cy, dist) ?? hA) : hA;
+      const hB = hA.L === want && want > 0 ? (this.get("h", pt.hp, cx, cy, dist) ?? hA) : hA;
       // imagery at the patch's own level (a level-L colour tile covers exactly a level-L node): with the CDLOD
       // ranges that keeps a texel near one pixel (WORKPLAN 3.1); one level coarser drew 2.5 m texels at 400 m
-      const cA = this.resolve("c", Math.min(L, CMAX), cx, cy, dist) ?? this.fallbackC;
-      {
-        let l = Math.min(L, CMAX);
-        while (l > 0 && !this.available("colour", l, ...this.tileOf(l, cx, cy))) l--;
-        this.demand.add(key(l, ...this.tileOf(l, cx, cy)));
-        if (l === L && l > 0) this.demand.add(key(l - 1, ...this.tileOf(l - 1, cx, cy)));
-      }
+      const cA = this.get("c", pt.cw, cx, cy, dist) ?? this.fallbackC;
+      this.demand.add(pt.cw.k);
+      if (pt.cw.L === L && L > 0) this.demand.add(pt.cp.k);
       // texels per pixel at the patch's nearest point (WORKPLAN 3.1 debug stat): want and resident
       const dx = Math.max(x0 - cam[0], 0, cam[0] - x0 - area), dy = Math.max(y0 - cam[1], 0, cam[1] - y0 - area);
-      const dn = Math.max(1, Math.hypot(dx, dy, cam[2] - (this.heightAt(cx, cy) || 0)));
+      const gz = this.sample(hA, cx, cy), dn = Math.max(1, Math.hypot(dx, dy, cam[2] - gz));
       const pf = dn * pxK;
       tpx.push([this.tileSize(L) / 256 / pf, this.tileSize(cA.L) / 256 / pf]);
-      if (cA.L < Math.min(L, CMAX) && this.available("colour", Math.min(L, CMAX), ...this.tileOf(Math.min(L, CMAX), cx, cy))) coarse++;
+      // a tile that has just come in while on screen blends in from its parent
+      const cAge = cA.p.born ? (now - cA.p.born) / 1000 : Infinity, fresh = cAge < FADE_C && cA.L > 0;
+      const late = cA.L < pt.cw.L;
+      if (late) coarse++;
+      if (this.watch) {
+        // how much of the picture this patch fills (flat ground, solid angle), and whether its photo just changed level
+        const dm = Math.max(dn, Math.hypot(cx - cam[0], cy - cam[1], cam[2] - gz));
+        const w = area * area * Math.max(1, cam[2] - gz) / dm ** 3;
+        const W = this.watch, id = `${L}/${x0}_${y0}_${quadArea ? 1 : 0}`, was = W.level.get(id);
+        W.area += w; if (late) W.late += w;
+        if (was !== undefined && cA.L > was && !fresh) W.pop += w * (cA.L - was);
+        if (was !== undefined && cA.L > was && fresh) W.fade += w * (cA.L - was);
+        W.now.set(id, cA.L);
+      }
       const o = n * INST_FLOATS;
       out.set([x0 - cam[0], y0 - cam[1], size, L], o);
       const page = (t: { L: number; i: number; j: number; p: Page }, cells: number, apron: number, base: number) => {
@@ -849,12 +914,15 @@ export class World {
       page(hB, this.meta.cells, 1, 8);
       page(cA, this.meta.cells, 1, 12);
       // parent-level colour for the morph-zone blend (same page where the patch is past the finest colour level)
-      const cB = L <= CMAX && cA.L === Math.min(L, CMAX) && cA.L > 0 ? (this.resolve("c", cA.L - 1, cx, cy, dist) ?? cA) : cA;
+      const morphs = L <= CMAX && cA.L === Math.min(L, CMAX) && cA.L > 0;
+      const cB = morphs || fresh ? ((cA.L === pt.cw.L ? this.get("c", pt.cp, cx, cy, dist) : this.resolve("c", cA.L - 1, cx, cy, dist)) ?? cA) : cA;
       page(cB, this.meta.cells, 1, 20);
       const age = (now - (hA.p.born ?? 0)) / 1000;
       out[o + 16] = hB !== hA && age < FADE_S ? 1 - age / FADE_S : 0;
       out[o + 17] = cA.p.mask ? 1 : 0;
       out[o + 18] = flagsOf(x0, y0, area);
+      const cf = fresh ? 1 - cAge / FADE_C : 0;
+      out[o + 19] = morphs ? cf : -cf;                   // negative: no ring blend on this patch, only the fade
       // the coarsest interior whose height error stays under stepErrPx (the parent page's too, for the morph)
       let st = 0;
       if (L > HD && !this.fullDensity) {
@@ -873,6 +941,8 @@ export class World {
     for (let k = 0; k < quad.length; k += 4) emit(quad[k], quad[k + 1], quad[k + 2], quad[k + 3], quad[k + 3] / 2);
     this.nQuad = n - this.nFull;
     this.frames++;
+    if (this.watch) { this.watch.level = this.watch.now; this.watch.now = new Map(); }
+    this.lateNow = coarse / Math.max(1, n) > 0.03;
     if (n && coarse / n > 0.1) this.coarseFrames++;       // 3.2: a frame where >10 % of patches wait on imagery
     if (tpx.length) {
       const q = (k: 0 | 1, f: number) => { const v = tpx.map((t) => t[k]).sort((a, b) => a - b); return +v[Math.min(v.length - 1, Math.floor(f * v.length))].toFixed(2); };
@@ -891,13 +961,74 @@ export class World {
       }
       this.device.queue.writeBuffer(this.instBuf, 0, sorted);
     }
+    this.ring(ctx);
     this.pump();
+  }
+
+  /** What the view will need next: every tile within reach of its level's ring all round the camera, a little larger
+   *  than drawn and moved ahead by RING_LEAD_S. Turning or flying on then finds its tiles already there, and the ring's
+   *  own blend is the only change of sharpness, out where a texel is about a pixel. Fills the cache, most urgent first. */
+  private ringList: RingTile[] = [];
+  private ringNext: RingTile[] = [];
+  private ringLevel = 0;
+  private ring(ctx: FrameContext) {
+    // one level a frame, the finished list swapped in every CMAX - PIN_LEVELS + 1 frames (~0.2 s): all at once took 12-19 ms
+    const cam = ctx.cam.pos, H = this.meta.root / 2, f = ctx.cam.forward, fl = Math.hypot(f[0], f[1]);
+    const add = (kind: "h" | "c", l: number, r3: number, inner3: number) => {
+      const sp = Math.hypot(this.vel[0], this.vel[1]), lead = Math.min(700, sp * RING_LEAD_S);
+      const up = Math.max(0, cam[2] - this.heightAt(cam[0], cam[1]));
+      const vx = sp > 5 ? this.vel[0] / sp : 0, vy = sp > 5 ? this.vel[1] / sp : 0;
+      const ground = (r: number) => Math.sqrt(Math.max(0, r * r - up * up));
+      const r = ground(r3 * RING_MARGIN), rin = ground(inner3) * 0.9;
+      if (r <= 0) return;
+      const S = this.tileSize(l), R = r + lead, tiles = this.index[kind === "h" ? "height" : "colour"][l];
+      if (!tiles) return;
+      for (let j = Math.floor((cam[1] - R + H) / S); j <= Math.floor((cam[1] + R + H) / S); j++)
+        for (let i = Math.floor((cam[0] - R + H) / S); i <= Math.floor((cam[0] + R + H) / S); i++) {
+          const x0 = -H + i * S - cam[0], y0 = -H + j * S - cam[1], x = x0 + S / 2, y = y0 + S / 2, d = Math.hypot(x, y);
+          // tiles well behind the view are left to the cache: flown over a moment ago, they are mostly still there
+          const off = fl > 0.1 && d > S * 1.5 ? Math.acos(Math.max(-1, Math.min(1, (x * f[0] + y * f[1]) / (d * fl)))) : 0;
+          if (off > 1.5) continue;
+          const near = Math.hypot(Math.max(x0, 0, -x0 - S), Math.max(y0, 0, -y0 - S));
+          const along = Math.max(0, Math.min(lead, x * vx + y * vy));
+          const then = Math.hypot(Math.max(x0 - vx * along, 0, -x0 - S + vx * along), Math.max(y0 - vy * along, 0, -y0 - S + vy * along));
+          if (Math.min(near, then) > r) continue;
+          if (rin > 0 && Math.hypot(Math.max(Math.abs(x0), Math.abs(x0 + S)), Math.max(Math.abs(y0), Math.abs(y0 + S))) < rin) continue;   // drawn from finer tiles
+          if (!tiles[`${i}_${j}`]) continue;
+          this.ringNext.push({ kind, k: key(l, i, j), u: this.files.unit(kind, l, i, j), pr: Math.max(0, near / Math.max(r, 1) - 0.9) * 2 + Math.max(0, off - 0.6) });
+        }
+    };
+    const l = CMAX - this.ringLevel;
+    add("c", l, this.ranges[l] * this.zoom, l < CMAX ? this.ranges[l + 1] * this.zoom * 0.62 : 0);
+    if (l <= LMAX - HD) add("h", l, this.ranges[l + HD] * this.zoom, l < LMAX - HD ? this.ranges[l + HD + 1] * this.zoom * 0.62 : 0);
+    this.ringLevel = l === PIN_LEVELS + 1 ? 0 : CMAX - l + 1;
+    if (this.ringLevel === 0) {
+      // the pack holds 4 x 4 tiles to an image: fetched together they cost one decode instead of up to sixteen
+      const best = new Map<string, number>();
+      for (const t of this.ringNext) best.set(t.u, Math.min(best.get(t.u) ?? Infinity, t.pr));
+      this.ringList = this.ringNext.map((t) => ({ t, b: best.get(t.u)! })).sort((a, b) => a.b - b.b || (a.t.u < b.t.u ? -1 : a.t.u > b.t.u ? 1 : a.t.pr - b.t.pr)).map((q) => q.t);
+      this.ringNext = [];
+    }
+    // only as much as fits beside what the view uses now
+    let c = C_LAYERS - 24, h = H_LAYERS - 12;
+    for (const p of this.c.pages.values()) if (p.used >= this.frame || p.pinned) c--;
+    for (const p of this.h.pages.values()) if (p.used >= this.frame || p.pinned) h--;
+    for (let n = 0; n < this.ringList.length; n++) {
+      const t = this.ringList[n];
+      const cache = t.kind === "h" ? this.h : this.c, p = cache.pages.get(t.k);
+      if (p && p.used >= this.frame) continue;
+      if ((t.kind === "h" ? h-- : c--) <= 0) continue;
+      if (p) p.used = this.frame;
+      else if (!cache.pending.has(t.k)) { const w = `${t.kind}:${t.k}`; if (!this.wants.has(w)) this.wants.set(w, RING_PRIO + n); }
+    }
   }
 
   texelsPerPx: Record<string, number> = {};
   private tris = 0;
   frames = 0;
   coarseFrames = 0;
+  /** look-dev (sim.steady): share of the picture waiting for its photo tile, and how much of it changed sharpness on screen */
+  watch?: { area: number; late: number; pop: number; fade: number; level: Map<string, number>; now: Map<string, number> };
   private vel = [0, 0, 0];
   private prevCam?: number[];
   viewDepth?: [number, number];

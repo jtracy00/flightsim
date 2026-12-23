@@ -37,6 +37,8 @@ export class Trees implements Drawable {
   lodScreen = [0.16, 0.1, 0.0015];
   /** streamed pools: trees thin out to none between these camera distances (m); [0, 0] = off */
   fade: [number, number] = [0, 0];
+  /** streamed pools with a near and a far set per tile: they change over, tree by tree, between these distances (m) */
+  band: [number, number] = [0, 0];
   /** shadow cascades this set casts into (the photo already carries the far trees' shadows) */
   shadowCascades = 3;
   /** crowns smaller than this (m) cast no shadow */
@@ -55,7 +57,7 @@ export class Trees implements Drawable {
   private chunkCPU!: Uint32Array;
   /** streamed pools: the filled instance ranges and their bounds (x0, y0, z0, x1, y1, z1, crowns included);
    *  each pass culls only ranges whose box touches its frustum. Without it the whole pool is culled. */
-  ranges?: () => { start: number; count: number; box: ArrayLike<number> }[];
+  ranges?: () => { start: number; count: number; box: ArrayLike<number>; near?: number; far?: boolean }[];
   private cullGroups: GPUBindGroup[] = [];
   private cullPipe!: GPUComputePipeline;
   private drawBuf!: GPUBuffer;
@@ -396,7 +398,7 @@ export class Trees implements Drawable {
     enc.copyBufferToBuffer(this.argsTemplate, 0, this.argsBuf, 0, this.argsTemplate.size);
     const tanY = Math.tan(ctx.cam.fovY / 2);
     const skip = (p: number) => p > 0 && (!ctx.cascadeUpdate[p - 1] || p - 1 >= this.shadowCascades);
-    const ranges = this.ranges ? this.ranges() : [{ start: 0, count: this.total, box: null as ArrayLike<number> | null }];
+    const ranges = this.ranges ? this.ranges() : [{ start: 0, count: this.total, box: null as ArrayLike<number> | null, near: 1, far: false }];
     const nChunks: number[] = new Array(PASSES).fill(0);
     for (let p = 0; p < PASSES; p++) {
       if (skip(p)) continue;
@@ -420,7 +422,7 @@ export class Trees implements Drawable {
       u.set([...ctx.cam.pos, p > 0 ? Math.max(ctx.cascadeTexel[p - 1] * 0.8, this.minShadowR) : 0], 32);
       u.set([this.lodScreen[0], this.lodScreen[1], p === 0 ? this.lodScreen[2] : this.lodScreen[2] * 3, tanY], 36);
       new Uint32Array(u.buffer).set([this.total, p, p > 0 ? 1 : 0, this.nv, this.stride, this.nDraw, 0, 0], 40);
-      u.set([this.fade[0], this.fade[1], 0, 0], 48);
+      u.set([this.fade[0], this.fade[1], this.band[0], this.band[1]], 48);
       d.queue.writeBuffer(this.cullBufs[p], 0, u);
       // chunk list: ranges whose box is inside every plane (camera-relative), 128 instances per workgroup
       const cp = ctx.cam.pos, out = this.chunkCPU, cap = out.length / 2;
@@ -437,9 +439,16 @@ export class Trees implements Drawable {
             if (pl[0] * x + pl[1] * y + pl[2] * z + pl[3] < 0) { inside = false; break; }
           }
           if (!inside) continue;
+          // a set none of whose trees show at this distance: near ones all beyond the changeover, far ones all before it
+          if (this.band[1] > 0) {
+            const mn = Math.hypot(...[0, 1, 2].map((k) => Math.max(b[k] - cp[k], 0, cp[k] - b[k + 3])));
+            const mx = Math.hypot(...[0, 1, 2].map((k) => Math.max(cp[k] - b[k], b[k + 3] - cp[k])));
+            if (r.far ? mx < this.band[0] && r.near === 1 : mn > this.band[1]) continue;
+          }
         }
-        const end = r.start + r.count;
-        for (let c = r.start; c < end && n < cap; c += 128) { out[2 * n] = c; out[2 * n + 1] = Math.min(c + 128, end); n++; }
+        // packed: far set in the start's top bit, how far the tile's near set has come in (0..255) in the end's top byte
+        const end = r.start + r.count, hi = r.far ? 0x80000000 : 0, up = Math.round((r.near ?? 1) * 255) * 0x1000000;
+        for (let c = r.start; c < end && n < cap; c += 128) { out[2 * n] = c + hi; out[2 * n + 1] = Math.min(c + 128, end) + up; n++; }
       }
       nChunks[p] = n;
       if (n) d.queue.writeBuffer(this.chunkBufs[p], 0, out, 0, n * 2);

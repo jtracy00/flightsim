@@ -22,10 +22,12 @@ class Lru<V> {
 export class Files {
   private idx: Index | null = null;
   private images: Lru<Promise<ImageBitmap | null>>;
+  private masks: Lru<Promise<ImageBitmap | null>>;     // on their own: one mask image serves 256 fine photo tiles
   private hu: Lru<Promise<{ h: Uint16Array; N: number; bytes: number } | null>>;
   private constructor(readonly base: string, readonly packed: boolean, private cExt: string, keep: number) {
     // a decoded unit is ~4 MB; closing one still being copied would fail, so evicted ones are left to the collector
     this.images = new Lru(keep);
+    this.masks = new Lru(Math.ceil(keep * 0.6));
     this.hu = new Lru(keep);
   }
   static async open(base: string, packed: boolean, cExt = ".avif", keep = 8): Promise<Files> {
@@ -59,11 +61,12 @@ export class Files {
   }
 
   private image(key: string, load: () => Promise<ArrayBuffer | null>): Promise<ImageBitmap | null> {
-    let p = this.images.get(key);
+    const lru = key[0] === "m" ? this.masks : this.images;
+    let p = lru.get(key);
     if (!p) {
       p = load().then((b) => (b ? createImageBitmap(new Blob([b]), { colorSpaceConversion: "none", premultiplyAlpha: "none" }) : null));
-      p.catch(() => this.images.delete(key));
-      this.images.set(key, p);
+      p.catch(() => lru.delete(key));
+      lru.set(key, p);
     }
     return p;
   }
@@ -74,6 +77,11 @@ export class Files {
     if (f[own]) return { key: own, x: (i & 3) * 256 + a - 1, y: (3 - (j & 3)) * 256 + a - 1, half: false };
     if (f[fine]) return { key: fine, x: (i & 1) * 512 + a - 2, y: (1 - (j & 1)) * 512 + a - 2, half: true };
     return null;
+  }
+  /** What is read and decoded for a tile: tiles with the same answer cost one decode together. */
+  unit(layer: "c" | "m" | "h", L: number, i: number, j: number): string {
+    if (this.idx && layer === "h") { const k = `h${L}/${i >> 2}_${j >> 2}`; if (this.idx.files[k]) return k; }
+    return (this.idx && layer !== "h" && this.place(layer, L, i, j)?.key) || `${layer}/${L}/${i}_${j}`;
   }
   async tile(layer: "c" | "m", L: number, i: number, j: number): Promise<Piece | null> {
     if (this.idx) {
