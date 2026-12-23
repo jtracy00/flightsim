@@ -2240,7 +2240,7 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 
 ### 13.13 Next, best value first
 1. Close-up ground detail for low flight (grass, gravel, leaf litter below ~60 m), chosen by the material classes already in the tiles.
-2. The photo's baked-in shadows (13.7): needs the sun time per flight strip and the lidar's crowns and roofs together.
+2. The photo's baked-in shadows (13.7): the shadow geometry is solved; fill large shadows by matching texture from sunlit ground of the same class.
 3. Elevated highways, arch and truss bridges from the same lidar trace as the long bridges.
 4. Moving traffic and boats with wakes on the traced roads and channels.
 5. Build speed: `features` and `bake_imagery` on a GPU, plus downloads kept in the cloud region of the source.
