@@ -42,13 +42,19 @@ against photos like the trees.
 ## Open threads (read this first in a new session)
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
-**Where we are (2026-12-21)**
-- Phase 6B is organised by vegetation class (LANDFIRE EVT palettes), see its header. 6B.0 (western conifers) is
-  done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without aerial
-  perspective, since NAIP has none?). 6B.3 (desert) is in progress: the Sonoran dev site luke_dev passes (dry_*
-  top-down + colour at 400 / 1500 m); Great Basin species and palette are built; fallon_dev is built but fails (almost
-  no shrubs from its sparse lidar; see 6B.3 "Not done"). Then desert ground materials at eye level, then the full R4 and R6
-  builds to confirm. 6B.2 urban and 6B.4 mountain / wetland not started. Nothing from 6B is pushed yet.
+**Where we are (2026-12-22)**
+- **Phase 12 is done**: results in 12.1-12.5. 56-60 fps in every measured view, regions 2-5x smaller at 0.3 m, buildings and trees that follow
+  common sense and are checked on every build, East Coast ~0.55 TB. **Next: the parked list below, then 6B.2 (urban trees), 6B.4 (mountain, wetland).**
+- A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
+  needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old.
+- `region.py build` lists nyc as stale: its imagery and features code changed after its last build. Its buildings come out identical (checked on two tiles).
+- Seen in Phase 12, not fixed: Arizona houses wear East Coast brick and clapboard instead of stucco; most real driveway cars in Arizona are
+  missed (they stay in the photo); unmatched cars leave white smears in lots; pax outlines sit slightly inside the eaves; a leaned roof's print
+  stays on the street beside it in nyc; a few small "buildings" in Prospect Park's woods near (3840, -4190); fallon_dev has no `_veg` lidar tiles
+  and would switch to a 2019 0.6 m photo when rebuilt; some frames of 31-35 ms (p95) at pax forest_150m, suburb_150m, water_300m.
+- Parked: Fallon's missing shrubs, then close-up desert ground (6B.3 "Not done"), then the R4 and R6 builds.
+- 6B.0 (western conifers) is done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without
+  aerial perspective, since NAIP has none?).
 - Licences: Phase 5's tree reference photos include CC BY-SA / CC BY images (ledger in reference/trees/photos);
   the 6B.0 ones are PD/CC0 only. Decide whether to replace the older ones (PD/CC0-only rule).
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
@@ -64,7 +70,6 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   pages at pax and Boulder); the 50-55 deg orbit views want more and settle at 0.84x. Don't raise the default: 1600
   pages, with a build running beside it, swapped the 8 GB Mac to ~1 frame a second.
 - Keep `renders/` to the gallery and pending A/B folders; test renders go to the scratchpad.
-- **Next session: Phase 12 (review everything done so far; frame rate, storage, build speed).**
 - Untracked files that aren't Claude's; never commit them: `reference/labels/pax/dense_-2597_-2597.json`,
   `reference/regions/shots/pax_north/`, `reference/regions/shots/pax_north_v1/`,
   `reference/labels/pax/ab_t47_base.json`.
@@ -98,8 +103,6 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   both open water at 400 m and may not be separable from each other.
 
 **Deferred from Phase 6 (cultural features)**
-- `features` (paint, stalls, car removal) runs on pax_dev only: full pax is estimated at ~5 h of CPU; nyc and
-  boulder not run. Run overnight before relying on markings outside pax_dev.
 - Ground under bridge decks shows the photo's deck (asphalt) and stretched texture on the DEM's cut; needs an
   under-deck mask (soil, riprap or the stream).
 - Pond emergent vegetation renders grey-purple; lake beds show the orthophoto's tile seams through the water.
@@ -1994,7 +1997,7 @@ Own data (levels 9-13, without the shared surroundings), MB per km2:
 | trees, shrubs, veg | 0.07 | 0.05 | 0.15 | 0.09 | trees and shrubs lossless, sorted by 10 m cell |
 | buildings, other | 0.01 | 0.01 | 0.04 | 0.02 | gzip |
 | **total** | **2.29** | **0.42** | **2.32** | **0.64** | |
-- Whole folders with their ~25 MB of surroundings: pax 1,005 -> 201 MB, nyc 227 -> 115 MB (and its photo went from 0.6 m to 0.3 m), pax_dev 104 -> 42 MB.
+- Whole folders with their ~25 MB of surroundings: pax 1,005 -> 201 MB, boulder ~1.8 GB -> 673 MB, nyc 227 -> 115 MB (and its photo went from 0.6 m to 0.3 m), pax_dev 104 -> 42 MB.
 - The rule that hides the photo under the crowns the sim draws (`crown_weight`) gave the last third: the photo's own forest class misses most
   of a canopy. Forest views at 60-400 m: same sharpness, no visible difference.
 - `pack.bin` + `pack.json` per region (`tools/pack.py`, stage `pack`), read with HTTP ranges (`src/pack.ts`). The working tiles
@@ -2060,6 +2063,8 @@ Work per frame in ms / median fps, 1280 x 800, `sim.perf` (baselines/2026-12-21_
   minutes apart can't be compared.
 - Again after all of 12.1 and 12.3 (pax, 23 views, `final_pax.json`): 22 at a 60 fps median, forest_canopy_60m 54. Some frames in
   forest_150m, suburb_150m and water_300m still take 31-35 ms (p95).
+- After the last building rebuild (2026-12-22): pax 22 of 23 views at 60, forest_canopy_60m 58; boulder 20 of 23 at 60, the lowest
+  forest_top_1500m at 56. Boulder takes 20-40 s to fill in a new forest view the first time (over a million trees); pax a few seconds.
 - Slowest left: boulder region_1500m and forest_top_1500m (21 ms, some 33 ms frames), a million real trees in view.
 
 ### 12.3 Review of finished phases (0-6, 11, 6B.0, 6B.3)
@@ -2074,7 +2079,8 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 | houses with more than 12 corners | 8.2 % | 1.0 % | 2 % |
 | buildings with walls off their own two directions | 27.8 % | 3.1 % | 12 % |
 | crowns through a wall | 6.4 % | 0.05 % | 0.5 % |
-| footprint over open ground or crowns | - (pax: 14 %) | 0.7 % | 1 % |
+| footprint over open ground or wide crowns | 0.9 % | 0.3 % | 0.5 % |
+| lone buildings without a sign of a roof | (boulder: 18.8 %) | (boulder: 0 %) | 0.5 % |
 - `tools/shape_check.py` measures these in `finalize`; a region over a limit fails its build.
 - Footprints come from the lidar's own evidence (`roof_share`: pulses agree on a roof and scatter in a crown), outlines from the
   cheapest regular shape (`tools/footprint.py`), courtyards stay open. Trees: none on roofs, none through walls as high as
@@ -2104,6 +2110,16 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
   (scrub tile 326 -> 2, suburb tile 418 -> 73, a Maryland lot tile 150 -> 135). Still weak there: most real driveway cars are missed (left in the photo).
 - **Airfields** (`by_runway`): 118 of pax's vehicles stood on or beside a runway (stripes, numbers and rubber pass for cars), and buses sat on
   closed aprons. Nothing within 45 m of a runway now; within 600 m only beside a building or among marked bays.
+- **Buildings that aren't** (`roof_score`): 7,600 of Boulder's 40,700 "buildings" were pines, shrubs and boulders in the foothills. The region's
+  average looked nearly fine, and most of what the check complained about was lidar noise on real stepped roofs. A block now has to show a
+  sign of a roof (even 3 m patches, pulses that agree, open ground beside it, size, a photo colour unlike what is around it), and a
+  clearer one away from developed land. It also drops boats, pier ends and parked trucks. The check counts open ground and crown patches 8 m
+  wide or more at 0.5 % (was: every scrap, at 1.5 %); the old nyc data fails it, the new passes.
+- **Houses thrown away for a ragged outline** (`RAGGED_MIN`): a rule meant for crowns dropped real houses with wings or trees at their corners.
+  They now stay when the roof score is good: pax +1,200 buildings, about one in ten in Boulder. Still missed: houses mostly under crowns.
+- **Roof colours** (`meshes.wgsl` fsBuilding, `buildings_worker.ts`): roofs wear the photo at 1.25 m, where one tree's shadow covers a third of a house,
+  so suburbs looked smudged. The photo may now vary only a little round the roof's own median (more on flat roofs); far darker or greener
+  texels are not the roof. Roof colour error against the photo: pax 4.7 -> 3.8, boulder 5.7 -> 5.2 (limit 5).
 - **Bay water** (`world.wgsl`): the photo goes black toward a flight strip's edge and is missing in some bay quads; only its hue counts there.
   A jagged pale blob and dark lines off pax's runway are gone.
 - Found by looking, not by a number (each now a rule in the build): tiles past the reach never rebuilt; nyc on 2015 photos though
@@ -2117,12 +2133,13 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 #### 12.4 results (2026-12-22)
 | pax stage, s | before | after |
 |---|---|---|
-| imagery (encode, now in larger units) | 2,114 | 891 |
-| trees | 745 | 378 |
-| buildings (more work than before) | 240-300 | 369 |
-| features (paint, stalls, cars; never run on all of pax before, estimated at 5 h) | - | 2,756 |
-| pack (new) | - | 796 |
-- Small sites, all stages, downloads cached: pax_dev 7.6 min, nyc 34 min. About 13-18 s of compute per km2 on this M1; features is ~45 % of it.
+| imagery (encode, now in larger units) | 2,114 | 813 |
+| trees | 745 | 369 |
+| buildings (more work than before) | 240-300 | 482 |
+| features (paint, stalls, cars; never run on all of pax before, estimated at 5 h) | - | 1,608 |
+| pack (new) | - | 757 |
+- All of pax's compute stages: 76 min (11 s per km2, 40 % water). Boulder: ~25 s per km2 without its lidar stage (all land, dense lidar, 3.2 M trees).
+- Small sites, all stages, downloads cached: pax_dev 7.6 min, nyc 34 min. About 13-18 s of compute per km2 on this M1; features is the largest part.
 - **Coarser lidar read** (`--ept-res 0.94`, one octree level up): half the bytes, 95 % of buildings matched at IoU 0.955, same tree
   counts and heights. Right for a coast build; dev regions keep the full read.
 - Lidar bytes, MB per km2 (EPT, ~1 m read / everything): Maryland 10 / 20, New York 23 / 37, Boulder 39 / 107, Phoenix 9 / 116.
@@ -2133,7 +2150,7 @@ User: "many buildings have very funky shapes", "trees and buildings overlapping 
 |---|---|---|
 | size | **~0.55 TB** (0.53 MB/km2) | pack bytes of 320 tiles (pax + nyc) fitted to land cover (r2 0.69), weighted by the coast's own shares: forest 57 %, farm/open 18 %, built 13 %, water 13 % (LANDFIRE). Bootstrap 0.52-0.58, but that only covers these two places: no Appalachia, Florida or big farmland was measured, so read it as 0.4-0.75 |
 | download | ~12 TB: lidar ~9 (coarser read), photos ~2.2, heights ~0.45 | rates measured per km2 on pax and nyc; ~12 days at 11.8 MB/s. Full lidar would be ~18 TB on its own |
-| compute | 135-190 days on this M1 | 13-18 s per km2; tiles don't depend on each other, so 20 such machines need 7-10 days |
+| compute | 135-190 days on this M1 (up to ~300 at Boulder's rate) | 13-18 s per km2; tiles don't depend on each other, so 20 such machines need 7-10 days |
 | before Phase 12 | 2.1-3.5 TB | 12.0 |
 - 85 % of the coast has true 0.3 m photos (386 points sampled); nearly all the rest is New York state (0.5-0.6 m) and part of Maine.
 - **350 GB is not reached** (it is 0.34-0.39 MB/km2 over this area). Where the bytes are: the 0.3 m photo is 57 %, coarser colour 13 %, masks 11 %,
