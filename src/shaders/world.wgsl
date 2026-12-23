@@ -849,17 +849,19 @@ fn fs(i: VOut) -> FOut {
   let pavedS = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
   var snow = snowOn(i.world, ng, pfw);
   if (snow > 0.0) {
-    let left = 0.03 + 0.30 * smoothstep(0.52, 0.74, vn(i.world.xy * vec2f(0.21, 0.17) + 4.0) * 0.6 + vn(i.world.xy * 1.1) * 0.4);
+    var left = 0.0;
+    if (pavedS > 0.01) { left = 0.03 + 0.30 * smoothstep(0.52, 0.74, fbm(i.world.xy * 0.23 + 4.0) * 0.55 + fbm(i.world.xy.yx * 0.9) * 0.45); }
     // where the ground has no material class (the surroundings, tiles seen from far up) what is dark in the photo stands up out of the snow
     let classed = saturate(dot(mw, vec4f(1.0)) * 2.0) * i.hasMat;
     let dark = smoothstep(0.17, 0.08, lum) * max(1.0 - classed, 0.85 * smoothstep(2.0, 8.0, pfw));
-    let canopy = max(saturate(mw.a) * i.hasMat, dark);
+    let canopy = smoothstep(0.0, 0.75, max(saturate(mw.a) * i.hasMat, dark));
     let drawn = (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * i.hasMat;
-    snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.09, 0.72, drawn), canopy);
+    snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.04, 0.72, drawn), canopy);
     alb = mix(alb * mix(1.0, 0.75, pavedS * F.season[2].x), SNOW, snow);
     rough = mix(mix(rough, 0.5, pavedS), 0.75, snow);
-    let dr = vec2f(vn(i.world.xy * 0.45) - vn(i.world.xy * 0.45 + vec2f(0.25, 0.0)), vn(i.world.xy * 0.45) - vn(i.world.xy * 0.45 + vec2f(0.0, 0.25)));
-    n = normalize(mix(n, normalize(ng + vec3f(dr * 0.35 * oct(1.5, pfw), 0.0)), snow * 0.85));
+    var dr = vec2f(0.0); let od = oct(1.5, pfw);           // drifts
+    if (od > 0.0) { let q = i.world.xy * 0.45; let v0 = vn(q); dr = vec2f(v0 - vn(q + vec2f(0.25, 0.0)), v0 - vn(q + vec2f(0.0, 0.25))) * 0.35 * od; }
+    n = normalize(mix(n, normalize(ng + vec3f(dr, 0.0)), snow * 0.85));
   }
   // rain (Phase 16): soaked ground is darker, paving shines and holds puddles in its hollows
   let paved = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);

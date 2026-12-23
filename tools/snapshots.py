@@ -2,7 +2,7 @@
 
     tools/.venv/bin/python -I tools/snapshots.py clean     # wipe renders/snapshots/ before a fresh round
     (then in the sim, per region: sim.snapshots() on the plain page, and again on ?fly=approach for the jet,
-     and for pax and nyc once more with &shots=night;
+     for pax and nyc once more with &shots=night, for pax and boulder with &shots=season;
      add &cpages=896 so the imagery cache holds the whole view, and &shots=buildings for the nyc terrain.
      Each result says loaded: true/false; retake any false)
     tools/.venv/bin/python -I tools/snapshots.py index     # renders/snapshots/index.html + one contact sheet per region
@@ -36,8 +36,8 @@ def sheet(region: Path) -> Path | None:
     pics = sorted(p for p in region.glob("*.png"))
     if not pics:
         return None
-    # terrain by day, by night, then the jet
-    pics.sort(key=lambda p: (p.stem.startswith("jet_"), p.stem.startswith("night_"), p.stem))
+    # terrain by day, through the year, by night, then the jet
+    pics.sort(key=lambda p: (p.stem.startswith("jet_"), p.stem.startswith("night_"), p.stem.startswith("season_"), p.stem))
     w, h, cols = 640, 400, 3
     rows = (len(pics) + cols - 1) // cols
     out = Image.new("RGB", (w * cols, h * rows), "white")
@@ -60,10 +60,10 @@ def index() -> None:
              "h2{font-weight:600;margin:28px 0 8px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px}"
              "figure{margin:0;background:#fff;border:1px solid #d5dbd6;border-radius:10px;overflow:hidden}"
              "img{width:100%;display:block}figcaption{padding:6px 10px;color:#4a544d}</style>",
-             f"<h1>Snapshots</h1><p>Taken {time.strftime('%Y-%m-%d %H:%M')}. Terrain by day, by night, then with the jet.</p>"]
+             f"<h1>Snapshots</h1><p>Taken {time.strftime('%Y-%m-%d %H:%M')}. Terrain by day, through the year, by night, then with the jet.</p>"]
     for r in regions:
         sheet(r)
-        pics = sorted(r.glob("*.png"), key=lambda p: (p.stem.startswith("jet_"), p.stem.startswith("night_"), p.stem))
+        pics = sorted(r.glob("*.png"), key=lambda p: (p.stem.startswith("jet_"), p.stem.startswith("night_"), p.stem.startswith("season_"), p.stem))
         parts.append(f"<h2>{html.escape(r.name)}</h2><div class=g>")
         for p in pics:
             parts.append(f"<figure><a href='{r.name}/{p.name}'><img src='{r.name}/{p.name}' loading=lazy></a>"

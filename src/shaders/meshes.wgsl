@@ -681,7 +681,7 @@ fn lnb(x: f32, c0: f32, h: f32, fu: f32) -> f32 {
   let n = normalize(i.nrm);
   // ploughed: wet and streaky, a bank left along the edges
   if (F.season[2].x > 0.0) {
-    let left = 0.03 + 0.30 * smoothstep(0.52, 0.74, vn(p * vec2f(0.21, 0.17) + 4.0) * 0.6 + vn(p * 1.1) * 0.4);
+    let left = 0.03 + 0.30 * smoothstep(0.5, 0.72, vn(vec2f(u * 2.1, v * 0.045)) * 0.6 + fbm(p * 0.4) * 0.4);      // streaks between the wheel tracks
     let bank = smoothstep(0.9, 0.3, hw - abs(u) + 0.5 * vn(p * 0.8)) * 0.8 * select(1.0, 0.0, junction);
     let sn = snowOn(i.world, vec3f(0.0, 0.0, 1.0), fw) * max(left, bank);
     c = mix(c * mix(1.0, 0.75, F.season[2].x), SNOW * 0.95, sn); rough = mix(mix(rough, 0.5, F.season[2].x), 0.8, sn);

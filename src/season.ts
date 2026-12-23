@@ -50,9 +50,9 @@ const along = (T: [number, number][], x: number) => {
 
 interface Meta { file: string; half_m: number; keys: string[]; elev_m: number; up: number; peak: number; ratio: Record<string, { forest: V3; open: V3 }> }
 /** where a region has no map of its own: southern Maryland's mean ratios */
-const RATIO: Meta["ratio"] = {
-  winter: { forest: [1.75, 0.98, 1.35], open: [1.25, 0.95, 1.05] }, bud: { forest: [1.5, 1.3, 1.25], open: [1.05, 1.05, 1] },
-  fresh: { forest: [1.05, 1.15, 0.95], open: [1, 1.05, 0.95] }, turn: { forest: [1.1, 0.95, 0.95], open: [1.05, 0.95, 1] }, peak: { forest: [1.9, 1.05, 1.05], open: [1.1, 0.95, 1] },
+const RATIO: Meta["ratio"] = {          // measured at pax (its manifest), for a region without a season map
+  winter: { forest: [1.97, 1.15, 1.5], open: [1.33, 1.1, 1.21] }, bud: { forest: [2.12, 1.56, 1.75], open: [1.2, 1.17, 1.2] },
+  fresh: { forest: [1.18, 1.27, 1.16], open: [1.13, 1.13, 1.1] }, turn: { forest: [1.04, 0.91, 0.88], open: [0.97, 0.93, 0.93] }, peak: { forest: [1.54, 1.03, 1.08], open: [1.04, 0.97, 1.01] },
 };
 export const SEASON_KEYS = ["winter", "bud", "fresh", "turn", "peak"], SEASON_PX = 1024;
 

@@ -203,12 +203,15 @@ fn footprint(p: vec2f) -> f32 {
 // ---------------------------------------------------------------- the time of year (src/season.ts, WORKPLAN Phase 18)
 // What the ground's photographed colour is multiplied by on this date: the satellite's map of the place, past its edge the
 // mean change of forest (dark and green in the photo) and of open land.
+fn fuller(k: vec3f, by: f32) -> vec3f { let l = dot(k, vec3f(0.3, 0.59, 0.11)); return max(l + (k - l) * by, vec3f(0.05)); }
 fn seasonK(p: vec2f, photo: vec3f) -> vec3f {
   let S = F.season[1];
   if (F.season[0].x <= 0.0 || (S.x < 0.0 && S.y < 0.0)) { return vec3f(1.0); }
   let l = dot(photo, vec3f(0.3, 0.59, 0.11));
   let wood = smoothstep(0.13, 0.07, l) * smoothstep(1.0, 1.18, photo.g / max(photo.r, 1e-3));
-  let far = mix(F.season[4].rgb, F.season[3].rgb, wood);
+  // the satellite sees the autumn through its own haze and mixed with evergreens: the hue a little fuller, as the crowns nearby have it
+  let full = 1.0 + 0.4 * smoothstep(-28.0, -8.0, F.season[0].y) * smoothstep(38.0, 14.0, F.season[0].y);
+  let far = fuller(mix(F.season[4].rgb, F.season[3].rgb, wood), full);
   if (S.w <= 0.0) { return far; }
   let u = p / S.w;
   let e = smoothstep(0.93, 0.995, max(abs(u.x), abs(u.y)));
@@ -217,7 +220,7 @@ fn seasonK(p: vec2f, photo: vec3f) -> vec3f {
   var a = vec3f(0.0); var b = vec3f(0.0);
   if (S.x >= 0.0) { a = textureSampleLevel(seasonT, linSmp, uv, i32(S.x), 0.0).rgb * 4.0 - 2.0; }
   if (S.y >= 0.0) { b = textureSampleLevel(seasonT, linSmp, uv, i32(S.y), 0.0).rgb * 4.0 - 2.0; }
-  return mix(exp2(mix(a, b, S.z)), far, e);
+  return mix(fuller(exp2(mix(a, b, S.z)), full), far, e);
 }
 const SNOW = vec3f(1.08, 1.10, 1.14);     // fresh snow on the photo tiles' scale (1.8 x reflectance), a little aged
 // Share of a surface under snow. nz: how level it is. Thin snow lies in patches, first gone where the sun strikes.
@@ -228,6 +231,11 @@ fn snowOn(world: vec3f, n: vec3f, fw: f32) -> f32 {
   let amt = max(S.x, line);
   if (amt <= 0.0) { return 0.0; }
   let sunny = clamp(-n.y * 1.6, -0.35, 0.35);           // slopes facing south lose it first
-  let h = 0.45 * vn(world.xy / 47.0) + 0.3 * vn(world.xy / 9.0 + 3.1) * oct(9.0, fw) + 0.25 * vn(world.xy / 1.7 + 8.7) * oct(1.7, fw) + (0.15 * (1.0 - oct(9.0, fw)) + 0.125 * (1.0 - oct(1.7, fw)));
-  return smoothstep(0.0, 0.3, amt * 1.45 - h - sunny * (1.0 - 0.6 * amt)) * smoothstep(0.40, 0.72, n.z);
+  let m = amt * 1.45 - sunny * (1.0 - 0.6 * amt);
+  if (m >= 1.3) { return smoothstep(0.40, 0.72, n.z); }      // deep: no patches to work out
+  let o1 = oct(9.0, fw); let o2 = oct(1.7, fw);
+  var h = 0.45 * vn(world.xy / 47.0) + 0.15 * (1.0 - o1) + 0.125 * (1.0 - o2);
+  if (o1 > 0.0) { h += 0.3 * vn(world.xy / 9.0 + 3.1) * o1; }
+  if (o2 > 0.0) { h += 0.25 * vn(world.xy / 1.7 + 8.7) * o2; }
+  return smoothstep(0.0, 0.3, m - h) * smoothstep(0.40, 0.72, n.z);
 }

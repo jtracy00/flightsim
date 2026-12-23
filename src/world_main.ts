@@ -624,7 +624,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
    *  region. Terrain names come from the current shot set; in flight mode (?fly=approach) the names are jet views
    *  (outside orbits, wingtip vapour, cockpit). A "@sunset" suffix puts the sun 5 deg up in the west-southwest, with
    *  the exposure raised (there is no auto-exposure yet); "@night" (jet views) puts it 20 deg down. With &shots=night the
-   *  terrain names are that set's, saved as night_<name>. */
+   *  terrain names are that set's, saved as night_<name>; &shots=season likewise. */
   const SUNSET = { az: 255, el: 5 }, SUNSET_EXPOSURE = 3, NIGHT = { az: 280, el: -20 };
   const SNAP_NIGHT: Record<string, string[]> = { pax: ["field_dusk", "town_400m", "short_final_06"], nyc: ["skyline_1500m", "manhattan_300m", "suburb_150m"] };
   const SNAP_DEFAULT: Record<string, { terrain: string[]; jet: string[] }> = {
@@ -693,8 +693,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       } finally { settings.sunDir = keep.sun; settings.exposure = keep.exp; flight.humidity = keep.hum; hfov = keep.hfov; flight.paused = keep.paused; renderer.frozenTime = keep.time; settings.size = keep.size; flight.setCamera("chase"); }
       return done;
     }
-    const dark = shots.set === "night";
-    const list = names ?? (dark ? SNAP_NIGHT[name] : undefined) ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
+    const own = shots.set === "night" || shots.set === "season";      // sets saved under their own name
+    const list = names ?? (shots.set === "night" ? SNAP_NIGHT[name] : own ? Object.keys(shots.shots).filter((k) => !k.startsWith("sat_")) : undefined) ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
     const sky = settings.weather, restore = fixConditions();
     settings.weather = sky;                          // the gallery shows the sky as flown
     try {
@@ -705,7 +705,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
         const exp = q.exposure ?? (shots.exposure ? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air) : settings.exposure);
         const t0 = performance.now();
         const c = await placeShot(sunset ? { ...q, sun: SUNSET, exposure: exp * SUNSET_EXPOSURE } : q, settleFull);
-        await shoot(dark ? `night_${file}` : file, c.complete, t0);
+        await shoot(own ? `${shots.set}_${file}` : file, c.complete, t0);
       }
     } finally { restore(); }
     return done;
@@ -818,8 +818,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   };
   // the weather moves from what it is to a named sky over some seconds, in steps (each remakes the cloud and shadow maps)
   let weatherTo: { from: Weather; to: Weather; t: number; secs: number } | undefined;
+  let snowDate = false;
   const setWeather = (name: string, secs = 0) => {
     const to = weatherOf(name);
+    // falling snow belongs to midwinter: with no date chosen the ground lies white under it, and is summer again after it
+    if (name === "snow" && !season.state.on) { season.state = { on: true, doy: 20, snow: 0.7 }; snowDate = true; }
+    else if (name !== "snow" && snowDate) { season.state = { on: false, doy: season.state.doy, snow: 0 }; snowDate = false; }
     if (secs <= 0) { settings.weather = to; weatherTo = undefined; } else weatherTo = { from: settings.weather ?? to, to, t: 0, secs };
   };
   // sun panel (always shown, also in flight where the HUD panel is hidden; ` hides it): azimuth, elevation, exposure

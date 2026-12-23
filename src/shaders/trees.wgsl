@@ -61,8 +61,8 @@ fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.715
 fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.9, 0.93, 0.83), vec3f(1.04, 1.06, 0.9), rnd); }
 
 // ---- the time of year (WORKPLAN Phase 18). Each tree has its own days: species first, then its random number.
-// the crowns' mean colour held to the satellite's for the same woods and weeks (pax: tools/season_compare.py)
-const TURN_GAIN = vec3f(0.56, 0.66, 0.76);
+// the crowns' colour between the satellite's mean for the same woods and weeks and the Shenandoah photos (reference/seasons)
+const TURN_GAIN = vec3f(0.68, 0.62, 0.66);
 const TWIG_GAIN = vec3f(1.1, 1.0, 1.0);
 fn twig(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, 0.45) * TWIG_GAIN; }
 // Twigs finer than a pixel are drawn by their cover. Four samples a pixel hold five steps of it, in one fixed pattern: each
@@ -84,15 +84,15 @@ fn phaseOf(cls: f32, rnd: f32) -> Phase {
   p.fresh = 1.0 - smoothstep(8.0, 40.0, u);
   p.turn = max(smoothstep(-24.0, -3.0, s), step(u, -30.0));
   let late = max(smoothstep(6.0, 26.0, s), step(u, -30.0));      // last leaves: brown
-  if (k == 1) { p.col = mix(vec3f(0.150, 0.062, 0.026), vec3f(0.225, 0.120, 0.036), r2); p.leaf = max(p.leaf, 0.10 * step(r3, 0.45) * p.turn); }   // some oaks keep dead leaves all winter
-  else if (k == 2) { p.col = mix(vec3f(0.330, 0.215, 0.036), vec3f(0.270, 0.200, 0.040), r2); }
+  if (k == 1) { p.col = mix(vec3f(0.200, 0.078, 0.026), vec3f(0.265, 0.135, 0.034), r2); p.leaf = max(p.leaf, 0.10 * step(r3, 0.45) * p.turn); }   // some oaks keep dead leaves all winter
+  else if (k == 2) { p.col = mix(vec3f(0.350, 0.205, 0.034), vec3f(0.300, 0.190, 0.036), r2); }
   else if (k == 3) { p.col = mix(vec3f(0.265, 0.046, 0.022), vec3f(0.330, 0.130, 0.028), r2); }
-  else if (k == 4) { p.col = select(select(vec3f(0.310, 0.200, 0.036), vec3f(0.290, 0.098, 0.026), r2 < 0.65), vec3f(0.155, 0.035, 0.030), r2 < 0.28); }
+  else if (k == 4) { p.col = select(select(vec3f(0.310, 0.200, 0.036), vec3f(0.290, 0.098, 0.026), r2 < 0.65), vec3f(0.200, 0.050, 0.030), r2 < 0.18); }
   else if (k == 5) { p.col = mix(vec3f(0.215, 0.135, 0.038), vec3f(0.180, 0.085, 0.030), r2); }
   else { p.leaf = max(p.leaf, 0.45); p.turn *= 0.35; p.col = vec3f(0.24, 0.18, 0.05); }
   if (k < 6 && r3 < 0.65 * F.season[0].w) { p.col = mix(vec3f(0.36, 0.235, 0.034), vec3f(0.30, 0.165, 0.030), r2 * r2); }   // cottonwood, aspen
   p.col = mix(p.col, vec3f(0.130, 0.072, 0.034), 0.75 * late);
-  p.col = mix(vec3f(dot(p.col, vec3f(0.2126, 0.7152, 0.0722))), p.col, 0.78) * TURN_GAIN;
+  p.col = mix(vec3f(dot(p.col, vec3f(0.2126, 0.7152, 0.0722))), p.col, 0.86) * TURN_GAIN;
   return p;
 }
 // leaf albedo b (its tint in) on this date; l: the texel's brightness over the leaf mean
