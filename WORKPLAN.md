@@ -38,7 +38,7 @@ against photos like the trees.
 10. Order, effort and risks
 15. The photo's own shadows taken out (paused 2026-12-23)
 16. Weather, sky and light (built 2026-12-23)
-17. Night: ground lights (planned)
+17. Night: ground lights (built)
 18. Seasons (planned)
 
 ---
