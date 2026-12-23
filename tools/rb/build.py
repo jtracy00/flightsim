@@ -468,8 +468,8 @@ DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery", "buildings", "roads"], "features": ["bake_imagery", "roads", "buildings", "water"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
-        "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features", "water", "airfields"]}
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery", "buildings", "roads"], "features": ["bake_imagery", "roads", "buildings", "water"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery", "buildings", "lidar", "water"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"],
+        "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features", "water", "airfields", "bridges"]}
 
 
 def stamp(name: str) -> str:

@@ -260,24 +260,73 @@ def water_types(d: Path, half_unit: tuple, n: int) -> np.ndarray | None:
 _WN: dict = {}
 
 
-def open_water(d: Path, x0: float, y1: float, p: float, n: int) -> np.ndarray | None:
+def open_water(d: Path, x0: float, y1: float, p: float, n: int, inset: bool = True) -> np.ndarray | None:
     """0..1 on an n px unit: mapped open water (NHD), one raster pixel in from its shore. The runtime draws water
     there whatever the photo shows (world.wgsl wmask), so sun glint and waves in the photo are never seen: on pax a
     strip of glint over the bay took a third of the photo's bytes."""
     from scipy import ndimage
-    if d not in _WN:
+    if (d, inset) not in _WN:
         m = json.loads((d / "manifest.json").read_text()).get("water_info") or {}
         f = d / (m.get("nhd_file") or "-")
-        _WN[d] = (ndimage.minimum_filter(np.asarray(Image.open(f).convert("L")), 5), m["half_m"], m["nhd_px_m"]) if f.exists() else None
-    if _WN[d] is None:
+        _WN[d, inset] = (ndimage.minimum_filter(np.asarray(Image.open(f).convert("L")), 5 if inset else 1), m["half_m"], m["nhd_px_m"]) if f.exists() else None
+    if _WN[d, inset] is None:
         return None
-    t, half, px = _WN[d]
+    t, half, px = _WN[d, inset]
     at = (np.arange(n) - A + 0.5) * p
     c, r = (x0 + at + half) / px - 0.5, (half - (y1 - at)) / px - 0.5
     if r[-1] < 0 or c[-1] < 0 or r[0] > len(t) or c[0] > len(t):
         return None
     w = ndimage.map_coordinates(t, np.meshgrid(r, c, indexing="ij"), order=1, mode="constant", output=np.float32) / 255
-    return np.clip((w - 0.9) * 10, 0, 1)
+    return np.clip((w - 0.9) * 10, 0, 1) if inset else np.clip(w * 2 - 0.5, 0, 1)
+
+
+_WC: dict = {}
+
+
+def water_colour(d: Path, root: float) -> tuple | None:
+    """The colour of mapped open water, 10 m cells over the water raster: from water well off the shore (nearer in,
+    the satellite's 30 m pixels are half land and turn it brown), without wakes, boats and glint, carried in to the
+    banks. One map for every level and unit."""
+    from scipy import ndimage
+    if d not in _WC:
+        _WC[d] = None
+        m = json.loads((d / "manifest.json").read_text())
+        wi = m.get("water_info") or {}
+        ks = set(m["layers"]["colour"]["tiles"].get("8", []))
+        f = d / (wi.get("nhd_file") or "-")
+        if ks and f.exists():
+            half, px = wi["half_m"], root / 2 ** 8 / 256
+            n = int(np.ceil(half / px)) * 2
+            h2 = n * px / 2
+            W = np.asarray(Image.open(f).convert("L"))
+            at = np.clip(((np.arange(n) + 0.5) * px - h2 + half) / wi["nhd_px_m"], 0, len(W) - 1).astype(int)
+            wet = W[at][:, at] > 200
+            c = np.zeros((n, n, 3), np.float32)
+            have = np.zeros((n, n), bool)
+            # tile grid aligned to the raster: both are centred on the origin in whole cells
+            for k in ks:
+                i, j = map(int, k.split("_"))
+                c0, r0 = int(round((i * 256 * px - root / 2 + h2) / px)), int(round((h2 - ((j + 1) * 256 * px - root / 2)) / px))
+                a, b, e, g = max(0, r0), min(n, r0 + 256), max(0, c0), min(n, c0 + 256)
+                if a >= b or e >= g:
+                    continue
+                t = np.asarray(Image.open(d / "c" / "8" / f"{k}.avif").convert("RGB"))[1:257, 1:257]
+                c[a:b, e:g] = t[a - r0:b - r0, e - c0:g - c0]
+                have[a:b, e:g] = True
+            wet &= have
+            if wet.sum() > 50:
+                off = ndimage.distance_transform_edt(wet) * px
+                lum = c.mean(-1)
+                low = ndimage.percentile_filter(np.where(wet, lum, 255.0), 25, size=9)
+                lab, nl = ndimage.label(wet)                  # bodies wider than 120 m: a dock or a pool keeps its photo
+                big = np.concatenate([[False], ndimage.maximum(off, lab, np.arange(1, nl + 1)) >= 60])[lab]
+                g = np.where(big, np.clip((off - 15) / 235, 0, 1) ** 4 + 1e-6, 0) * np.exp(-(np.maximum(lum - low - 3, 0) / 5) ** 2)
+                num, den = np.zeros_like(c), np.zeros_like(lum)
+                for sg, k in ((12, 1.0), (30, 1e-3)):         # 120 m; where that finds nothing, 300 m
+                    num += k * np.stack([ndimage.gaussian_filter(c[..., q] * g, sg) for q in range(3)], -1)
+                    den += k * ndimage.gaussian_filter(g, sg)
+                _WC[d] = (num / np.maximum(den, 1e-12)[..., None], ndimage.uniform_filter(ndimage.binary_dilation(big, iterations=2).astype(np.float32), 3), h2, px)
+    return _WC[d]
 
 
 def job_colour(a) -> tuple[str, bytes]:
@@ -309,6 +358,17 @@ def job_colour(a) -> tuple[str, bytes]:
             w = np.maximum(w, ow)
         y[..., 3] = al.astype(np.uint8)
         x = smooth_hidden(y, w * have, 12)[M:-M, M:-M].copy()
+        wc = water_colour(d, root) if ow is not None and ow[M:-M, M:-M].max() > 0 else None
+        if wc is not None:
+            from scipy import ndimage
+            mp, ok, h2, cell = wc
+            at2 = (np.arange(U) - A + 0.5) * p
+            g = np.meshgrid((h2 - (at[1] - M * p - at2)) / cell - 0.5, (at[0] + M * p + at2 + h2) / cell - 0.5, indexing="ij")
+            # the shore band too, where the photo and the map both say water: it was a pale halo round every pier
+            band = open_water(d, at[0] + M * p, at[1] - M * p, p, U, inset=False)
+            k = (np.maximum(ow, w)[M:-M, M:-M] * np.maximum(ow[M:-M, M:-M], band) * ndimage.map_coordinates(ok.astype(np.float32), g, order=1, mode="nearest"))[..., None]
+            v = np.stack([ndimage.map_coordinates(mp[..., c], g, order=1, mode="nearest") for c in range(3)], -1)
+            x[..., :3] = np.clip(x[..., :3] * (1 - k) + v * k + 0.5, 0, 255).astype(np.uint8)
     if L >= 12:
         w = canopy_weight(d, I, J, U) if L == 13 else None
         cw = crown_weight(d, root, L, I, J) if L == 13 else None

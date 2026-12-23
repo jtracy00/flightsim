@@ -9,7 +9,7 @@ import type { World } from "./world";
 import wgsl from "./shaders/obstacles.wgsl?raw";
 
 export interface PowerLine { kind: "transmission" | "distribution"; pts: number[][]; wire_m: number; spacing_m?: number; pylons: number[][] }
-export interface Bridge { cls: number; width_m: number; pts: number[][]; clear_m: number; len_m: number }
+export interface Bridge { cls: number; width_m: number; pts: number[][]; clear_m: number; len_m: number; long?: number; towers?: number[][] }
 export interface Obstacle { type: string; kind: string; x: number; y: number; agl_m: number; light: string; mark?: string }
 
 type V3 = [number, number, number];
@@ -248,6 +248,7 @@ const CONC: V3 = [0.5, 0.48, 0.44];
 /** A road bridge: deck slab (asphalt top, concrete edges and soffit), parapets, and piers every ~20 m down to the
  *  ground on spans over 24 m (the abutments are the embankment ends). */
 function buildBridge(B: Builder, br: Bridge, zAt: (x: number, y: number) => number) {
+  if (br.long) { buildLong(B, br, zAt); return; }
   const P = br.pts;
   const hw = br.width_m / 2 + 0.6, th = 0.9;
   let acc = 0, nextPier = 20;
@@ -273,6 +274,83 @@ function buildBridge(B: Builder, br: Bridge, zAt: (x: number, y: number) => numb
       }
     }
     acc += L;
+  }
+}
+
+const IRON: V3 = [0.17, 0.19, 0.21];
+
+/** A long bridge traced through the lidar (tools/rb/bridges.py find_long): the deck at its measured heights on piers;
+ *  with two towers, a suspension bridge: cables from tower top to tower top, down to the deck at mid-span and behind. */
+function buildLong(B: Builder, br: Bridge, zAt: (x: number, y: number) => number) {
+  const P = br.pts as V3[], n = P.length, hw = br.width_m / 2;
+  const s = [0];
+  for (let k = 1; k < n; k++) s.push(s[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]));
+  const side = P.map((_, k): [number, number] => {
+    const a = P[Math.max(0, k - 1)], b = P[Math.min(n - 1, k + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
+  });
+  /** the deck at distance d along it, q metres to the left, dz up */
+  const at = (d: number, q: number, dz: number): V3 => {
+    let k = 1;
+    while (k < n - 1 && s[k] < d) k++;
+    const t = Math.min(1, Math.max(0, (d - s[k - 1]) / ((s[k] - s[k - 1]) || 1))), a = P[k - 1], b = P[k];
+    const nx = side[k - 1][0] * (1 - t) + side[k][0] * t, ny = side[k - 1][1] * (1 - t) + side[k][1] * t;
+    return [a[0] + (b[0] - a[0]) * t + nx * q, a[1] + (b[1] - a[1]) * t + ny * q, a[2] + (b[2] - a[2]) * t + dz];
+  };
+  const T = (br.towers ?? []).map((t) => {
+    let k = 0;
+    for (let i = 1; i < n; i++) if (Math.hypot(P[i][0] - t[0], P[i][1] - t[1]) < Math.hypot(P[k][0] - t[0], P[k][1] - t[1])) k = i;
+    return { d: s[k], z: t[2] };
+  }).sort((a, b) => a.d - b.d);
+  const hung = T.length === 2, main = hung ? T[1].d - T[0].d : 0, back = 0.5 * main;
+  const th = hung ? 4.5 : 2.2, body = hung ? IRON : CONC;
+  const up: V3 = [0, 0, 1], dn: V3 = [0, 0, -1];
+  for (let k = 0; k + 1 < n; k++) {
+    const A = (q: number, dz: number): V3 => [P[k][0] + side[k][0] * q, P[k][1] + side[k][1] * q, P[k][2] + dz];
+    const C = (q: number, dz: number): V3 => [P[k + 1][0] + side[k + 1][0] * q, P[k + 1][1] + side[k + 1][1] * q, P[k + 1][2] + dz];
+    const nl: V3 = [side[k][0], side[k][1], 0], nr: V3 = [-side[k][0], -side[k][1], 0];
+    B.quad(A(-hw, 0), C(-hw, 0), C(hw, 0), A(hw, 0), up, DECK);
+    B.quad(A(hw, -th), C(hw, -th), C(-hw, -th), A(-hw, -th), dn, body);
+    B.quad(A(hw, 0), C(hw, 0), C(hw, -th), A(hw, -th), nl, body);
+    B.quad(A(-hw, -th), C(-hw, -th), C(-hw, 0), A(-hw, 0), nr, body);
+    for (const q of br.width_m > 16 ? [-hw + 0.3, 0, hw - 0.3] : [-hw + 0.3, hw - 0.3]) B.beam(A(q, 0.5), C(q, 0.5), 0.5, body);
+  }
+  // piers, none where the cables carry the deck
+  for (let d = 25; d < s[n - 1] - 10; d += 45) {
+    if (hung && d > T[0].d - back && d < T[1].d + back) continue;
+    for (const q of [-hw * 0.6, hw * 0.6]) {
+      const p = at(d, q, -th), g = zAt(p[0], p[1]);
+      if (p[2] - g > 1) B.shaft(p[0], p[1], g - 2, p[2], 1.2, 1.2, () => CONC, 10);
+    }
+    if (hw > 6) B.beam(at(d, -hw * 0.85, -th - 0.8), at(d, hw * 0.85, -th - 0.8), 1.6, CONC);
+  }
+  // abutments close the ends down to the ground
+  for (const d of [0, s[n - 1]]) {
+    const l = at(d, hw, 0), r = at(d, -hw, 0), gl = zAt(l[0], l[1]) - 1, gr = zAt(r[0], r[1]) - 1;
+    const e = d ? n - 1 : 0, f = d ? 1 : -1;
+    if (l[2] - gl > 1.5) B.quad(l, r, [r[0], r[1], gr], [l[0], l[1], gl], [side[e][1] * f, -side[e][0] * f, 0], CONC);
+  }
+  if (!hung) return;
+  for (const t of T) {
+    const z0 = at(t.d, 0, 0)[2], g = zAt(at(t.d, 0, 0)[0], at(t.d, 0, 0)[1]);
+    for (const q of [-hw, hw]) {
+      const a = at(t.d, q, 0);
+      B.beam([a[0], a[1], g - 3], [a[0], a[1], t.z], 5, IRON);
+      B.beam([a[0], a[1], g - 3], [a[0], a[1], g + 4], 11, CONC);
+    }
+    for (const z of [t.z - 3, (t.z + z0) / 2 + 6, z0 - th - 2]) B.beam(at(t.d, -hw, z - z0), at(t.d, hw, z - z0), 4, IRON);
+  }
+  const top = (T[0].z + T[1].z) / 2, N = 40;
+  for (const q of [-hw * 0.96, hw * 0.96]) {
+    const h = (d: number): V3 => {                               // the cable over the deck's edge at d
+      const p = at(d, q, 0), mid = at((T[0].d + T[1].d) / 2, 0, 0)[2] + 2.5;
+      if (d >= T[0].d && d <= T[1].d) { const u = (2 * (d - T[0].d)) / main - 1; return [p[0], p[1], mid + (top - mid) * u * u]; }
+      const u = d < T[0].d ? (T[0].d - d) / back : (d - T[1].d) / back, end = at(d < T[0].d ? T[0].d - back : T[1].d + back, 0, 1)[2];
+      return [p[0], p[1], end + (top - end) * (1 - u) * (1 - 0.35 * u)];
+    };
+    const from = Math.max(0, T[0].d - back), to = Math.min(s[n - 1], T[1].d + back);
+    for (let k = 0; k < 2 * N; k++) B.beam(h(from + (to - from) * k / (2 * N)), h(from + (to - from) * (k + 1) / (2 * N)), 0.6, IRON);
+    for (let d = from + 8; d < to; d += 12) { const c = h(d), p = at(d, q, 0.4); if (c[2] - p[2] > 1.5) wire(B, c, p, 0, 0.04); }
   }
 }
 

@@ -137,13 +137,209 @@ def find(r: Region) -> list[dict]:
     return out
 
 
+# ---- long bridges over water, traced through the lidar (WORKPLAN 13.10)
+CELL = 2.0
+DEBUG = False
+SEED_H = 8.0         # m over the water before a road's returns are a deck and not a pier or a barge
+HALF_X = 46.0        # m either side a cross-section looks
+
+
+def _surface(r: Region):
+    """Heights above ground (nDSM) over the region at CELL, mapped water, and the roads' corridors."""
+    import rasterio
+    from PIL import Image, ImageDraw
+    from rasterio.enums import Resampling
+
+    import region as reg
+    d = reg.region_dir(r.slug)
+    m = reg.load(r.slug)
+    wi = m.get("water_info") or {}
+    if not wi.get("nhd_file") or not (d / wi["nhd_file"]).exists():
+        return None
+    fs = sorted((_fsp.CACHE / r.slug / "lidar").glob("*_ndsm.tif"))
+    if not fs:
+        return None
+    ox, oy = m["centre_utm"]
+    bs = []
+    for f in fs:
+        with rasterio.open(f) as t:
+            bs.append(t.bounds)
+    x0, y1 = min(b.left for b in bs) - ox, max(b.top for b in bs) - oy
+    nx, ny = int((max(b.right for b in bs) - ox - x0) / CELL), int((y1 - (min(b.bottom for b in bs) - oy)) / CELL)
+    H = np.full((ny, nx), -1, np.int16)                       # decimetres
+    for f, b in zip(fs, bs):
+        with rasterio.open(f) as t:
+            h, w = int((b.top - b.bottom) / CELL), int((b.right - b.left) / CELL)
+            a = t.read(1, out_shape=(h, w), resampling=Resampling.average, masked=True).filled(-0.1)
+        r0, c0 = int(round((y1 - (b.top - oy)) / CELL)), int(round((b.left - ox - x0) / CELL))
+        H[r0:r0 + h, c0:c0 + w] = np.clip(a[:ny - r0, :nx - c0] * 10, -1, 32000)
+    Image.MAX_IMAGE_PIXELS = None
+    W = np.asarray(Image.open(d / wi["nhd_file"]).convert("L"))
+    half, px = wi["half_m"], wi["nhd_px_m"]
+    cc = np.clip(((x0 + (np.arange(nx) + 0.5) * CELL + half) / px).astype(int), 0, W.shape[1] - 1)
+    rr = np.clip(((half - y1 + (np.arange(ny) + 0.5) * CELL) / px).astype(int), 0, W.shape[0] - 1)
+    water = W[rr][:, cc] > 127
+    im = Image.new("L", (nx, ny), 0)
+    dr = ImageDraw.Draw(im)
+    for f in (d / "r").glob("*.json"):
+        for rec in json.loads(f.read_text())["r"]:
+            p = np.array(rec[2:], float).reshape(-1, 2)
+            if int(rec[0]) <= 3 and len(p) > 1:
+                dr.line([((x - x0) / CELL, (y1 - y) / CELL) for x, y in p], fill=1, width=max(3, int((float(rec[1]) + 12) / CELL)))
+    return H, water, np.asarray(im, bool), x0, y1
+
+
+def _track(z, c, u, zc, w0):
+    """Walk a deck from c along u in 5 m steps; z(xy) gives the lidar surface and the ground under it."""
+    s = np.arange(-HALF_X, HALF_X + 0.1, CELL)
+    top = lambda v, z0: float(np.nanpercentile(v, 95)) if np.isfinite(v).any() else z0
+    out, miss, c, u = [], 0, np.array(c, float), np.array(u, float)
+    for _ in range(1200):
+        c = c + u * 5
+        n = np.array([-u[1], u[0]])
+        a, g = z(c[None] + s[:, None] * n[None])
+        if np.isnan(a).all():
+            break
+        side = np.abs(s) < w0 / 2 + 3
+        near = np.abs(a - zc) < 9                             # rails, trusses and cables stand over the road
+        near &= side
+        if near.sum() * CELL < 0.4 * w0:                      # a tower's legs, a gap in the returns, or the end
+            miss += 1
+            if miss > 8:
+                out = out[:-8]
+                break
+            out.append([*c, zc, 0.0, float(np.nanmedian(g)), top(a[side], zc)])
+            continue
+        miss = 0
+        zm = float(np.percentile(a[near], 20))
+        zc += float(np.clip(zm - zc, -0.45, 0.45))            # 9 %: no road is steeper
+        lo = hi = int(np.argmin(np.where(near, np.abs(s), 1e9)))
+        while lo > 0 and a[lo - 1] > zc - 4:
+            lo -= 1
+        while hi < len(s) - 1 and a[hi + 1] > zc - 4:
+            hi += 1
+        width = (hi - lo + 1) * CELL
+        if width < 1.35 * w0:                                 # wider: a building or a second deck beside it, hold course
+            off = float((s[lo] + s[hi]) / 2)
+            u = u + n * np.clip(off * 0.012, -0.03, 0.03)
+            u /= np.hypot(*u)
+            c = c + n * np.clip(off, -1.0, 1.0)
+        gr = float(np.nanmedian(g))
+        out.append([*c, zc, width if width < 1.35 * w0 else 0.0, gr, top(a[side], zc)])
+        if zc - gr < 3.0:
+            break
+    return out
+
+
+def find_long(r: Region) -> list[dict]:
+    """Roads on tall decks over mapped water. Lidar sees the deck as a solid block, and buildings_tiles.py drew it as
+    one: East River bridges came out as 40 m apartment blocks across the river."""
+    from scipy import ndimage
+    q = _surface(r)
+    if q is None:
+        return []
+    H, water, road, x0, y1 = q
+    dem = _Dem(r.slug)
+    ny, nx = H.shape
+
+    def z(xy):
+        c, k = ((xy[:, 0] - x0) / CELL).astype(int), ((y1 - xy[:, 1]) / CELL).astype(int)
+        ok = (c >= 0) & (k >= 0) & (c < nx) & (k < ny)
+        h = np.where(ok, H[np.clip(k, 0, ny - 1), np.clip(c, 0, nx - 1)] / 10.0, np.nan)
+        g = np.array([dem.at(a, b) for a, b in xy])
+        return np.where(h < 0, np.nan, h) + g, g
+
+    lab, n = ndimage.label(ndimage.binary_closing((H > SEED_H * 10) & water & road, iterations=3))
+    out: list = []
+    for k, box in enumerate(ndimage.find_objects(lab), 1):
+        rc = np.argwhere(lab[box] == k) + [box[0].start, box[1].start]
+        if len(rc) * CELL ** 2 < 600:
+            continue
+        xy = np.stack([x0 + (rc[:, 1] + 0.5) * CELL, y1 - (rc[:, 0] + 0.5) * CELL], 1)
+        c = xy.mean(0)
+        ev, vec = np.linalg.eigh(np.cov((xy - c).T))
+        u = vec[:, 1]
+        t = (xy - c) @ u
+        L = float(np.ptp(t))
+        w0 = len(rc) * CELL ** 2 / max(L, 1)
+        if DEBUG:
+            print("seed", c.round(), "L", round(L), "w", round(w0, 1))
+        if L < 60 or L < 2.0 * w0 or not 6 <= w0 <= 60:
+            continue
+        zc = float(np.nanpercentile(z(xy[np.abs(t) < 15])[0], 20))
+        fw, bk = _track(z, c, u, zc, w0), _track(z, c, -u, zc, w0)
+        P = np.array(bk[::-1] + fw)
+        if len(P) < 20:
+            continue
+        P[:, :2] = ndimage.gaussian_filter1d(P[:, :2], 9, axis=0, mode="nearest")
+        P[:, 2] = ndimage.gaussian_filter1d(P[:, 2], 4, mode="nearest")
+        ws = P[:, 3][P[:, 3] > 0]
+        width = float(np.percentile(ws, 75)) if len(ws) else w0
+        # towers of a suspension bridge: the lidar caught the main cables, so the surface rises to a peak at each
+        # tower, 25 m and more over the deck, in or beside the water
+        over = P[:, 5] - P[:, 2]
+        cc, kk = np.clip(((P[:, 0] - x0) / CELL).astype(int), 0, nx - 1), np.clip(((y1 - P[:, 1]) / CELL).astype(int), 0, ny - 1)
+        wet = ndimage.binary_dilation(water[kk, cc], iterations=10)
+        towers = []
+        for i in np.flatnonzero((over > 25) & wet & (over >= ndimage.maximum_filter1d(over, 61))):
+            if towers and i - towers[-1][0] < 30:
+                continue
+            towers.append([int(i), round(float(P[i, 5]), 1)])
+        towers = [[*(round(float(v), 1) for v in P[i, :2]), h] for i, h in towers] if len(towers) == 2 else []
+        keep = sorted(set(range(0, len(P), 2)) | {len(P) - 1})
+        out.append({"cls": 0, "width_m": round(width, 1), "pts": [[round(float(v), 2) for v in P[i, :3]] for i in keep],
+                    "clear_m": round(float(np.max(P[:, 2] - P[:, 4])), 1), "len_m": round(len(P) * 5.0, 1), "long": 1, "towers": towers})
+    # a bridge seeded from two pieces is traced twice: the longer one stands
+    out.sort(key=lambda b: -b["len_m"])
+    keep: list = []
+    for b in out:
+        p = np.array(b["pts"])[:, :2]
+        if not any((np.hypot(*(p[:, None] - np.array(o["pts"])[None, :, :2]).transpose(2, 0, 1)).min(1) < o["width_m"] / 2 + 8).mean() > 0.3 for o in keep):
+            keep.append(b)
+    return keep
+
+
+def drop_blocks(r: Region, decks: list[dict]) -> int:
+    """Take the building parts that are really these decks and towers out of the building tiles."""
+    import region as reg
+    from shapely import make_valid
+    from shapely.geometry import LineString, Polygon
+    area = [LineString([p[:2] for p in b["pts"]]).buffer(b["width_m"] / 2 + 5, cap_style="flat") for b in decks]
+    n = 0
+    for f in (reg.region_dir(r.slug) / "b").glob("*.json"):
+        j = json.loads(f.read_text())
+        keep = []
+        for b in j["b"]:
+            if not isinstance(b, list):
+                p = make_valid(Polygon(np.array(b["o"], float).reshape(-1, 2)))
+                if any(p.intersects(a) and p.intersection(a).area > 0.5 * p.area for a in area):
+                    n += 1
+                    continue
+            keep.append(b)
+        if len(keep) < len(j["b"]):
+            j["b"] = keep
+            f.write_text(json.dumps(j, separators=(",", ":")))
+    return n
+
+
 def st_bridges(r: Region) -> dict:
     import region as reg
     if not any((_fsp.CACHE / r.slug / "lidar").glob("*_ndsm.tif")) or not (_fsp.CACHE / r.slug / "height_region.json").exists():
         return {"skipped": "no lidar or DEM"}
-    b = find(r)
+    b, long = find(r), find_long(r)
+    # a short span found along a road that runs on one of the long decks
+    on = [(np.array(q["pts"]), q["width_m"] / 2 + 6) for q in long]
+    def ridden(q):
+        x, y, h = q["pts"][len(q["pts"]) // 2]
+        for p, w in on:
+            i = int(np.argmin(np.hypot(p[:, 0] - x, p[:, 1] - y)))
+            if math.hypot(p[i, 0] - x, p[i, 1] - y) < w and abs(p[i, 2] - h) < 8:
+                return True
+        return False
+    b = [q for q in b if not ridden(q)] + long
+    blocks = drop_blocks(r, long)
     (reg.region_dir(r.slug) / "bridges.json").write_text(json.dumps({"bridges": b}))
     m = reg.load(r.slug)
     m["files_extra"] = sorted(set(m.get("files_extra", [])) | {"bridges.json"})
     reg.save(r.slug, m)
-    return {"bridges": len(b), "total_m": round(sum(x["len_m"] for x in b)), "max_clear_m": max([x["clear_m"] for x in b], default=0)}
+    return {"bridges": len(b), "long": len(long), "blocks_dropped": blocks, "total_m": round(sum(x["len_m"] for x in b)), "max_clear_m": max([x["clear_m"] for x in b], default=0)}
