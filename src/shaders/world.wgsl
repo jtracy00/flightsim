@@ -279,8 +279,14 @@ fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint
   // out of the water: sun and sky scattered back, a little more through the faces turned to the sun
   let face = 1.0 + 1.6 * clamp(dot(S.m, -F.sunDir.xy), -0.25, 0.25);
   let body = tint * (1.0 - fr) * face;
-  let deep = body / PI * E * max(F.sunDir.z, 0.0) * sh + body * atmo.skyAmbient.rgb;
-  return deep + skyC + E * glint * sh;
+  // in shade (13.12): sunlight entering the lit water around scatters in sideways, and what casts the shade stands
+  // over the water, so the sky's share is smaller and partly leaves. Lit by blue sky alone, a creek under trees was navy
+  let shade0 = 1.0 - sh;
+  let skyA = atmo.skyAmbient.rgb;
+  let amb = mix(skyA, dot(skyA, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.0, 1.05, 0.88), 0.7 * shade0);
+  let deep = body / PI * E * max(F.sunDir.z, 0.0) * mix(0.24, 1.0, sh) + body * amb;
+  let skyL = dot(skyC, vec3f(0.2126, 0.7152, 0.0722));
+  return deep + mix(skyC, skyL * vec3f(0.62, 0.72, 0.52), 0.6 * shade0) + E * glint * sh;
 }
 
 // ---------------------------------------------------------------- ground lines (WORKPLAN 6.1, 6.6; src/lines.ts)
@@ -660,6 +666,10 @@ fn fs(i: VOut) -> FOut {
   }
   let lum = dot(alb, vec3f(0.3, 0.59, 0.11));
   let alb0 = alb;      // the photo before ground detail, crop rows and paint: the water's own colour (6.6)
+  // the photo's own shadows are lit by blue sky; shaded a second time here they came out navy. No soil or plant is dark
+  // and blue at once, so dark blue ground takes a shaded leaf-litter hue at its own brightness (13.12)
+  let navy = smoothstep(0.07, 0.03, lum) * smoothstep(0.75, 1.05, alb.b / max(alb.g, 1e-4));
+  alb = mix(alb, max(lum, 0.012) * vec3f(1.06, 1.02, 0.72), 0.85 * navy);
   // canopy relief from the photo itself: in forest, sunlit crown tops are bright and gaps dark, so blurred
   // luminance is a crown height field; its gradient re-lights the crowns under the simulated sun
   let tx = 1.0 / CN;
@@ -765,7 +775,7 @@ fn fs(i: VOut) -> FOut {
   // and a neutral share of the surroundings' light, as on shaded walls (meshes.wgsl), off the forest floor
   // (under a canopy the surroundings are leaves; WORKPLAN 5B.6)
   land += alb * (1.0 - sh) * dot(atmo.skyAmbient.rgb, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.0, 0.92) * 0.5
-        * (1.0 - mw.a * i.hasMat);
+        * (1.0 - 0.6 * mw.a * i.hasMat);
   // ... where the leaves pass and scatter sunlight down: shade under a canopy is lit green-yellow from above, not
   // by blue sky alone (Boulder from above: the render's shade pixels B/G 1.2-1.5, the photo's 0.65-0.76; 6B.0)
   // (only where the map resolves crowns: past that FLOOR_VIS stands for the floor's whole shade, fill included)
