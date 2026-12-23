@@ -2236,6 +2236,11 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 - Tree shade on water and dark ground was navy: it saw only blue sky. Shaded water now gets sunlight scattered in through the water and a smaller,
   leaf-tinted share of sky; dark blue photo ground (the photo's own shadows) takes a leaf-litter hue. Desert trees wear olive leaves
   (they had taken the soil's colour once the photo was true-coloured); roofs always keep their measured colour.
+- Clouds stand 1300 m over the region's own ground (`cloudGround`), not over sea level: at Boulder they lay on the roofs.
+- boulder after the rebuild: pack 679.1 -> 635.8 MB; 37 502 buildings, 3.2 M trees, none broken; 60 fps median with clear sky (p95 33 ms in forest_150m,
+  suburb_150m, water_300m), 39-50 fps in those views with clouds on the M1.
+- pax from straight above (`topdown`): gaps (+0.013..0.016) and colour (R/G +0.008..0.033) pass; crown radius +24 % / +30 % fails the 20 % limit (it passed in
+  4.7, when the photo's own crowns measured 3.8 m; the same measure gives 2.2 m on today's photo tiles). Cause not looked into.
 - pax after the rebuild: pack 200.9 -> 191.9 MB; 16 763 buildings and 2.1 M trees, none broken; 57-60 fps in all 23 views (clouds off).
 
 ### 13.13 Next, best value first
@@ -2244,7 +2249,9 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 3. Elevated highways, arch and truss bridges from the same lidar trace as the long bridges.
 4. Moving traffic and boats with wakes on the traced roads and channels.
 5. Build speed: `features` and `bake_imagery` on a GPU, plus downloads kept in the cloud region of the source.
-6. Glass for towers, better car matching in Arizona, viaduct ends.
+6. Ships at anchor in the 10 m surroundings read as pale sandbars (New York harbour south of the region, near (-1800, -5700)): in
+   `bake_surroundings`, fill small "land" that stands no higher than the water in the elevation data. Then the crown radius above.
+7. Glass for towers, better car matching in Arizona, viaduct ends.
 
 ## Phase 7: Acceptance across biomes and conditions
 
