@@ -4,7 +4,7 @@
 // overhangs, flat roofs with parapets and clustered rooftop units. Vertex colour alpha packs the surface type
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
-export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; packed?: boolean; dense?: boolean }
+export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; packed?: boolean; dense?: boolean; stucco?: boolean }
 export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean; detail?: boolean }
 /** v: VERT_BYTES a vertex: position f32x3, octahedral normal snorm16x2, u32 (street canyon code | material << 12), uv f32x2,
  *  colour unorm8x4 (meshes.wgsl vsTile). idx: the first `shell` indices are walls and roofs, the rest the detail that is
@@ -23,6 +23,8 @@ const FLOOR_M = 3.1, BAY_M = 3.2;
 const T_HOUSE = 0, T_COMMERCIAL = 1, T_PLAIN = 2, T_ROOF = 3;
 const HOUSE_SIDING = [[0.80, 0.75, 0.62], [0.88, 0.87, 0.83], [0.66, 0.68, 0.68], [0.62, 0.69, 0.75],
   [0.74, 0.66, 0.52], [0.62, 0.67, 0.58], [0.56, 0.32, 0.25], [0.83, 0.80, 0.72]];
+// Sonoran stucco: sand, tan, cream, clay and grey-beige
+const DESERT_STUCCO = [[0.76, 0.66, 0.53], [0.82, 0.74, 0.62], [0.70, 0.60, 0.49], [0.86, 0.80, 0.70], [0.73, 0.61, 0.51], [0.66, 0.60, 0.53], [0.79, 0.69, 0.58]];
 const COMMERCIAL_WALLS = [[0.78, 0.71, 0.58], [0.62, 0.63, 0.62], [0.52, 0.31, 0.25], [0.84, 0.84, 0.81],
   [0.42, 0.35, 0.29], [0.70, 0.68, 0.62]];
 const SHINGLES = [[0.20, 0.20, 0.21], [0.30, 0.28, 0.26], [0.24, 0.22, 0.20], [0.36, 0.33, 0.30], [0.28, 0.30, 0.32]];
@@ -395,6 +397,11 @@ const pick = (R: () => number, p: Pick) => {
 function wallMaterial(R: () => number, t: number, floors: number, area: number, dense: boolean): number {
   if (t === HANGAR) return pick(R, [[M.METAL_PANEL, 6], [M.CORRUGATED, 3], [M.PRECAST, 1]]);
   if (t === WAREHOUSE) return pick(R, [[M.METAL_PANEL, 5], [M.CMU, 4], [M.PRECAST, 2]]);
+  if (!dense && cfg.stucco) {
+    if (t === HOUSE || t === ROWHOUSE) return pick(R, [[M.STUCCO, 93], [M.CMU, 7]]);
+    if (t === SHOP || t === MIDRISE || t === CHURCH) return pick(R, [[M.STUCCO, 75], [M.CMU, 15], [M.ASHLAR, 10]]);
+    if (t === OFFICE) return pick(R, [[M.STUCCO, 50], [M.PRECAST, 40], [M.CMU, 10]]);
+  }
   if (!dense) {
     // houses: the 18 suburb references give ~31% brick (they skew Californian, so stucco is left low here)
     if (t === HOUSE) return pick(R, [[M.VINYL, 64], [M.BRICK_RED, 20], [M.BRICK_BUFF, 5], [M.STUCCO, 4], [M.WOOD_SHINGLE, 6], [M.CMU, 1]]);
@@ -477,6 +484,7 @@ function roofMaterial(R: () => number, t: number, f: number, area: number): numb
   if (f === FLAT) return area > 3000 ? pick(R, [[M.MEMBRANE, 7], [M.GRAVEL, 3]]) : pick(R, [[M.MEMBRANE, 6], [M.GRAVEL, 4]]);
   if (t === HANGAR || t === WAREHOUSE) return pick(R, [[M.SEAM, 6], [M.CORRUGATED, 4]]);
   if (t === CHURCH) return pick(R, [[M.SLATE, 5], [M.ASPHALT, 5]]);
+  if (cfg.stucco && t !== WAREHOUSE) return pick(R, t === HOUSE || t === ROWHOUSE ? [[M.CLAY, 80], [M.ASPHALT, 20]] : [[M.CLAY, 60], [M.SEAM, 40]]);
   if (t === HOUSE || t === ROWHOUSE) return pick(R, [[M.ASPHALT, 94], [M.SEAM, 4], [M.SLATE, 1], [M.WOOD_SHINGLE, 1]]);
   return pick(R, [[M.ASPHALT, 55], [M.SEAM, 35], [M.SLATE, 10]]);
 }
@@ -598,7 +606,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     // masonry carries its own colour (the shader steers the scan's albedo toward it): a painted-siding palette
     // pick on a brick wall gave orange-cream brick
     const mp = wm === M.BRICK_RED ? (cfg.dense ? RED_BRICK : MD_BRICK) : wm === M.BRICK_BUFF ? BUFF_BRICK
-      : wm === M.ASHLAR ? LIMESTONE : wm === M.PRECAST ? PRECAST_C : null;
+      : wm === M.ASHLAR ? LIMESTONE : wm === M.PRECAST ? PRECAST_C : cfg.stucco && (wm === M.STUCCO || wm === M.CMU) ? DESERT_STUCCO : null;
     if (mp) wb = mp[Math.floor(R() * mp.length)];
   }
   const wall = withMat(wb.map((c) => Math.min(0.95, Math.max(0.1, c * jit))), wm);
@@ -711,7 +719,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   }
   // a brick chimney on ~45 % of pitched houses, through the main wing's ridge near one end (WORKPLAN 5B.4 depth)
   const q0 = r.q[0];
-  if (house && R() < 0.45 && q0 && (q0[4] === GABLE || q0[4] === HIP || q0[4] === HALF_HIP)) {
+  if (house && R() < (cfg.stucco ? 0.08 : 0.45) && q0 && (q0[4] === GABLE || q0[4] === HIP || q0[4] === HALF_HIP)) {
     const [cx, cy, hu, hv, , ax] = q0;
     const U = ax === 0 ? u : v, V = ax === 0 ? v : u;
     const L = ax === 0 ? hu : hv, W = ax === 0 ? hv : hu;
@@ -720,7 +728,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     const ring: P[] = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([ds, dt]) => [cx + (s0 + ds) * U[0] + dt * V[0], cy + (s0 + ds) * U[1] + dt * V[1]] as P);
     if (area2(ring) < 0) ring.reverse();
     const top = eave + rise + 0.9;
-    const brick = withMat([0.5 + 0.08 * R(), 0.27, 0.2], M.BRICK_RED);
+    const brick = cfg.stucco ? wall : withMat([0.5 + 0.08 * R(), 0.27, 0.2], M.BRICK_RED);
     B.det = true;
     B.walls(ring, eave, top, brick, surf(T_PLAIN, 0, rnd), 1);
     B.flat(ring, top, [0.18, 0.17, 0.16, surf(T_PLAIN, 3)]);

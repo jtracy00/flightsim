@@ -111,8 +111,11 @@ export class BuildingTiles implements Drawable {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2 },
     });
     const w = this.world.meta as unknown as { root: number; cells: number; height_scale: number; height_offset: number };
+    const ll = this.world.meta.lonlat ?? [0, 90];
     const init: BInit = { type: "init", base: this.base, root: w.root, cells: w.cells, heightScale: w.height_scale, heightOffset: w.height_offset, holes,
-      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp", packed: !!this.world.meta.pack, dense: !!(idx as { dense_urban?: boolean }).dense_urban };
+      cExt: (this.world.meta.layers.colour as { ext?: string }).ext ?? ".webp", packed: !!this.world.meta.pack, dense: !!(idx as { dense_urban?: boolean }).dense_urban,
+      // the hot south-west builds in stucco under clay tile; everywhere else keeps siding and brick
+      stucco: ll[0] > -125 && ll[0] < -103 && ll[1] < 37 };
     for (let k = 0; k < WORKERS; k++) {
       const wk = new Worker(new URL("./buildings_worker.ts", import.meta.url), { type: "module" });
       wk.postMessage(init);
