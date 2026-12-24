@@ -1,0 +1,325 @@
+{
+ "what": "Sources of the Statue of Liberty model (tools/blender/liberty): the Historic American Engineering Record's drawings and photographs, NY-138, U.S. National Park Service / Library of Congress, fetched from Wikimedia Commons in December 2026; and USGS 3DEP lidar NY_NewYorkCity for place, heading and height. The drawings and photos themselves are not kept here, except S, N, E and W.png: 1-bit crops of the four statue elevations, cut by refs.py.",
+ "files": {
+  "00_Detail_of_spiked_tiara_March_1985_Sta.jpg": {
+   "title": "File:Detail of spiked tiara, March 1985 - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-167.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_of_spiked_tiara,_March_1985_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-167.tif"
+  },
+  "01_Detail_view_of_statue_base_Statue_of_.jpg": {
+   "title": "File:Detail view of statue base. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-6.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_view_of_statue_base._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-6.tif"
+  },
+  "02_Detail_view_of_statue_looking_North_S.jpg": {
+   "title": "File:Detail view of statue looking North. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-4.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_view_of_statue_looking_North._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-4.tif"
+  },
+  "03_Detail_view_of_statue_looking_Northwest_.jpg": {
+   "title": "File:Detail view of statue looking Northwest. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-3.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_view_of_statue_looking_Northwest._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-3.tif"
+  },
+  "04_GENERAL_VIEW_OF_STATUE_LOOKING_NORTHWEST.jpg": {
+   "title": "File:GENERAL VIEW OF STATUE LOOKING NORTHWEST - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-232 (CT).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:GENERAL_VIEW_OF_STATUE_LOOKING_NORTHWEST_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-232_(CT).tif"
+  },
+  "05_GENERAL_VIEW_OF_STATUE_LOOKING_NORTHWEST.jpg": {
+   "title": "File:GENERAL VIEW OF STATUE LOOKING NORTHWEST - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-233 (CT).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:GENERAL_VIEW_OF_STATUE_LOOKING_NORTHWEST_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-233_(CT).tif"
+  },
+  "06_General_silhouette_view_of_statue_lookin.jpg": {
+   "title": "File:General silhouette view of statue looking West. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-10.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:General_silhouette_view_of_statue_looking_West._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-10.tif"
+  },
+  "07_General_view_of_statue_s_backside_lookin.jpg": {
+   "title": "File:General view of statue's backside looking southeast. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-8.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:General_view_of_statue%27s_backside_looking_southeast._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-8.tif"
+  },
+  "08_General_view_of_statue_looking_North_.jpg": {
+   "title": "File:General view of statue looking North. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-5.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:General_view_of_statue_looking_North._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-5.tif"
+  },
+  "09_General_view_of_statue_looking_Northwest.jpg": {
+   "title": "File:General view of statue looking Northwest. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-2.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:General_view_of_statue_looking_Northwest._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-2.tif"
+  },
+  "10_North_Pedestal_Elevation_Statue_of_Lib.jpg": {
+   "title": "File:North Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 17 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:North_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_17_of_36).tif"
+  },
+  "11_PROFILE_OF_THE_FACE_IN_THE_MUSEUM_St.jpg": {
+   "title": "File:PROFILE OF THE FACE, IN THE MUSEUM. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-228.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:PROFILE_OF_THE_FACE,_IN_THE_MUSEUM._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-228.tif"
+  },
+  "12_Right_side_view_looking_southeast_May_1.jpg": {
+   "title": "File:Right-side view looking southeast. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-22.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Right-side_view_looking_southeast._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-22.tif"
+  },
+  "13_Section_Looking_East_Statue_of_Liberty.jpg": {
+   "title": "File:Section Looking East - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 3 of 5).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Section_Looking_East_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_3_of_5).tif"
+  },
+  "14_Section_Looking_West_Statue_of_Liberty.jpg": {
+   "title": "File:Section Looking West - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 2 of 5).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Section_Looking_West_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_2_of_5).tif"
+  },
+  "15_South_Pedestal_Elevation_Statue_of_Lib.jpg": {
+   "title": "File:South Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 21 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:South_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_21_of_36).tif"
+  },
+  "16_Statue_Section_C_C_Statue_of_Liberty_.jpg": {
+   "title": "File:Statue-Section C-C - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 32 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Statue-Section_C-C_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_32_of_36).tif"
+  },
+  "17_Statue_Section_E_E_Statue_of_Liberty_.jpg": {
+   "title": "File:Statue-Section E-E - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 34 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Statue-Section_E-E_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_34_of_36).tif"
+  },
+  "18_VIEW_OF_FOREARM_AND_HAND_HOLDING_TORCH_.jpg": {
+   "title": "File:VIEW OF FOREARM AND HAND HOLDING TORCH - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-246 (CT).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:VIEW_OF_FOREARM_AND_HAND_HOLDING_TORCH_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-246_(CT).tif"
+  },
+  "19_VIEW_OF_HAND_HOLDING_TORCH_Statue_of_L.jpg": {
+   "title": "File:VIEW OF HAND HOLDING TORCH - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-245 (CT).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:VIEW_OF_HAND_HOLDING_TORCH_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-245_(CT).tif"
+  },
+  "20_1P_Pedestal_Floor_Plan_Statue_of_Liber.jpg": {
+   "title": "File:1P-Pedestal Floor Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 5 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:1P-Pedestal_Floor_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_5_of_36).png"
+  },
+  "21_2_5P_Pedestal_Floor_Plan_Statue_of_Lib.jpg": {
+   "title": "File:2.5P-Pedestal Floor Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 7 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:2.5P-Pedestal_Floor_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_7_of_36).png"
+  },
+  "22_2P_Pedestal_Plaza_Plan_Statue_of_Liber.jpg": {
+   "title": "File:2P-Pedestal Plaza Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 3 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:2P-Pedestal_Plaza_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_3_of_36).tif"
+  },
+  "23_3P_and_3_5P_Pedestal_Floor_Plan_Statue.jpg": {
+   "title": "File:3P and 3.5P-Pedestal Floor Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 8 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:3P_and_3.5P-Pedestal_Floor_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_8_of_36).png"
+  },
+  "24_4P_and_5P_Pedestal_Floor_Plan_Statue_o.jpg": {
+   "title": "File:4P and 5P-Pedestal Floor Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 9 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:4P_and_5P-Pedestal_Floor_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_9_of_36).png"
+  },
+  "25_6P_Pedestal_Details_0P_and_3P_Pedestal_.jpg": {
+   "title": "File:6P-Pedestal Details; 0P and 3P-Pedestal Details - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 36 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:6P-Pedestal_Details;_0P_and_3P-Pedestal_Details_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_36_of_36).tif"
+  },
+  "26_Detail_of_tablet_with_inscription_July_.jpg": {
+   "title": "File:Detail of tablet with inscription 'July IV. MDCCLXXVI,' March 1985. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-161.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_of_tablet_with_inscription_%27July_IV._MDCCLXXVI,%27_March_1985._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-161.tif"
+  },
+  "27_Detail_of_toga_drapped_around_raised_tor.jpg": {
+   "title": "File:Detail of toga drapped around raised torch arm. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-51.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail_of_toga_drapped_around_raised_torch_arm._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-51.tif"
+  },
+  "28_Fort_Wood_Wall_Elevations_Statue_of_Li.jpg": {
+   "title": "File:Fort Wood Wall Elevations - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 24 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Fort_Wood_Wall_Elevations_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_24_of_36).png"
+  },
+  "29_Fort_Wood_Wall_Elevations_Statue_of_Li.jpg": {
+   "title": "File:Fort Wood Wall Elevations - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 24 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Fort_Wood_Wall_Elevations_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_24_of_36).tif"
+  },
+  "30_Fort_Wood_Wall_Elevations_Statue_of_Li.jpg": {
+   "title": "File:Fort Wood Wall Elevations - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 25 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Fort_Wood_Wall_Elevations_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_25_of_36).png"
+  },
+  "31_Fort_Wood_Wall_Elevations_Statue_of_Li.jpg": {
+   "title": "File:Fort Wood Wall Elevations - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 27 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Fort_Wood_Wall_Elevations_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_27_of_36).png"
+  },
+  "32_Fort_Wood_Wall_Elevations_Statue_of_Li.jpg": {
+   "title": "File:Fort Wood Wall Elevations - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 28 of 36).png",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Fort_Wood_Wall_Elevations_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_28_of_36).png"
+  },
+  "33_Front_view_looking_north_showing_statue_.jpg": {
+   "title": "File:Front view looking north showing statue, pedestal and walls of Fort Wood. February 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-17.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Front_view_looking_north_showing_statue,_pedestal_and_walls_of_Fort_Wood._February_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-17.tif"
+  },
+  "34_Front_view_looking_northwest_showing_sta.jpg": {
+   "title": "File:Front view looking northwest showing statue and pedestal with wall of Fort Wood and construction ramp in foreground. February 1984. - Statue of Liberty, Liberty Island, Manhattan HAER NY,31-NEYO,89-12.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Front_view_looking_northwest_showing_statue_and_pedestal_with_wall_of_Fort_Wood_and_construction_ramp_in_foreground._February_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan_HAER_NY,31-NEYO,89-12.tif"
+  },
+  "35_Liberty_Island_Site_Plan_Statue_of_Lib.jpg": {
+   "title": "File:Liberty Island Site Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 1 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Liberty_Island_Site_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_1_of_36).tif"
+  },
+  "C00_East_Pedestal_Elevation_Statue_of_Libe.jpg": {
+   "title": "File:East Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 19 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:East_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_19_of_36).tif"
+  },
+  "C01_North_Pedestal_Elevation_Statue_of_Lib.jpg": {
+   "title": "File:North Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 17 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:North_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_17_of_36).tif"
+  },
+  "C02_South_Pedestal_Elevation_Statue_of_Lib.jpg": {
+   "title": "File:South Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 21 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:South_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_21_of_36).tif"
+  },
+  "C03_West_Pedestal_Elevation_Statue_of_Libe.jpg": {
+   "title": "File:West Pedestal Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 23 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:West_Pedestal_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_23_of_36).tif"
+  },
+  "C04_2P_Pedestal_Plaza_Plan_Statue_of_Liber.jpg": {
+   "title": "File:2P-Pedestal Plaza Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 3 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:2P-Pedestal_Plaza_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_3_of_36).tif"
+  },
+  "C05_5_5P_and_6P_Pedestal_Floor_Plan_Statue.jpg": {
+   "title": "File:5.5P and 6P-Pedestal Floor Plan - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 10 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:5.5P_and_6P-Pedestal_Floor_Plan_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_10_of_36).tif"
+  },
+  "C06_Close_in_view_of_left_side_of_head_showi.jpg": {
+   "title": "File:Close-in view of left-side of head showing detail of crown. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-31.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Close-in_view_of_left-side_of_head_showing_detail_of_crown._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-31.tif"
+  },
+  "C07_Close_in_view_of_right_side_of_face_and_.jpg": {
+   "title": "File:Close-in view of right-side of face and crown looking northeast. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-26.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Close-in_view_of_right-side_of_face_and_crown_looking_northeast._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-26.tif"
+  },
+  "C08_Detail_profile_view_of_left_side_of_fac.jpg": {
+   "title": "File:Detail, profile view of left-side of face. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-33.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail,_profile_view_of_left-side_of_face._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-33.tif"
+  },
+  "C09_Detail_profile_view_of_right_side_of_fa.jpg": {
+   "title": "File:Detail, profile view of right-side of face. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-27.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Detail,_profile_view_of_right-side_of_face._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-27.tif"
+  },
+  "C10_East_Fort_Elevation_Statue_of_Liberty_.jpg": {
+   "title": "File:East Fort Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 18 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:East_Fort_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_18_of_36).tif"
+  },
+  "C11_Left_side_view_looking_southwest_taken_f.jpg": {
+   "title": "File:Left-side view looking southwest taken from construction pier. February 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-14.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Left-side_view_looking_southwest_taken_from_construction_pier._February_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-14.tif"
+  },
+  "C12_Left_side_view_looking_southwest_taken_.jpg": {
+   "title": "File:Left-side view looking southwest, taken from construction pier. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-20.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Left-side_view_looking_southwest,_taken_from_construction_pier._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-20.tif"
+  },
+  "C13_Left_side_view_looking_west_showing_stat.jpg": {
+   "title": "File:Left-side view looking west showing statue and pedestal with walls of Fort Wood and entrance to construction ramp in foreground. February 1984. - Statue of Liberty, Liberty HAER NY,31-NEYO,89-13.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Left-side_view_looking_west_showing_statue_and_pedestal_with_walls_of_Fort_Wood_and_entrance_to_construction_ramp_in_foreground._February_1984._-_Statue_of_Liberty,_Liberty_HAER_NY,31-NEYO,89-13.tif"
+  },
+  "C14_North_Fort_Elevation_Statue_of_Liberty.jpg": {
+   "title": "File:North Fort Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 16 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:North_Fort_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_16_of_36).tif"
+  },
+  "C15_Pedestal_Section_A_A_Statue_of_Libert.jpg": {
+   "title": "File:Pedestal Section, A-A - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 30 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Pedestal_Section,_A-A_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_30_of_36).tif"
+  },
+  "C16_Pedestal_Section_B_B_Statue_of_Libert.jpg": {
+   "title": "File:Pedestal Section, B-B - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 31 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Pedestal_Section,_B-B_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_31_of_36).tif"
+  },
+  "C17_Profile_view_of_left_side_of_head_May_1.jpg": {
+   "title": "File:Profile view of left-side of head. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-32.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Profile_view_of_left-side_of_head._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-32.tif"
+  },
+  "C18_Right_side_view_looking_east_showing_sta.jpg": {
+   "title": "File:Right-side view looking east showing statue from base up. February 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-16.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Right-side_view_looking_east_showing_statue_from_base_up._February_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-16.tif"
+  },
+  "C19_STRAIGHT_ELEVATION_OF_FACE_BUILT_BY_FRE.jpg": {
+   "title": "File:STRAIGHT ELEVATION OF FACE, BUILT BY FRENCH COPPERSMITH IN FULFILLING THEIR MASTERY OF SMITHING. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-227.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:STRAIGHT_ELEVATION_OF_FACE,_BUILT_BY_FRENCH_COPPERSMITH_IN_FULFILLING_THEIR_MASTERY_OF_SMITHING._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-227.tif"
+  },
+  "C20_Section_Looking_North_Statue_of_Libert.jpg": {
+   "title": "File:Section Looking North - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 4 of 5).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Section_Looking_North_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_4_of_5).tif"
+  },
+  "C21_Section_Looking_South_Statue_of_Libert.jpg": {
+   "title": "File:Section Looking South - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 5 of 5).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Section_Looking_South_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_5_of_5).tif"
+  },
+  "C22_South_Fort_Elevation_Statue_of_Liberty.jpg": {
+   "title": "File:South Fort Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 20 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:South_Fort_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_20_of_36).tif"
+  },
+  "C23_Statue_Section_D_D_Statue_of_Liberty_.jpg": {
+   "title": "File:Statue-Section D-D - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 33 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Statue-Section_D-D_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_33_of_36).tif"
+  },
+  "C24_Statue_Section_F_F_Statue_of_Liberty_.jpg": {
+   "title": "File:Statue-Section F-F - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 35 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:Statue-Section_F-F_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_35_of_36).tif"
+  },
+  "C25_View_from_base_of_statue_looking_straigh.jpg": {
+   "title": "File:View from base of statue looking straight up left side of toga. May 1984. - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89-52.tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:View_from_base_of_statue_looking_straight_up_left_side_of_toga._May_1984._-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-52.tif"
+  },
+  "C26_West_Fort_Elevation_Statue_of_Liberty_.jpg": {
+   "title": "File:West Fort Elevation - Statue of Liberty, Liberty Island, Manhattan, New York, New York County, NY HAER NY,31-NEYO,89- (sheet 22 of 36).tif",
+   "licence": "Public domain",
+   "source": "https://commons.wikimedia.org/wiki/File:West_Fort_Elevation_-_Statue_of_Liberty,_Liberty_Island,_Manhattan,_New_York,_New_York_County,_NY_HAER_NY,31-NEYO,89-_(sheet_22_of_36).tif"
+  }
+ },
+ "lidar": {
+  "title": "USGS 3DEP NY_NewYorkCity",
+  "licence": "Public domain",
+  "source": "https://registry.opendata.aws/usgs-lidar/"
+ }
+}

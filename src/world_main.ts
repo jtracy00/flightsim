@@ -16,6 +16,7 @@ import { Trees } from "./trees";
 import { Scatter, regionVariants, treeVariants } from "./scatter";
 import { Cars } from "./cars";
 import { Docks } from "./docks";
+import { Landmarks } from "./landmarks";
 import { Props } from "./props";
 import { Obstacles } from "./obstacles";
 import { BuildingTiles } from "./buildings";
@@ -216,6 +217,17 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       renderer.drawables.push(k);
       docks = k;
     } catch (e) { console.warn("docks", e); }
+  }
+
+  // what is modelled by hand: the Statue of Liberty (tools/blender/liberty, WORKPLAN 19.10)
+  let landmarks: Landmarks | undefined;
+  if (params.get("landmarks") !== "0" && extra.includes("landmarks.json")) {
+    try {
+      const k = new Landmarks(gpu.device, world);
+      await k.load(renderer.frameLayout);
+      renderer.drawables.push(k);
+      landmarks = k;
+    } catch (e) { console.warn("landmarks", e); }
   }
 
   // forest everywhere else: grown around the camera from the world's vegetation tiles (tools/veg_tiles.py)
@@ -926,7 +938,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, docks, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, docks, landmarks, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

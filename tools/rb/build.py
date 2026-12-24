@@ -448,7 +448,7 @@ def extra_stages():
 # roads, 5B.5) and the buildings (street fronts and road masks). They used to run after both, so a cold build
 # made different buildings and water than a rebuild (found comparing builds, WORKPLAN 11.0).
 ORDER = ["plan", "fetch_elevation", "fetch_imagery", "fetch_surroundings", "fetch_far", "bake_terrain", "roads",
-         "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "water", "features", "obstacles", "bridges", "docks", "fields", "floor", "paved", "night", "season", "pack", "finalize"]
+         "airfields", "bake_imagery", "lidar", "bake_surroundings", "veg", "buildings", "forest_type", "trees", "water", "features", "obstacles", "bridges", "docks", "landmarks", "fields", "floor", "paved", "night", "season", "pack", "finalize"]
 # Stages run beside the others: name -> (started just before this stage, or at the start; joined before this one).
 # fetch_far waits on a capped server; lidar is network-bound (luke10: 7.9 GB at 9.2 MB/s on an 11.8 MB/s line,
 # 2.2 cores) while the imagery bake is CPU-bound, so they overlap.
@@ -462,13 +462,13 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py", "rb/truecolour.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
         "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py", "flatwater.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py", "flatwater.py"], "water": ["rb/water.py", "flatwater.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/shade.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "docks": ["rb/docks.py", "rb/platforms.py", "flatwater.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "paved": ["rb/paved.py"], "night": ["rb/night.py", "rb/ramps.py", "flatwater.py"], "season": ["rb/season.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py", "flatwater.py"], "water": ["rb/water.py", "flatwater.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/shade.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "docks": ["rb/docks.py", "rb/platforms.py", "flatwater.py"], "landmarks": ["rb/landmarks.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "paved": ["rb/paved.py"], "night": ["rb/night.py", "rb/ramps.py", "flatwater.py"], "season": ["rb/season.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
         "bake_imagery": ["fetch_imagery", "fetch_surroundings", "bake_terrain", "roads"],
         "veg": ["bake_imagery"], "buildings": ["lidar", "bake_imagery", "roads"], "forest_type": ["plan"],
-        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery", "buildings", "roads"], "features": ["bake_imagery", "roads", "buildings", "water"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery", "buildings", "lidar", "water"], "docks": ["bake_terrain", "lidar", "bake_imagery", "buildings", "features", "bridges"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"], "paved": ["bake_imagery", "roads", "buildings", "airfields", "features"], "night": ["bake_imagery", "airfields", "buildings", "bridges"], "season": ["fetch_surroundings"],
+        "trees": ["lidar", "buildings", "bake_imagery", "roads", "airfields"], "water": ["bake_imagery", "buildings", "roads"], "features": ["bake_imagery", "roads", "buildings", "water"], "obstacles": ["lidar", "trees"], "bridges": ["roads", "bake_terrain", "bake_imagery", "buildings", "lidar", "water"], "docks": ["bake_terrain", "lidar", "bake_imagery", "buildings", "features", "bridges"], "landmarks": ["buildings", "trees", "obstacles"], "fields": ["lidar", "bake_imagery", "water", "forest_type"], "floor": ["lidar", "bake_imagery", "water"], "paved": ["bake_imagery", "roads", "buildings", "airfields", "features"], "night": ["bake_imagery", "airfields", "buildings", "bridges"], "season": ["fetch_surroundings"],
         "pack": ["bake_terrain", "bake_imagery", "bake_surroundings", "roads", "veg", "buildings", "trees", "features", "water", "airfields", "bridges"]}
 
 

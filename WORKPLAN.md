@@ -48,7 +48,7 @@ against photos like the trees.
 
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
   trees with true-size leaves, storm undersides and dusk. Results per step in 19.1-19.6; what is left is ranked in 19.6.
-  Marina, shoreline and piers at pax: 19.7, 19.8. New York harbor: 19.9.
+  Marina, shoreline and piers at pax: 19.7, 19.8. New York harbor: 19.9. Statue of Liberty: 19.10.
 - **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (18.1: the ground seen through bare trees is what is left), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
@@ -2774,7 +2774,7 @@ pier's concrete. Piers on against off, interleaved: footbridge 17.5 / 17.5 ms, m
 **Tried and dropped**: judging every survey pond by evenness and the photo's water test. Most of pax's real ponds lie under trees and failed both, so only bright grey ones go.
 
 **Still wrong**
-1. Port cranes at Red Hook stand as apartment towers; the Statue of Liberty is a brick tower on a star.
+1. Port cranes at Red Hook stand as apartment towers. ~~The Statue of Liberty is a brick tower on a star~~ (19.10).
 2. Little Island: its photo runs down the sides in streaks, and it has no trees (it is newer than the lidar).
 3. Ships over 32 m, ferries and their slips are not drawn: no model, and the photo leaves a pale smudge of them on the water.
 4. In the half with 0.6 m photos (Brooklyn, Red Hook) narrow finger docks are mostly missing. A few small moored boats are drawn as flat hulls.
@@ -2783,3 +2783,25 @@ pier's concrete. Piers on against off, interleaved: footbridge 17.5 / 17.5 ms, m
 **Bridges** (`rb/bridges.py`). Checking the tunnel rule turned up a 633 m low road bridge at pax, (541, 1975) to (1158, 2114): over the 600 m limit of the short-bridge rule, so its road ran
 under water. `find_low` adds such decks: dry at both ends, over levelled water, and a road in the photo. Its map line lies up to 8 m off the photo's road, so there is a small jog at the ends.
 The new shoreline had also moved the seeds of the long-bridge trace, and a re-run cut the Williamsburg Bridge from 2130 to 580 m; the trace now takes the longest of nine starts.
+
+### 19.10 The Statue of Liberty (2026-12-24)
+Asked for: the statue and its base modelled in Blender. Cranes and ships were left out on purpose.
+
+**Sources**: the measured drawings and photographs of HAER NY-138 (public domain; `reference/landmarks/liberty/ledger.json`) and USGS lidar.
+
+**Model** (`tools/blender/liberty`, three scripts, about a minute in all):
+1. `refs.py` cuts the four statue elevations out of the sheets.
+2. `sculpt.py <work dir> [robe|bare|head|flame]` makes solids as distance grids: bodies from their outlines in two views and four plan sections, folds carved from the lines of the
+   drawings, face and hair by hand against the close-up photos.
+3. `build.py` (Blender) skins and thins them and adds what has edges: crown with 25 windows and 7 rays, torch, tablet with its date, pedestal, two terraces, the star of Fort Wood.
+   Open sky per vertex by rays. Four versions: 114,000, 31,000, 7,600 and 2,700 triangles; the next takes over at 170, 480 and 1500 m. 3.5 MB.
+
+**Place**: `reference/landmarks/<name>/place.json` holds latitude, longitude, height and heading. The star outline was fitted to the lidar; both terrace floors then agree within 4 cm. The flame ends 0.7 m
+above the highest lidar point (92.74 against 92.03 m): a tip that thin is easily missed between pulses.
+A new stage `landmarks` (`rb/landmarks.py`, 1 s, after `docks`) writes `landmarks.json` for any region the place lies in and takes out what stood there: the building records within 45 m, trees on
+the fort's ground, and the FAA obstacle that drew her as a 92 m pole. `src/landmarks.ts` and `landmarks.wgsl` draw it: patina, coursed granite, gilded flame, rain, snow, floodlights after dark.
+
+**Cost**, on against off, interleaved: 22.7 / 24.1 ms, close up 15.9 / 16.4, whole island 24.8 / 24.9: nothing measurable.
+
+**Not modelled**: planters, railings and lamps on the plaza, the entrance pavilion of 2018-19 and the new museum (the lidar's block stands there). The folds are the drawings' own, so between
+the drawn lines the cloth is plain. The torch gallery is a relief of arches, not open work. Floodlights throw no shadow.
