@@ -452,6 +452,9 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const gi = (gq % G) * step, gj = Math.floor(gq / G) * step;
       const cx = x0 + (gi + 0.5) * cell, cy = y1 - (gj + 0.5) * cell;
       if (dens(cx, cy) < 0.6) continue;
+      // (such a void needs a slope: dark green water passes for forest in the photo, 19.9)
+      const zz = [ground(cx + 8, cy), ground(cx - 8, cy), ground(cx, cy + 8), ground(cx, cy - 8)];
+      if (Math.max(...zz) - Math.min(...zz) < 0.8) continue;
       if (canopyAt(cx, cy) || canopyAt(cx + 6, cy) || canopyAt(cx - 6, cy) || canopyAt(cx, cy + 6) || canopyAt(cx, cy - 6)) continue;
       fill.push(gq);
     }

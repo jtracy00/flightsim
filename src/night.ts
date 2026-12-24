@@ -148,6 +148,10 @@ export class NightLights implements Drawable {
   /** the satellite's picture, read once: what stands along the roads by day hangs on it too (src/props.ts) */
   loadSat(): Promise<void> { return this.satJob ??= this.readSat((this.world.meta as unknown as { files_extra?: string[] }).files_extra ?? []); }
   private async readSat(extra: string[]) {
+    if (extra.includes("night.json")) {
+      const t = ((await (await fetch(`${this.base}/night.json`)).json()) as { tunnel?: number[] }).tunnel ?? [];
+      for (let i = 0; i + 1 < t.length; i += 2) this.tunnel.add(`${t[i]}_${t[i + 1]}`);
+    }
     if (!extra.includes("night.png")) return;
     const bmp = await createImageBitmap(await (await fetch(`${this.base}/night.png`)).blob(), { colorSpaceConversion: "none" });
     const n = bmp.width, c = new OffscreenCanvas(n, n), g = c.getContext("2d", { willReadFrequently: true })!;
@@ -197,7 +201,7 @@ export class NightLights implements Drawable {
     for (const q of d.s ?? []) list.push({ cls: 2, w: 2 * q[0], p: q.slice(2), city: true });
     const served = new Set<string>();       // 24 m cells a fitted street runs through: the map's own line of it is left out
     for (const s of list) walk(s.p, 12, (x, y) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(x / 16) + a}_${Math.floor(y / 16) + b}`); });
-    for (const q of d.r ?? []) if (q[0] <= 6) list.push({ cls: q[0], w: q[1], p: q.slice(2), city: false });
+    for (const q of d.r ?? []) if (q[0] <= 6) for (const p of this.above(q.slice(2))) list.push({ cls: q[0], w: q[1], p, city: false });
     const pole = new Set<string>();         // no two lamps within a few metres where streets meet
     list.forEach((s, n) => {
       const dense = s.city || city;
@@ -227,6 +231,28 @@ export class NightLights implements Drawable {
     });
     return { list, poles };
   }
+  /** the parts of a road that do not run through a tunnel under water (night.json, tools/rb/night.py) */
+  private above(p: number[]): number[][] {
+    if (!this.tunnel.size) return [p];
+    const out: number[][] = [];
+    let run: number[] = [];
+    const cut = () => { if (run.length > 2) out.push(run); run = []; };
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const n = Math.max(1, Math.ceil(Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) / 10));
+      let was = false;                       // the last point laid is the piece's own middle one: moved on instead of doubled
+      for (let k = 0; k < n; k++) {
+        const at = (f: number) => [p[i] + (p[i + 2] - p[i]) * f, p[i + 1] + (p[i + 3] - p[i + 1]) * f], [mx, my] = at((k + 0.5) / n);
+        if (this.tunnel.has(`${Math.floor(mx / 20)}_${Math.floor(my / 20)}`)) { cut(); was = false; continue; }
+        if (!run.length) run.push(...at(k / n));
+        if (was) run.length -= 2;
+        run.push(...at((k + 1) / n));
+        was = true;
+      }
+    }
+    cut();
+    return out;
+  }
+  private tunnel = new Set<string>();
   /** the lamps of the parking lots of one feature tile: a lot is where cars stand together; the pole stands clear of them */
   lotLamps(d: { cars?: number[][] } | null): Lamp[] {
     const cell = new Map<string, [number, number, number]>(), out: Lamp[] = [], cars = d?.cars ?? [];

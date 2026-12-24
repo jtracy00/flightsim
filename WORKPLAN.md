@@ -48,7 +48,7 @@ against photos like the trees.
 
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
   trees with true-size leaves, storm undersides and dusk. Results per step in 19.1-19.6; what is left is ranked in 19.6.
-  Marina, shoreline and piers at pax: 19.7, 19.8.
+  Marina, shoreline and piers at pax: 19.7, 19.8. New York harbor: 19.9.
 - **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (18.1: the ground seen through bare trees is what is left), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
@@ -2706,7 +2706,7 @@ The first version took 360 real reed-bed shrubs off a pond in pax_dev; the green
 `features` ran again on the 19 affected tiles (`region.py build --tiles`), so boats could be found where the sheds had been, then `night` and `pack`.
 Future builds use the same rules inside the building and tree stages.
 
-**Not run**: nyc. The same rules would take out 138 of 213 records there (ships and barges of 2013 standing as blocks in the rivers), checked on a photo sheet only.
+**Not run then** (done in 19.9): nyc. The same rules would take out 138 of 213 records there (ships and barges of 2013 standing as blocks in the rivers), checked on a photo sheet only.
 Boulder has two islands with a "building" on them.
 
 **Result**: 3D boats 669 to 679, `region.py verify` and `shape_check` OK. Marina from 60 m, old packed region against new: 20.3 to 20.9 ms of work a frame (boats stand close where
@@ -2749,3 +2749,33 @@ work compares.) Looked at in rain, snow, dusk, night and storm.
 
 **Still wrong**: some heads of T piers and short docks under crowns are missed; a wide ladder-shaped trestle near (-1537, -2117) is two thin decks; now and then a boat's inside
 is a short finger dock; decks may run a few metres past the bank; faint smudges of the photo's boats remain in the water from above.
+
+### 19.9 New York harbor: islands, piers, barges (2026-12-24)
+Asked for: "little things out in the middle of the harbor that seem to be getting ignored". Each kind was traced to its own cause.
+
+| What stood or lacked | Cause | Fix |
+|---|---|---|
+| Little Island cut off, quays wrong | survey older than the island | shoreline of 19.8 run at nyc |
+| 135 records of ships, barges, pier decks as buildings | 2013 lidar, no water check then | rules of 19.7 (`flatwater.py nyc`) |
+| 28 more ships, ferries, round caissons | look like boathouses to the rules | read one by one off the photo: `reference/labels/nyc/afloat.json`; a rebuild leaves them out |
+| Rows of street lamps and traffic across the water | the map draws the Battery, Holland and Midtown tunnels as roads | `rb/night.py tunnels`: 429 cells of 20 m, no lamp, car or sign there |
+| Two clumps of trees in open water | dark green water passed for forest the lidar had missed (rule of 6B.0, made for steep slopes) | that rule now needs a slope (0.8 m over 16 m). Boulder's forest tiles come out the same to the tree |
+| No footbridges, no concrete piers | the pier finder takes timber decks up to 9 m wide | wide decks, below |
+| A container yard and part of a rail yard drawn as water | filled basins still in the survey | `rb/water.py phantoms`: big, uneven, grey and bright patches go |
+
+**Wide decks** (`rb/platforms.py`, in the stage `docks`): level ground 1 to 9 m over levelled water in the lidar, or, for what was built since, solid and of one tone in the photo and tied to
+the bank; cut into the largest turned rectangles up to 45 m wide. Every deck, wide or narrow, is then compared with the photo beside it (`docks.py sift`): glint, oil booms, bridge
+cables over the water, beaches, islets and lines across moored barges go. The cuts were read off photo sheets of about 190 of the 458 first finds, then all 137 rejects and 141 of those kept were looked at.
+`docks.json` kind 2 is concrete on rows of piles, kind 3 floats: a hull to the waterline, no piles (`src/docks.ts`, `docks.wgsl`).
+
+**Result**: nyc has 306 decks: Ellis and Liberty footbridges, both bridges of Little Island, the piers of Liberty and Governors, Morris Canal marina, the moored barge. pax gains the tug
+pier's concrete. Piers on against off, interleaved: footbridge 17.5 / 17.5 ms, marina 15.3 / 15.7, Governors 20.5 / 20.7: nothing measurable.
+
+**Tried and dropped**: judging every survey pond by evenness and the photo's water test. Most of pax's real ponds lie under trees and failed both, so only bright grey ones go.
+
+**Still wrong**
+1. Port cranes at Red Hook stand as apartment towers; the Statue of Liberty is a brick tower on a star.
+2. Little Island: its photo runs down the sides in streaks, and it has no trees (it is newer than the lidar).
+3. Ships over 32 m, ferries and their slips are not drawn: no model, and the photo leaves a pale smudge of them on the water.
+4. In the half with 0.6 m photos (Brooklyn, Red Hook) narrow finger docks are mostly missing. A few small moored boats are drawn as flat hulls.
+5. The south-west and north edges have a blurred photo; what stands in the water there cannot be checked.

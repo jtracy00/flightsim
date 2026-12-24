@@ -346,7 +346,47 @@ def bake(r: Region) -> dict:
             "types_px": counts, "photo_blobs": int(nl), "vetoed_blobs": vetoed, "refused_km2": round(float(refused.sum()) * px * px / 1e6, 3), "stream_pieces": nstream}
 
 
+PAVED = 100.0        # median brightness (0..255) from which a dry patch is pavement or sand
 SHORE_M = 8.0        # water_nhd.png as distance: 0..255 = 8 m ashore .. 8 m out, 127.5 the water's edge
+
+
+def phantoms(slug: str, out: np.ndarray, half: float) -> int:
+    """Water of the survey that is gone, taken out of the drawn edge: a patch over 1000 m2, none of it levelled, its ground not
+    even, and grey or sandy and bright as pavement in the photo (a filled basin that is a container yard at New York's Red
+    Hook, a roof with parked cars). Dark or green ones stay: under trees neither the heights nor the photo tells a pond from
+    a wood; a swimming pool is bright too, but blue, and one full of algae green (WORKPLAN 19.9)."""
+    import flatwater
+    from scipy import ndimage as ndi
+    d = _fsp.CACHE / slug
+    if not (d / "colour_region.json").exists():
+        return 0
+    J, C = (json.loads((d / f"{k}_region.json").read_text()) for k in ("height", "colour"))
+    H = np.memmap(d / "height_region.raw", np.float32, "r").reshape(J["n"], J["n"])
+    P = np.memmap(d / "colour_region.raw", np.uint8, "r").reshape(C["n"], C["n"], 4)
+    N = out.shape[0]
+    px = 2 * half / N
+    lab, n = ndi.label(out > 127)
+    size = np.bincount(lab.ravel(), minlength=n + 1) * px * px
+    gone, k = 0, int(SHORE_M / px) + 2
+    for q, sl in enumerate(ndi.find_objects(lab), 1):
+        if not 1000 < size[q] < 1e6:
+            continue
+        r, c = np.nonzero(lab[sl] == q)
+        x, y = -half + (c + sl[1].start + 0.5) * px, half - (r + sl[0].start + 0.5) * px
+        if flatwater.at(slug, x, y).any():
+            continue
+        cell = lambda D: (np.clip(((D["half"] - y) / D["spacing"]).astype(int), 1, D["n"] - 2), np.clip(((x + D["half"]) / D["spacing"]).astype(int), 1, D["n"] - 2))
+        i, j = cell(J)
+        z = np.stack([H[i + a, j + b] for a in (-1, 0, 1) for b in (-1, 0, 1)])
+        v = P[cell(C)][:, :3].astype(int)
+        if (z.max(0) - z.min(0) < 0.05).mean() >= 0.5 or np.median(v.mean(1)) <= PAVED or np.median(v[:, 2] - v[:, 0]) >= 40 or np.median(v[:, 1] - v[:, 0]) >= 8:
+            continue
+        w = tuple(slice(max(a.start - k, 0), a.stop + k) for a in sl)
+        near = ndi.binary_dilation(lab[w] == q, iterations=k) & ((lab[w] == q) | (lab[w] == 0))
+        out[w][near] = 0
+        print(f"    no water there any more: {size[q]:.0f} m2 at {x.mean():.0f},{y.mean():.0f}", flush=True)
+        gone += 1
+    return gone
 
 
 def shoreline(slug: str, shapes: list, nhd: np.ndarray, half: float) -> np.ndarray | None:
@@ -410,6 +450,7 @@ def shoreline(slug: str, shapes: list, nhd: np.ndarray, half: float) -> np.ndarr
         if len(rows):
             v = ndi.map_coordinates(sd, np.meshgrid(np.minimum(at[rows], n - 1) - a, np.minimum(at, n - 1), indexing="ij"), order=1)
             out[rows] = np.clip(np.round((v / (2 * SHORE_M) + 0.5) * 255), 0, 255).astype(np.uint8)
+    phantoms(slug, out, half)
     return out
 
 

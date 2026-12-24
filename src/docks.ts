@@ -1,6 +1,6 @@
 // Piers and docks (WORKPLAN 19.8): every deck tools/rb/docks.py found in the photo and the lidar (regions/<r>/docks.json), laid out of
 // Blender bays and pilings (tools/blender/docks) at its own length, width, height over the water and colour. Near ones are built bay
-// by bay with their planks, middle ones of plain bays, far ones are one long bay. Instanced, only what is in view.
+// by bay with their planks, middle ones of plain bays, far ones are one long bay; so are wide concrete decks and barges (19.9). Instanced, only what is in view.
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
@@ -15,7 +15,7 @@ const PILES = 700;
 const TOP = 0.95;               // m a pier's pilings stand over its deck, more or less
 const LODS = 3;
 
-interface Dock { x: number; y: number; s: number; c: number; len: number; w: number; deck: number; seed: number; col: number[]; lift: number; bays: number; piles: number[]; z: number; at: number }
+interface Dock { x: number; y: number; s: number; c: number; len: number; w: number; deck: number; seed: number; col: number[]; lift: number; bays: number; piles: number[]; z: number; at: number; kind: number }
 
 const hash = (x: number, y: number, k: number) => { const s = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453; return s - Math.floor(s); };
 
@@ -73,11 +73,11 @@ export class Docks implements Drawable {
 
   /** what never changes: directions, bays, and where the pilings stand (none through another deck) */
   private lay(rec: number[][]) {
-    this.list = rec.map(([x0, y0, x1, y1, w, deck, , r, g, b], i) => {
-      const len = Math.hypot(x1 - x0, y1 - y0), s = (x1 - x0) / len, c = (y1 - y0) / len, seed = hash(x0, y0, 1);
+    this.list = rec.map(([x0, y0, x1, y1, w, deck, kind, r, g, b], i) => {
+      const len = Math.hypot(x1 - x0, y1 - y0), s = (x1 - x0) / len, c = (y1 - y0) / len, seed = hash(x0, y0, 1) * 0.999 + (kind > 1 ? kind : 0);       // (2: concrete on piles, 3: a hull; the shader reads it from the whole part)
       const lin = [r, g, b].map((v) => Math.pow(v / 255, 2.2));
       // (where decks cross, one lies a few millimetres under the other)
-      return { x: x0, y: y0, s, c, len, w, deck, seed, col: lin, lift: -(i % 9) * 0.004 - (len < 14 ? 0.03 : 0), bays: Math.max(1, Math.round(len / this.bay)), piles: [], z: 0, at: -1 };
+      return { x: x0, y: y0, s, c, len, w, deck, seed, col: lin, lift: -(i % 9) * 0.004 - (len < 14 ? 0.03 : 0), bays: Math.max(1, Math.round(len / this.bay)), piles: [], z: 0, at: -1, kind };
     });
     const grid = new Map<string, Dock[]>(), C = 40;
     for (const k of this.list) for (let t = 0; t <= k.len + C / 2; t += C / 2) {
@@ -94,6 +94,15 @@ export class Docks implements Drawable {
       return false;
     };
     for (const k of this.list) {
+      if (k.kind === 3) continue;
+      if (k.kind === 2) {            // rows of concrete piles under the deck
+        const rows = Math.max(2, Math.round((k.w - 2) / 5) + 1), n = Math.max(1, Math.round(k.len / 7.5));
+        for (let b = 0; b <= n; b++) for (let q = 0; q < rows; q++) {
+          const off = (q / (rows - 1) - 0.5) * (k.w - 1.6), al = 1 + (b / n) * (k.len - 2), x = k.x + k.s * al + k.c * off, y = k.y + k.c * al - k.s * off;
+          k.piles.push(x, y, -0.25, 2 + 0.999 * hash(x, y, 2));
+        }
+        continue;
+      }
       const finger = k.w < 1.7 && k.len < 14, step = finger ? Math.max(1, Math.ceil(k.bays / 2)) : 1;
       for (let b = 0; b <= k.bays; b++) {
         if (b % step && b !== k.bays) continue;
@@ -132,7 +141,7 @@ export class Docks implements Drawable {
         if (n >= MAX) return;
         n++; (vis ? seen : out)[q].push(x, y, top, len, k.s, k.c, w, seed, k.col[0], k.col[1], k.col[2], k.z);
       };
-      if (d > MID) put(2, k.x, k.y, k.len, k.seed, z, k.w, whole);
+      if (d > MID || k.kind > 1) put(2, k.x, k.y, k.len, k.seed, z, k.w, whole);
       else {
         const bl = k.len / k.bays;
         for (let b = 0; b < k.bays; b++) {

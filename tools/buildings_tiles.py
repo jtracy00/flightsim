@@ -20,6 +20,7 @@ Writes compact records, not meshes (src/buildings_worker.ts builds the geometry 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -596,6 +597,13 @@ WET_MIN = 0.25                   # least share of a footprint over water to be j
 DECK_H = 3.0
 
 
+@functools.lru_cache(maxsize=2)
+def _afloat_points(slug: str) -> np.ndarray:
+    """Centres of records seen on the photo to be ships (reference/labels/<region>/afloat.json), if the region has a list."""
+    p = Path(__file__).resolve().parents[1] / "reference/labels" / slug / "afloat.json"
+    return np.array(json.loads(p.read_text())["points"] if p.exists() else [], float).reshape(-1, 2)
+
+
 def afloat(slug: str, recs: list, nd: np.ndarray, share: np.ndarray | None, rgbn: np.ndarray, x0: float, y1: float) -> np.ndarray:
     """which records are boats, piers or nothing on open water (grids of 1 m, north-west corner (x0, y1))"""
     from PIL import Image, ImageDraw
@@ -605,8 +613,12 @@ def afloat(slug: str, recs: list, nd: np.ndarray, share: np.ndarray | None, rgbn
     if wat is None or not wat.any():
         return out
     rms = None
+    seen = _afloat_points(slug)
     for q, b in enumerate(recs):
         o = np.array(b["o"], float).reshape(-1, 2)
+        if len(seen) and np.hypot(*(seen - o.mean(0)).T).min() < 3:
+            out[q] = True
+            continue
         P = np.stack([o[:, 0] - x0, y1 - o[:, 1]], 1)
         lo, hi = np.maximum(P.min(0).astype(int) - 14, 0), np.minimum(P.max(0).astype(int) + 15, n)
         if (hi - lo < 3).any():
@@ -623,6 +635,13 @@ def afloat(slug: str, recs: list, nd: np.ndarray, share: np.ndarray | None, rgbn
         if b["r"] < DECK_H:
             out[q] = True
             continue
+        if b["r"] < 4.6:                    # a walkway on piles: long, thin, no taller than a man under a roof (Liberty Island's pier)
+            e = np.diff(np.vstack([o, o[:1]]), axis=0)
+            per = float(np.hypot(e[:, 0], e[:, 1]).sum())
+            area = abs(float(np.sum(o[:, 0] * np.roll(o[:, 1], -1) - o[:, 1] * np.roll(o[:, 0], -1)))) / 2
+            if per > 100 and 2 * area / per < 14 and area / (per / 2) ** 2 < 0.16:
+                out[q] = True
+                continue
         if rms is None:
             a = ndimage.grey_closing(np.nan_to_num(nd), size=3)
             rms = plane_rms(a, 3)

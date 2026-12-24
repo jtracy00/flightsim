@@ -18,12 +18,15 @@ struct VO {
   var o: VO;
   let f = v.b.xy; let r = vec2f(f.y, -f.x);
   let pile = v.a.w <= 0.0;
-  let x = v.pos.x + v.nrm.w * v.b.z * 0.5;
-  let y = select(v.pos.y * v.a.w, v.pos.y, pile);
+  let kind = floor(v.b.w);                          // 0 timber, 2 concrete on piles, 3 a hull (src/docks.ts)
+  let thick = select(1.0, 2.0, pile && kind > 1.5);
+  let x = v.pos.x * thick + v.nrm.w * v.b.z * 0.5;
+  let y = select(v.pos.y * v.a.w, v.pos.y * thick, pile);
   // a piling leans a little, each its own way
-  let z = select(v.c.w, v.a.z, v.ext.x > 0.5) + v.pos.z;
+  var z = select(v.c.w, v.a.z, v.ext.x > 0.5) + v.pos.z;
+  if (kind > 2.5 && v.pos.z < -0.1) { z = v.c.w - 0.4; }      // its sides go down into the water
   let up = z - v.c.w;
-  let lean = select(vec2f(0.0), (fract(vec2f(v.b.w * 17.3, v.b.w * 41.9)) - 0.5) * 0.05 * up, pile);
+  let lean = select(vec2f(0.0), (fract(vec2f(v.b.w * 17.3, v.b.w * 41.9)) - 0.5) * 0.05 * up, pile && kind < 1.5);
   let world = vec3f(v.a.xy + r * x + f * y + lean, z);
   o.world = world;
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
@@ -42,12 +45,30 @@ struct VO {
   let sh = shadowAt(i.world, n);
   let fw = max(length(fwidth(i.local.xy)), 1e-4);
   let what = i32(round(i.ext.y));
-  let seed = i.col.w;
+  let kind = floor(i.col.w); let seed = fract(i.col.w);
   // the photo's colour of this deck, haze and all: pulled to the greys of weathered timber or new yellow pine it stands for
   let pl = dot(i.col.rgb, vec3f(0.3, 0.59, 0.11));
   var wood = mix(vec3f(pl), i.col.rgb, 0.9) * 0.80;
   var alb = wood; var rough = 0.85;
-  if (what == 0) {
+  if (kind > 1.5) {
+    // concrete, poured in bays, stained; or a hull's steel, streaked with rust
+    let hull = kind > 2.5;
+    let base = mix(vec3f(pl), i.col.rgb, 0.8) * 0.85;
+    alb = base * (0.86 + 0.20 * vn(i.world.xy * 0.33) + 0.10 * vn(i.world.xy * 1.9) * oct(0.5, fw) + 0.06 * vn(i.world.xy * 14.0) * oct(0.07, fw));
+    if (n.z > 0.5 && hull) {
+      let load = vn(i.world.xy * 0.22) * 0.6 + vn(i.world.xy * 0.9) * 0.4;        // what it carries: heaps, not slabs
+      alb *= 0.55 + 0.8 * load;
+    } else if (n.z > 0.5) {
+      let g = abs(fract(i.local.y / 6.0) - 0.5);
+      alb *= 1.0 - 0.35 * smoothstep(0.5 - 0.004 - fw * 0.4, 0.5, g) * oct(3.0, fw);
+    } else {
+      let run = vn(vec2f((i.world.x + i.world.y) * 2.6, i.local.z * 0.5));
+      alb = select(base * (0.62 + 0.25 * run), mix(vec3f(0.060, 0.062, 0.066), vec3f(0.16, 0.075, 0.040), 0.55 * run), hull && what != 2);
+    }
+    let tide = smoothstep(0.75, 0.40, i.local.z);
+    alb = mix(alb, vec3f(0.030, 0.033, 0.022), 0.85 * tide);
+    rough = 0.88;
+  } else if (what == 0) {
     // planks across: the near version is made of them, the next has them painted on until they are too fine to see
     let k = floor(i.local.y / 0.1465) + floor(seed * 911.0);
     let own = h21(vec2f(k, 3.7)) * 2.0 - 1.0;

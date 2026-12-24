@@ -3,7 +3,8 @@
     regions/<r>/night.png   8 bit, north up, 500 m pixels over 340 km: light seen by the VIIRS satellite in NASA's Black Marble
                             composite (public domain), 0 dark country, 255 a city centre
     regions/<r>/night.json  {"taxi": [x, y, ...] blue edge lights, "mast": [x, y, ...] apron floodlights}, world m; and what stands
-                            on the airfield by rule: "stand", "sock", "sign" (rb/ramps.py)
+                            on the airfield by rule: "stand", "sock", "sign" (rb/ramps.py); "tunnel": [i, j, ...] 20 m cells
+                            where a road runs under open water, so nothing of it is lit, driven or posted there (19.9)
 
 Which road has street lights is not in any free map: the satellite says which towns and roads are lit and which country roads
 are dark (src/night.ts). Taxiway lights follow the edge of the pavement that touches a runway: the material tiles' asphalt
@@ -155,12 +156,45 @@ def airfield(r: Region, d) -> dict:
     return out
 
 
+def tunnels(r: Region, d) -> list[int]:
+    """The 20 m cells of roads that cross levelled open water (tools/flatwater.py) on no bridge of ours: road tunnels, which the
+    map draws like any road. 19 km of them at New York (Battery, Holland, Midtown); a road beside the water is no such thing,
+    so a run under 60 m stays."""
+    import flatwater
+    from .docks import _bridges
+    if flatwater.mask(r.slug) is None:
+        return []
+    br = _bridges(r.slug)
+    A = np.concatenate([p[:-1] for p, _ in br] or [np.zeros((0, 2))])
+    B = np.concatenate([p[1:] for p, _ in br] or [np.zeros((0, 2))])
+    W = np.concatenate([[w + 6.0] * (len(p) - 1) for p, w in br] or [np.zeros(0)])
+    cells: set[tuple[int, int]] = set()
+    for f in sorted((d / "r").glob("*_*.json")):
+        for q in json.loads(f.read_text()).get("r", []):
+            if q[0] > 6:
+                continue
+            p = np.array(q[2:], float).reshape(-1, 2)
+            P = np.concatenate([a + (b - a) * np.arange(0, 1, 5 / max(np.hypot(*(b - a)), 5))[:, None] for a, b in zip(p[:-1], p[1:])] or [np.zeros((0, 2))])
+            on = flatwater.at(r.slug, P[:, 0], P[:, 1]) if len(P) else np.zeros(0, bool)
+            if on.sum() * 5 < 60:
+                continue
+            P = P[on]
+            if len(A):
+                e = B - A
+                t = np.clip(((P[:, None] - A) * e).sum(-1) / np.maximum((e * e).sum(-1), 1e-9), 0, 1)
+                P = P[~(np.hypot(*np.moveaxis(A + t[..., None] * e - P[:, None], -1, 0)) < W).any(1)]
+            if len(P) * 5 >= 60:
+                cells |= {(int(a), int(b)) for a, b in np.floor(P / 20)}
+    return [v for c in sorted(cells) for v in c]
+
+
 def st_night(r: Region) -> dict:
     import region as reg
     d = reg.region_dir(r.slug)
     g = glow(r)
     Image.fromarray((g * 255 + 0.5).astype(np.uint8), "L").save(d / "night.png", optimize=True)
     a = airfield(r, d)
+    a["tunnel"] = tunnels(r, d)
     (d / "night.json").write_text(json.dumps(a, separators=(",", ":")))
     m = reg.load(r.slug)
     m["files_extra"] = sorted(set(m.get("files_extra", [])) | {"night.png", "night.json"})
@@ -170,4 +204,4 @@ def st_night(r: Region) -> dict:
                             "licence": "public domain (NASA)", "used_for": "night.png: which places are lit after dark"})
     k = int(r.half / PX)
     c = g[N // 2 - k:N // 2 + k, N // 2 - k:N // 2 + k]
-    return {"taxi_lights": len(a["taxi"]) // 2, "masts": len(a["mast"]) // 2, "stands": len(a["stand"]) // 4, "socks": len(a["sock"]) // 2, "signs": len(a["sign"]) // 4, "mean_here": round(float(c.mean()), 3), "mean_all": round(float(g.mean()), 3)}
+    return {"taxi_lights": len(a["taxi"]) // 2, "masts": len(a["mast"]) // 2, "stands": len(a["stand"]) // 4, "socks": len(a["sock"]) // 2, "signs": len(a["sign"]) // 4, "tunnel_cells": len(a["tunnel"]) // 2, "mean_here": round(float(c.mean()), 3), "mean_all": round(float(g.mean()), 3)}

@@ -2,7 +2,8 @@
 (tools/blender/docks, src/docks.ts).
 
     regions/<r>/docks.json  {"docks": [[x0, y0, x1, y1, width_m, deck_m, root, r, g, b], ...]}
-        ends of the deck's centre line, its width, its height above the water; root 1: it starts from the bank at (x0, y0);
+        ends of the deck's centre line, its width, its height above the water; root 1: it starts from the bank at (x0, y0),
+        2: a wide deck of concrete on piles (rb/platforms.py), 3: one that floats (a barge, a pontoon, a helipad);
         its colour in the photo, 0..255 sRGB
 
 A deck is grey or tan and clearly brighter than the water of the levelled height model (tools/flatwater.py) in the 0.3 m
@@ -585,6 +586,138 @@ def join(slug: str, S: list[list]) -> tuple[list[list], dict]:
     return out, {"lines": n0, "joined": len(keep), "loose": loose, "with_lidar": int(np.isfinite(H).sum())}
 
 
+def _platform(a):
+    from . import platforms
+    return platforms.tile(*a)
+
+
+def wide(slug: str, W: list[list], narrow: list[list]) -> tuple[list[list], list[list]]:
+    """The wide decks (rb/platforms.py) as records, brought to the bank or the deck they meet, and the narrow ones left beside them."""
+    import region as reg
+    boats = []
+    for f in (reg.region_dir(slug) / "f").glob("*_*.json"):
+        boats += [b[:4] for b in json.loads(f.read_text()).get("boats", [])]
+    B = np.array(boats, float).reshape(-1, 4)
+    seg = [(np.array(w[:2]), np.array(w[2:4]), w[4]) for w in W]
+    br = _bridges(slug)
+    out, keep = [], []
+    for k, (p, q, wd) in enumerate(seg):
+        T = float(np.hypot(*(q - p)))
+        d = (q - p) / T
+        if any(_on([p, q], pts, w) for pts, w in br):
+            continue
+        if wd < 6.5:                                # timber, and measured better as such (at 0.3 m)
+            P = p + (q - p) * np.linspace(0.05, 0.95, 13)[:, None]
+            if np.mean([any(_dist(x, np.array(s[:2]), np.array(s[2:4]))[0] < s[4] / 2 + 0.5 for s in narrow) for x in P]) >= 0.5:
+                continue
+        if T < 40 and len(B):                       # boats where the photo has them too
+            al, ac = (B[:, :2] - p) @ d, np.abs((B[:, :2] - p) @ np.array([-d[1], d[0]]))
+            if ((al > 0) & (al < T) & (ac < wd / 2)).any():
+                continue
+        p, q = p.copy(), q.copy()
+        end = []
+        for e in (0, 1):
+            x, v = (p, -d) if e == 0 else (q, d)
+            t = np.arange(0.0, 12.1, 0.5)
+            dry = ~_wet(slug, x[0] + v[0] * t, x[1] + v[1] * t)
+            to = float(t[np.argmax(dry)]) + 0.6 if dry.any() else None
+            for m, (a, b, w2) in enumerate(seg):    # another wide deck that way
+                if m == k:
+                    continue
+                for u in t[t < 8]:
+                    if _dist(x + v * u, a, b)[0] < w2 / 2 and (to is None or u < to):
+                        to = float(u) + 0.3
+                        break
+            end.append(dry.any())
+            if to is not None:
+                if e == 0:
+                    p = p - d * to
+                else:
+                    q = q + d * to
+        n = np.array([-d[1], d[0]])
+        s = np.linspace(0, 1, max(4, int(T / 6)))[:, None]
+        rim = np.concatenate([p + (q - p) * s + n * o * (wd / 2 + 9) for o in (-1, 1)])
+        ashore = any(end) or T > 60 and not _wet(slug, rim[:, 0], rim[:, 1]).all()       # (a short one that only lies along a quay is a boat or a pontoon)
+        touch = any(m != k and min(_dist(p, a, b)[0], _dist(q, a, b)[0], _dist(a, p, q)[0], _dist(b, p, q)[0]) < (wd + w2) / 2 + 5 for m, (a, b, w2) in enumerate(seg))
+        keep.append((p, q, wd))
+        out.append([*(round(float(v), 2) for v in (*p, *q)), round(wd, 2), round(float(np.clip(W[k][8], 0.8, 9)), 2), 2 if ashore or touch else 3, *W[k][5:8]])
+    left = []
+    for s in narrow:
+        a, b = np.array(s[:2]), np.array(s[2:4])
+        P = a + (b - a) * np.linspace(0.1, 0.9, 7)[:, None]
+        if np.mean([any(_dist(x, p, q)[0] < wd / 2 + 1.0 for p, q, wd in keep) for x in P]) < 0.5:
+            left.append(s)
+    return out, left
+
+
+def _beside(a):
+    """How a deck stands out from the photo beside it: (0.3 m photo?, step over the darker side, over the brighter side, share of its
+    length over the darker side, its colour, how much its brightness varies along it)."""
+    from .features import Mosaic, lum
+    slug, d = a
+    p0, p1, w = np.array(d[:2]), np.array(d[2:4]), d[4]
+    T = float(np.hypot(*(p1 - p0)))
+    u = (p1 - p0) / T
+    n = np.array([-u[1], u[0]])
+    lo, hi = np.minimum(p0, p1) - w / 2 - 12, np.maximum(p0, p1) + w / 2 + 12
+    c = Mosaic(slug, "c", 13, *lo, *hi)
+    fine = bool(c.have.all())
+    if not fine:
+        c = Mosaic(slug, "c", 12, *lo, *hi)
+    A = c.a.astype(np.float32)
+    L = lum(A)
+    t = np.arange(1, max(T - 1, 2), 0.6)[:, None]
+
+    def at(M, o):
+        P = p0 + u * t + n * o
+        return M[((c.oy - P[:, 1]) / c.px).astype(int).clip(0, L.shape[0] - 1), ((P[:, 0] - c.ox) / c.px).astype(int).clip(0, L.shape[1] - 1)]
+    m = np.median([at(L, o) for o in (-w * 0.2, 0, w * 0.2)], 0)
+    q = [np.median([at(L, s * (w / 2 + e)) for e in (1.5, 2.2, 3)], 0) for s in (-1, 1)]
+    dark = np.minimum(*q)
+    return fine, float(np.median(m - dark)), float(np.median(m - np.maximum(*q))), float((m > dark + 8).mean()), np.median(at(A, 0), 0), float(m.std())
+
+
+def _long_beside(p, q, a, b) -> bool:
+    """Is p-q a long deck that a-b runs along (within 6 degrees)?"""
+    e, f = q - p, b - a
+    n = float(np.hypot(*e))
+    return n > 60 and abs(e[0] * f[1] - e[1] * f[0]) < 0.1 * n * float(np.hypot(*f))
+
+
+def sift(slug: str, D: list[list], M: list) -> tuple[list[list], int]:
+    """A last look at every deck against the photo beside it (M: _beside of each). What goes: a wide one hardly brighter than the
+    water, a green one (an islet); in a 0.6 m photo a thin or short line (glint, an oil boom) and one with no edge on one side (it
+    crosses a barge); a line along a road bridge (its cables seen over the water); one that only doubles the rim of a wide deck."""
+    br = _bridges(slug)
+    big = []
+    out = []
+    for d, (fine, s1, s2, share, rgb, sd) in sorted(zip(D, M), key=lambda v: v[0][6] < 2):       # (the wide ones first)
+        a, b = np.array(d[:2]), np.array(d[2:4])
+        T = float(np.hypot(*(b - a)))
+        if d[6] > 1:
+            # (2.2: no lidar height, the photo's word alone; then it must end on both sides: a beach does not)
+            # (a row of moored boats: white, dark, white)
+            if (fine and T < 60 and sd > 22.8) or (T < 65 and s1 < 25) or (d[5] == 2.2 and s2 < 12) or (T < 45 and rgb[1] - rgb[0] >= 3 and rgb[1] - rgb[2] >= 8 and rgb[0] < 120):
+                continue
+            big.append((a, b, d[4]))
+        else:
+            if not fine and (d[4] < 1.7 or T < 22 and s2 < 60 or s2 < 12 or share < 0.7):
+                continue
+            P = a + (b - a) * np.linspace(0.05, 0.95, 7)[:, None]
+            if np.mean([any(_dist(x, p, q)[0] < w / 2 + (6 if _long_beside(p, q, a, b) else 2.5) for p, q, w in big) for x in P]) > 0.7:
+                continue
+            c, u = (a + b) / 2, (b - a) / T
+            along = False
+            for p, w in br:
+                k = min(range(len(p) - 1), key=lambda i: _dist(c, p[i], p[i + 1])[0])
+                v = (p[k + 1] - p[k]) / max(np.hypot(*(p[k + 1] - p[k])), 1e-6)
+                along |= _dist(c, p[k], p[k + 1])[0] < w + 35 and abs(u[0] * v[1] - u[1] * v[0]) < 0.21 and np.hypot(*(p[-1] - p[0])) > 200
+            if along:
+                continue
+        out.append(d)
+    return out, len(D) - len(out)
+
+
 def st_docks(r: Region) -> dict:
     from concurrent.futures import ProcessPoolExecutor
     import flatwater
@@ -595,17 +728,34 @@ def st_docks(r: Region) -> dict:
     half = flatwater.mask(r.slug)[2]
     n = math.ceil(half / S9)
     g = np.arange(10.0, S9, 20.0)
-    keys = []
+    keys, sea = [], []
     for i in range(256 - n, 256 + n):
         for j in range(256 - n, 256 + n):
             w = _wet(r.slug, *np.meshgrid(-ROOT / 2 + i * S9 + g, -ROOT / 2 + j * S9 + g))
+            if w.any():
+                sea.append((r.slug, i, j))          # (a barge lies in open water too)
             if w.any() and not w.all():
                 keys.append((r.slug, i, j))
     S = []
     with ProcessPoolExecutor(4) as ex:
         for s in ex.map(_tile, keys):
             S += s
+        W = [w for t in ex.map(_platform, sea) for w in t]
     out, info = join(r.slug, S)
+    big, out = wide(r.slug, W, out)
+    out += big
+    with ProcessPoolExecutor(4) as ex:
+        out, info["sifted_out"] = sift(r.slug, out, list(ex.map(_beside, [(r.slug, d) for d in out], chunksize=8)))
+    # what the boat finder took for boats on a barge is its cargo
+    hull = [(np.array(d[:2]), np.array(d[2:4]), d[4]) for d in out if d[6] == 3]
+    for f in (reg.region_dir(r.slug) / "f").glob("*_*.json"):
+        J = json.loads(f.read_text())
+        keep = [b for b in J.get("boats", []) if not any(_dist(np.array(b[:2]), p, q)[0] < w / 2 + 1 for p, q, w in hull)]
+        if len(keep) < len(J.get("boats", [])):
+            info["cargo"] = info.get("cargo", 0) + len(J["boats"]) - len(keep)
+            J["boats"] = keep
+            f.write_text(json.dumps(J, separators=(",", ":")))
+    info["wide"], info["afloat"] = sum(d[6] > 1 for d in out), sum(d[6] == 3 for d in out)
     (reg.region_dir(r.slug) / "docks.json").write_text(json.dumps({"docks": out}, separators=(",", ":")))
     m["files_extra"] = sorted(set(m.get("files_extra", [])) | {"docks.json"})
     reg.save(r.slug, m)
