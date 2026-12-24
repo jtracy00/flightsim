@@ -2560,3 +2560,17 @@ timed in the same hour on the same warm Mac.
 - **Correction to the notes**: puddle rings and drops on the canopy already existed (Phase 16); the rings were too faint to see.
 - **Still wrong**: a mirror only shows what is on the screen, so tall things cut off by the top edge vanish from the puddle; roofs do not
   look wet; the storm's rain shaft still darkens the land under it to one blue tone.
+
+### 19.2 Vehicles and boats
+- **Twelve Blender models** (tools/blender/vehicles): sedan, hatchback, SUV, pickup, van, box truck, tractor-trailer, bus; open boat, cabin cruiser, sloop,
+  workboat. Lofted from class-average dimensions (`spec.py`), no real make's shape or badge. Wheel wells, load bed and cockpits are cut out; glass,
+  lamps, shut lines and trim are painted by the same numbers. Three versions by distance (4000 / 1340 / 290 triangles for a car), 1.2 MB in all. Remake:
+  `tools/.venv/bin/python -I tools/blender/vehicles/atlas.py` and `blender -b --factory-startup -P tools/blender/vehicles/build.py`.
+- **Placing** is as before, measured from the photo. The kind follows the length class and US fleet shares, the same car every time. Yellow and long is a school bus.
+- **Paint**: a grey roof mirrors blue sky and a red one photographs pink, so greys go to the greys cars are sold in and colours get their depth back.
+- **Glass** shows seats, and daylight through the far windows, near by. Snow lies on roofs and bonnets. Boats rock.
+- **They used to seem to float.** They stood right: what was missing was the dark under a car in the shade. Each now has a soft one on the ground.
+- **Cost**, cars on against off in one page: new code 0.2 less to 0.9 ms more; whole frame old / new on the same warm Mac: car park 21.9 / 19.5 ms,
+  150 m over it 24.9 / 25.4, street 20.4 / 19.1. Only vehicles in view are drawn.
+- **Still wrong**: no larger ship (nothing in the data places one: the longest boat found is 31 m); moving traffic is still lights only; the ground photo
+  keeps smudges where cars were taken out; some lamp edges are ragged from 2 m.

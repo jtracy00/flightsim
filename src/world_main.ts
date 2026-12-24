@@ -223,6 +223,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // the image; the jet and cockpit (setupFlight, below) still come after.
   renderer.drawables.splice(renderer.drawables.indexOf(world), 1);
   renderer.drawables.push(world);
+  if (cars) renderer.drawables.push(cars.under);
   // grass at the camera's feet, after the terrain (it reads the terrain's tiles of this frame)
   const grass = new Grass(gpu.device, world, renderer.frameLayout);
   renderer.drawables.push(grass);
