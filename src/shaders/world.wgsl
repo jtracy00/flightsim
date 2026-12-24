@@ -447,6 +447,12 @@ fn earth(o: vec3f) -> vec3f {
   let q = vec3f(o.r, g, b);
   return q * lum3(o) / max(lum3(q), 1e-4);
 }
+// fbm of its first n octaves, the rest at their mean
+fn fbmN(q0: vec2f, n: i32) -> f32 {
+  var q = q0; var a = 0.5; var s = 0.0;
+  for (var k = 0; k < n; k++) { s += a * vn(q); q = q * 2.03 + 17.1; a *= 0.5; }
+  return s + a - 0.03125;
+}
 // how dry the grass in the photo is: 0 green, 1 straw
 fn dryness(o: vec3f) -> f32 { return 1.0 - smoothstep(0.98, 1.16, o.g / max(o.r, 1e-4)); }
 
@@ -470,9 +476,11 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
       let patchN = fbm(p * 0.11 + 4.0);
       let patchE = smoothstep(0.60, 0.63, patchN);                       // sharp-edged repair patches
       asph *= mix(1.0, 0.8, patchE * oct(1.0, fw));
-      let ravel = smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0));
-      asph *= 1.0 + 0.34 * ravel * (1.0 - patchE) * oct(0.4, fw);
-      asph *= 1.0 + (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw) + (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw);
+      if (fw < 0.4) { asph *= 1.0 + 0.34 * smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0)) * (1.0 - patchE) * oct(0.4, fw); }
+      var tone = 1.0;
+      if (fw < 0.8) { tone += (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw); }
+      if (fw < 0.25) { tone += (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw); }
+      asph *= tone;
       let oilC = floor(p / 2.6);
       let oilP = p - (oilC + 0.5) * 2.6 - (vec2f(h21(oilC), h21(oilC + 5.3)) - 0.5) * 1.6;
       let oil = (1.0 - smoothstep(0.15, 0.55 + 0.4 * h21(oilC + 1.7), length(oilP * vec2f(1.0, 1.6)))) * step(0.72, h21(oilC + 9.9));
@@ -757,7 +765,22 @@ fn fs(i: VOut) -> FOut {
   var rough = 0.9;
   var rw: RwyHit;
   if ((i.hl.z & 1) != 0) { rw = runways(i.world.xy, pfw); }
-  if (i.hasMat > 0.5 || rw.inside > 0.0) {
+  // lying snow (Phase 18): ploughed off runways and roads down to a wet, streaky rest; under a closed canopy seen from afar
+  // mostly the crowns show. Worked out before the ground, so that what it hides is never computed
+  let pavedS = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
+  var snow = snowOn(i.world, ng, pfw);
+  if (snow > 0.0) {
+    var left = 0.0;
+    if (pavedS > 0.01) { left = 0.03 + 0.30 * smoothstep(0.52, 0.74, fbmN(i.world.xy * 0.23 + 4.0, 3) * 0.55 + fbmN(i.world.xy.yx * 0.9, 2) * 0.45); }
+    // where the ground has no material class (the surroundings, tiles seen from far up) what is dark in the photo stands up out of the snow
+    let classed = saturate(dot(mw, vec4f(1.0)) * 2.0) * i.hasMat;
+    let dark = smoothstep(0.17, 0.08, lum) * max(1.0 - classed, 0.85 * smoothstep(2.0, 8.0, pfw));
+    let canopy = smoothstep(0.0, 0.75, max(saturate(mw.a) * i.hasMat, dark));
+    let drawn = (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * i.hasMat;
+    snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.04, 0.72, drawn), canopy);
+  }
+  let buried = snow > 0.97;
+  if (!buried && (i.hasMat > 0.5 || rw.inside > 0.0)) {
     // where photo texels are magnified (texel > ~2 px), keep only its low-frequency colour (~5 m average) and
     // let the material supply the detail: blotches (cars, stains, shadows) don't smear across the view.
     // On runways the photo's own (blurred) paint is replaced by the drawn markings at every range.
@@ -781,7 +804,7 @@ fn fs(i: VOut) -> FOut {
     let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(keepM / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
     alb = mix(alb, oLow * inSeason, mag);
     }
-    let g = ground(alb, mwr, slab, i.world.xy, pfw, dpdx(i.world.xy), dpdy(i.world.xy));
+    let g = ground(alb, mwr, slab, i.world.xy, pfw, sdx, sdy);
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));
     // crown relief: ~3 m of height across the canopy's luminance range, only where texels resolve crowns
     let crown = mwr.a * P.dbg.w * saturate((3.0 - dm) / 2.0);
@@ -799,13 +822,14 @@ fn fs(i: VOut) -> FOut {
     let paintAlb = vec3f(0.62, 0.62, 0.6) * wear * G.n.z * (1.0 - 0.6 * rw.rubber);
     alb = mix(alb, paintAlb, rw.paint);
     rough = mix(rough, 0.7, rw.paint);
-  } else {
+  } else if (!buried) {
     // no material data: generic fine detail where the imagery runs out of pixels
     let d = (vn(i.world.xy * 0.9) - 0.5) * 0.18 + (vn(i.world.xy * 3.7 + 7.0) - 0.5) * 0.1;
     alb *= 1.0 + d * oct(0.6, fw);
   }
   // crop rows across open fields (not on paved or wet ground)
-  let cr = cropRows(i.world.xy, pfw);
+  var cr = vec3f(1.0, 0.0, 0.0);
+  if (!buried) { cr = cropRows(i.world.xy, pfw); }
   if (cr.z > 0.0) {
     let fa = cr.z * (1.0 - saturate(mw.r * i.hasMat * 2.0));
     alb *= mix(1.0, cr.x, fa);
@@ -844,19 +868,7 @@ fn fs(i: VOut) -> FOut {
   let wet = saturate(smoothstep(0.12, 0.45, wnear) * level * (1.0 - wmask)) * select(1.0, 0.0, wi.t == 7) * (1.0 - saturate(mw.r * i.hasMat * 2.0));
   alb = alb * mix(1.0, 0.62, wet);
   rough = mix(rough, 0.45, wet);
-  // lying snow (Phase 18): ploughed off runways and roads down to a wet, streaky rest; under a closed canopy seen from afar
-  // mostly the crowns show
-  let pavedS = max(saturate(mw.r + mw.g) * i.hasMat * smoothstep(0.955, 0.98, ng.z), rw.inside);
-  var snow = snowOn(i.world, ng, pfw);
   if (snow > 0.0) {
-    var left = 0.0;
-    if (pavedS > 0.01) { left = 0.03 + 0.30 * smoothstep(0.52, 0.74, fbm(i.world.xy * 0.23 + 4.0) * 0.55 + fbm(i.world.xy.yx * 0.9) * 0.45); }
-    // where the ground has no material class (the surroundings, tiles seen from far up) what is dark in the photo stands up out of the snow
-    let classed = saturate(dot(mw, vec4f(1.0)) * 2.0) * i.hasMat;
-    let dark = smoothstep(0.17, 0.08, lum) * max(1.0 - classed, 0.85 * smoothstep(2.0, 8.0, pfw));
-    let canopy = smoothstep(0.0, 0.75, max(saturate(mw.a) * i.hasMat, dark));
-    let drawn = (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * i.hasMat;
-    snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.04, 0.72, drawn), canopy);
     alb = mix(alb * mix(1.0, 0.75, pavedS * F.season[2].x), SNOW, snow);
     rough = mix(mix(rough, 0.5, pavedS), 0.75, snow);
     var dr = vec2f(0.0); let od = oct(1.5, pfw);           // drifts

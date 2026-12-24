@@ -14,6 +14,8 @@ export interface SeasonState {
   /** snow lying at the airfield, 0 none .. 0.3 patches .. 1 deep; high ground has its own by the date */
   snow: number;
 }
+/** the panel's list; ?season= takes the same names, and "snow" for the last */
+export const SEASONS = ["summer", "spring", "autumn", "winter", "winter, snow"];
 export const SUMMER: SeasonState = { on: false, doy: 196, snow: 0 };
 
 const MD = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -48,6 +50,18 @@ const along = (T: [number, number][], x: number) => {
   return T[k - 1][1] + (T[k][1] - T[k - 1][1]) * cl((x - T[k - 1][0]) / (T[k][0] - T[k - 1][0]));
 };
 
+/** The air through the year on fair days: aerosol optical depth at 500 nm over the ground and its Angstrom exponent (how much
+ *  more it takes from blue than from red), by month. NOAA SURFRAD daily means 2015-2023, between the clearest quarter's
+ *  edge and the median: Penn State for the humid east, Table Mountain at Boulder for the dry west. Public domain. */
+const AIR = {
+  east: { aod: [0.060, 0.057, 0.066, 0.092, 0.116, 0.122, 0.132, 0.131, 0.101, 0.072, 0.065, 0.066], fine: [1.22, 1.11, 1.03, 1.04, 1.23, 1.44, 1.58, 1.65, 1.52, 1.28, 1.24, 1.30] },
+  west: { aod: [0.020, 0.028, 0.041, 0.054, 0.068, 0.082, 0.089, 0.084, 0.063, 0.040, 0.026, 0.020], fine: [1.26, 1.28, 1.16, 0.97, 1.00, 1.25, 1.47, 1.56, 1.47, 1.34, 1.28, 1.24] },
+};
+const monthly = (v: number[], d: number) => {
+  const x = (((d - 15) / 365) * 12 + 12) % 12, k = Math.floor(x);
+  return v[k] + (v[(k + 1) % 12] - v[k]) * (x - k);
+};
+
 interface Meta { file: string; half_m: number; keys: string[]; elev_m: number; up: number; peak: number; ratio: Record<string, { forest: V3; open: V3 }> }
 /** where a region has no map of its own: southern Maryland's mean ratios */
 const RATIO: Meta["ratio"] = {          // measured at pax (its manifest), for a region without a season map
@@ -77,6 +91,33 @@ export class Season {
   }
   sun(hour: number, doy = this.state.doy): V3 { return sunAt(this.lat, this.lon, doy, hour); }
 
+  /** The air on this date: haze in the atmosphere's units (atmo_common.wgsl medium; its layer starts at the site's own
+   *  ground) and the exponent. At the same height the summer sun is the more orange and the winter sun the whiter one. */
+  air(ground = 0): { haze: number; fine: number } | undefined {
+    if (!this.state.on) return undefined;
+    const d = this.state.doy, w = this.west, m = (k: "aod" | "fine") => monthly(AIR.east[k], d) * (1 - w) + monthly(AIR.west[k], d) * w;
+    const fine = m("fine"), z = Math.max(0, ground || this.meta.elev_m) / 1000, aod = m("aod") * 1.1 ** -fine;      // at 550 nm
+    return { haze: Math.max(0, aod / 4.436e-3 - 1.2 * Math.exp(-z / 1.2)) / (0.9 * Math.exp(-z / 0.9)), fine };
+  }
+  /** A season by name: its best day here, and the snow lying. "summer" is the region as photographed. */
+  named(name: string): SeasonState | undefined {
+    const day = (d: number) => Math.round(cl(d, 1, 365)), { up, peak } = this.meta;
+    switch (name) {
+      case "summer": return { ...SUMMER };
+      case "spring": return { on: true, doy: day(up + 6), snow: 0 };
+      case "autumn": return { on: true, doy: day(peak - 2), snow: 0 };
+      case "winter": return { on: true, doy: 20, snow: 0 };
+      case "winter, snow": return { on: true, doy: 20, snow: 0.8 };
+    }
+    return undefined;
+  }
+  /** how bare the broadleaf trees stand as a whole, 0 in leaf .. 1 (tree_cull.wgsl) */
+  get bare(): number {
+    if (!this.state.on) return 0;
+    const d = this.state.doy, { up, peak } = this.meta;
+    return d < 183 ? 1 - sm(up - 12, up + 4, d) : sm(peak + 8, peak + 24, d);
+  }
+
   /** frame.wgsl season: 5 vec4 */
   uniform(): Float32Array {
     const f = new Float32Array(20), S = this.state, { up, peak, ratio } = this.meta, d = S.doy;
@@ -98,7 +139,7 @@ export class Season {
     f.set([1, first ? -200 : d - peak, first ? d - up : 200, this.west, a, b, t, this.half,
       S.snow, along(LINE, d) - 100 * (this.lat - 40), 320, ice,
       mean("forest", 0), mean("forest", 1), mean("forest", 2), sm(0.5, 1, S.snow),
-      mean("open", 0), mean("open", 1), mean("open", 2), 0]);
+      mean("open", 0), mean("open", 1), mean("open", 2), this.air()!.fine]);
     return f;
   }
 }

@@ -59,6 +59,22 @@
    "date": "01-25",
    "time_h": 14
   },
+  "winter_forest": {
+   "at": [
+    513,
+    -4000,
+    150
+   ],
+   "look": [
+    682,
+    -3637,
+    0
+   ],
+   "fov": 60,
+   "date": "01-20",
+   "time_h": 12,
+   "note": "winter with nothing lying: bare trees, brown grass"
+  },
   "snow_field": {
    "at": [
     -2113,

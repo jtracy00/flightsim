@@ -106,19 +106,19 @@ fn seasonLeaf(b: vec3f, l: f32, tint: vec3f, cls: f32, rnd: f32) -> vec3f {
   return o;
 }
 fn cardHash(c: vec3f, rnd: f32) -> f32 { let q = floor(c); return fract(sin(dot(q, vec3f(12.9898, 78.233, 37.719)) + rnd * 91.7) * 43758.5453); }
+// Share of its leaves a tree still has, 0-255, worked out once a vertex and carried in the top byte of a flat output
+// (Phase 19: every twig pixel of both passes worked its tree's date out again)
+fn leafShare(cls: f32, rnd: f32) -> u32 {
+  if (F.season[0].x <= 0.0 || cls < 0.5) { return 255u; }
+  return u32(phaseOf(cls, rnd).leaf * 255.0 + 0.5);
+}
 // which layer a mesh's leaf card is drawn from: its leaves, or the bare twigs they hung on
-fn leafLayer(v: u32, uvx: f32, rel: vec3f, rnd: f32) -> u32 {
-  let cls = vars[v].sea.x;
-  if (F.season[0].x <= 0.0 || cls < 0.5 || uvx > 0.5) { return u32(vars[v].info.y); }
-  let L = phaseOf(cls, rnd).leaf;
-  if (L >= 1.0 || cardHash(rel * 1.7, rnd) < L) { return u32(vars[v].info.y); }
+fn leafLayer(v: u32, uvx: f32, rel: vec3f, share: u32, rnd: f32) -> u32 {
+  if (share == 255u || uvx > 0.5 || (share > 0u && cardHash(rel * 1.7, rnd) * 255.0 < f32(share))) { return u32(vars[v].info.y); }
   return u32(vars[v].sea.y);
 }
-fn impLayer(v: u32, quv: vec2f, rnd: f32) -> u32 {
-  let cls = vars[v].sea.x;
-  if (F.season[0].x <= 0.0 || cls < 0.5) { return v; }
-  let L = phaseOf(cls, rnd).leaf;
-  if (L >= 1.0 || cardHash(vec3f(quv * 17.0, 1.0), rnd) < L) { return v; }
+fn impLayer(v: u32, quv: vec2f, share: u32, rnd: f32) -> u32 {
+  if (share == 255u || (share > 0u && cardHash(vec3f(quv * 17.0, 1.0), rnd) * 255.0 < f32(share))) { return v; }
   return u32(vars[v].sea.z);
 }
 // snow caught on what faces up
@@ -157,6 +157,15 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter:
   return direct * E * shadow + base * (ambientFor(n) * 1.1 * skyVis + lampLight(world, vec3f(0.0, 0.0, 1.0)) * 0.30) + bounce + skySpec;
 }
 
+// foliage() for bare twigs, without the terms that need the eye: the wax shine is a mean one
+fn twigs(base: vec3f, n: vec3f, world: vec3f, shadow: f32, skyVis: f32, scatter: f32) -> vec3f {
+  let ndl = dot(n, F.sunDir);
+  let E = sunLight(world.z);
+  let sun = vec3f(saturate((ndl + 0.25) / 1.25)) + vec3f(0.85, 1.05, 0.7) * 1.1 * saturate(-ndl);
+  let sky = ambientFor(n);
+  return base * (E * (sun / PI * shadow + vec3f(0.144, 0.18, 0.144) * scatter) + sky * 1.1 * skyVis + lampLight(world, vec3f(0.0, 0.0, 1.0)) * 0.30) + sky * 0.008;
+}
+
 // ---------------------------------------------------------------- mesh LODs
 // Only what must be interpolated: the GPU writes every vertex's outputs to memory and reads them back per tile, and at
 // 60 m over forest that is ~2 M leaf-card vertices (17 floats each cost ~10 ms a frame; WORKPLAN 12.2). Tint, crown
@@ -166,7 +175,7 @@ struct MVO {
   @location(0) rel: vec3f,                       // from the tree's base, world axes (m)
   @location(1) nrm: vec3f,
   @location(2) uv: vec2f,
-  @location(3) @interpolate(flat) idx: u32,      // instance
+  @location(3) @interpolate(flat) idx: u32,      // instance; top byte: its leaf share
 };
 
 @vertex fn vsMesh(@location(0) p0: vec4f, @location(1) nrm: vec4f, @location(2) v: f32, @builtin(instance_index) ii: u32) -> MVO {
@@ -183,16 +192,16 @@ struct MVO {
   o.rel = rel;
   o.nrm = normalize(vec3f(vec2f(cs.x * q.x - cs.y * q.y, cs.y * q.x + cs.x * q.y) / an, q.z));
   o.uv = vec2f(p0.w, v);
-  o.idx = idx;
+  o.idx = idx | (leafShare(vars[D.variant].sea.x, b.w) << 24u);
   return o;
 }
 
 // what the instance adds at a point of its mesh
 struct Leaf { world: vec3f, tint: vec3f, ao: f32, cn: vec3f, rnd: f32 };
 fn leafAt(i: MVO) -> Leaf {
-  let a = inst[i.idx * 3u];
-  let b = inst[i.idx * 3u + 1u];
-  let c = inst[i.idx * 3u + 2u];
+  let a = inst[(i.idx & 0xffffffu) * 3u];
+  let b = inst[(i.idx & 0xffffffu) * 3u + 1u];
+  let c = inst[(i.idx & 0xffffffu) * 3u + 2u];
   let crown = vars[D.variant].crown.xyz;
   let radii = max(vars[D.variant].radii.xyz, vec3f(0.1));
   let an = aniso(c);
@@ -243,10 +252,20 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   let lf = leafAt(i);
   let cn = lf.cn;
   let layer = u32(vars[D.variant].info.y);
-  let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.rel, i.uv, layer), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
-  let ly = leafLayer(D.variant, i.uv.x, i.rel, lf.rnd);
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, i.idx >> 24u, lf.rnd);
   let bareT = ly != layer;
   let t = textureSample(texA, smp, i.uv, ly);
+  if (bareT) {
+    // twigs: thin wood, a few to a pixel, so no surface detail, no light through them and no waxy shine
+    var tw = twig(t.rgb) * mix(0.75, 1.0, lf.ao);
+    if (F.season[3].w > 0.0) { tw = snowLeaf(tw, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), 0.22); }
+    let toV = F.camPos - lf.world;
+    let nf = normalize(i.nrm) * select(1.0, -1.0, dot(i.nrm, toV) < 0.0);
+    var q: FOut;
+    q.c = vec4f(twigs(tw, normalize(mix(nf, select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL)), lf.world, canopyShadow(lf.world, nf), 1.0, vars[D.variant].info.w), saturate(t.a * 1.3));
+    return q;
+  }
+  let nmap = normalize(mix(atlasNormal(normalize(i.nrm), i.rel, i.uv, layer), select(vec3f(0.0, 0.0, 1.0), normalize(cn), dot(cn, cn) > 1e-6), CROWN_NORMAL));
   // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
   let bark = i.uv.x > 0.5;
   var tc = t.rgb;
@@ -254,15 +273,14 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   else { tc = leafColour(tc); }
   var base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
   let cls = vars[D.variant].sea.x;
-  if (bareT) { base = twig(t.rgb) * mix(0.75, 1.0, lf.ao); }
-  else if (!bark) { base = seasonLeaf(base, dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 0.075 * lf.ao, lf.tint, cls, lf.rnd); }
-  if (F.season[3].w > 0.0) { base = snowLeaf(base, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), select(select(0.35, 0.5, cls < 0.5), 0.22, bareT || bark)); }
+  if (!bark) { base = seasonLeaf(base, dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 0.075 * lf.ao, lf.tint, cls, lf.rnd); }
+  if (F.season[3].w > 0.0) { base = snowLeaf(base, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), select(select(0.35, 0.5, cls < 0.5), 0.22, bark)); }
   let V = normalize(F.camPos - lf.world);
   let sh = canopyShadow(lf.world, normalize(i.nrm));
   var o: FOut;
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
-  let ac = select(saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5), saturate(t.a * 1.3), bareT);
+  let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
   o.c = vec4f(foliage(base, nmap, V, lf.world, sh, vars[D.variant].info.w, 1.0), ac);
   return o;
 }
@@ -270,7 +288,7 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // dropping the hidden ones, so every layer paid for the full leaf shading. The cut-outs are laid down first with this
 // (one lookup, no colour written), then fsMesh / fsImp run at equal depth: once per visible sample.
 @fragment fn fsMeshZ(i: MVO) -> FOut {
-  let ly = leafLayer(D.variant, i.uv.x, i.rel, inst[i.idx * 3u + 1u].w);
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, i.idx >> 24u, inst[(i.idx & 0xffffffu) * 3u + 1u].w);
   let a = textureSample(texA, smp, i.uv, ly).a;
   var o: FOut;
   o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.45) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.3, i.pos.xy, floor(dot(i.rel, vec3f(1.7, 2.3, 1.1)))), ly != u32(vars[D.variant].info.y)));
@@ -278,10 +296,10 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 }
 @fragment fn fsImpZ(i: IVO) -> FOut {
   var a = 0.0;
-  let ly = impLayer(i.variant, i.quv, i.yaw_var.y);
+  let ly = impLayer(i.variant & 255u, i.quv, i.variant >> 8u, i.yaw_var.y);
   for (var k = 0u; k < 4u; k++) { a += textureSample(texA, smp, frameUV(i.frames[k], i.quv), ly).a * i.fw[k]; }
   var o: FOut;
-  o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.42) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.1, i.pos.xy, i.yaw_var.y * 97.0), ly != i.variant));
+  o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.42) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.1, i.pos.xy, i.yaw_var.y * 97.0), ly != (i.variant & 255u)));
   return o;
 }
 
@@ -292,11 +310,11 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // the shadow filter turns the holes into partial shade. Bark always casts. Broadleaf species: 0.
 fn hash3(p: vec3f) -> f32 { return fract(sin(dot(floor(p * 7.0), vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
 @fragment fn fsMeshShadow(i: MVO) {
-  let ly = leafLayer(D.variant, i.uv.x, i.rel, inst[i.idx * 3u + 1u].w);
+  let ly = leafLayer(D.variant, i.uv.x, i.rel, i.idx >> 24u, inst[(i.idx & 0xffffffu) * 3u + 1u].w);
   let a = textureSample(texA, smp, i.uv, ly).a;
-  if (a < select(0.45, 0.02 + 0.6 * hash3(inst[i.idx * 3u].xyz + i.rel + 3.0), ly != u32(vars[D.variant].info.y))) { discard; }
+  if (a < select(0.45, 0.02 + 0.6 * hash3(inst[(i.idx & 0xffffffu) * 3u].xyz + i.rel + 3.0), ly != u32(vars[D.variant].info.y))) { discard; }
   let tr = vars[D.variant].info.z;
-  if (tr > 0.0 && i.uv.x < 0.5 && hash3(inst[i.idx * 3u].xyz + i.rel) < tr) { discard; }
+  if (tr > 0.0 && i.uv.x < 0.5 && hash3(inst[(i.idx & 0xffffffu) * 3u].xyz + i.rel) < tr) { discard; }
 }
 
 // ---------------------------------------------------------------- impostors
@@ -322,7 +340,7 @@ struct IVO {
   @location(3) @interpolate(flat) frames: vec4u,     // 4 nearest frame indices (x + y * N)
   @location(4) fw: vec4f,                            // their bilinear weights
   @location(5) @interpolate(flat) yaw_var: vec2f,
-  @location(6) @interpolate(flat) variant: u32,
+  @location(6) @interpolate(flat) variant: u32,      // above bit 8: leaf share
   @location(7) @interpolate(flat) crownC: vec3f,     // crown ellipsoid: world centre and radii (shading, fsImp)
   @location(8) @interpolate(flat) crownR: vec3f,
 };
@@ -362,7 +380,7 @@ struct IVO {
   o.frames = vec4u(base, base + 1u, base + u32(IMP_N), base + u32(IMP_N) + 1u);
   o.fw = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
   o.yaw_var = vec2f(a.w, b.w);
-  o.variant = u32(b.z);
+  o.variant = u32(b.z) | (leafShare(vi.sea.x, b.w) << 8u);
   return o;
 }
 
@@ -377,8 +395,8 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   var alb = vec4f(0.0);
   var nrm = vec3f(0.0);
   var leafy = 0.0;
-  let ly = impLayer(i.variant, i.quv, i.yaw_var.y);
-  let bareT = ly != i.variant;
+  let ly = impLayer(i.variant & 255u, i.quv, i.variant >> 8u, i.yaw_var.y);
+  let bareT = ly != (i.variant & 255u);
   for (var k = 0u; k < 4u; k++) {
     let uv = frameUV(i.frames[k], i.quv);
     let ak = textureSample(texA, smp, uv, ly);
@@ -393,7 +411,7 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   leafy = saturate(leafy * 2.0);
   let a = select(saturate((alb.a - 0.42) / max(fwidth(alb.a), 1e-4) + 0.5), saturate(alb.a * 1.1), bareT);   // crisp clumps with real holes, no veil
   var base = alb.rgb / max(alb.a, 1e-3) * mix(vec3f(0.85), i.tint, leafy);
-  let cls = vars[i.variant].sea.x;
+  let cls = vars[i.variant & 255u].sea.x;
   if (F.season[0].x > 0.0) {
     if (bareT) { base = twig(base / 0.85); }
     if (!bareT) { base = mix(base, seasonLeaf(base, dot(alb.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(alb.a, 1e-3) / 0.075, i.tint, cls, i.yaw_var.y), leafy); }
@@ -426,7 +444,8 @@ fn frameUV(fi: u32, quv: vec2f) -> vec2f {
   // sky the crown's surface sees: the half-space above its tangent plane, less on the sides and underneath (a
   // shaded flank lit by the whole sky drew blue-black from above where the photo's shade is dark olive, 6B.0)
   let skyVis = mix(1.0, 0.5 + 0.5 * sph.z, IMP_SKY_OCC);
-  o.c = vec4f(foliage(base, n, V, i.world, sh, vars[i.variant].info.w, skyVis), a);
+  if (bareT) { o.c = vec4f(twigs(base, select(n, -n, dot(n, V) < 0.0), i.world, sh, skyVis, vars[i.variant & 255u].info.w), a); return o; }
+  o.c = vec4f(foliage(base, n, V, i.world, sh, vars[i.variant & 255u].info.w, skyVis), a);
   return o;
 }
 // Shadow maps: hundreds of thousands of cards, so the vertex passes on only what the silhouette needs (vsImp's nine
@@ -460,15 +479,15 @@ struct ISO {
   o.world = vec3f(a.xy, a.z + vi.info.x * b.y) + d;
   o.pos = F.viewProj * vec4f(o.world - F.camPos, 1.0);
   o.uv = (g + vec2f(q.x * 0.49 + 0.5, 0.5 - q.y * 0.49)) / IMP_N;
-  o.variant = u32(b.z);
+  o.variant = u32(b.z) | (leafShare(vi.sea.x, b.w) << 8u);
   o.rnd = b.w;
   return o;
 }
 @fragment fn fsImpShadow(i: ISO) {
-  let ly = impLayer(i.variant, fract(i.uv * IMP_N), i.rnd);
+  let ly = impLayer(i.variant & 255u, fract(i.uv * IMP_N), i.variant >> 8u, i.rnd);
   let a = textureSampleLevel(texA, smp, i.uv, ly, 1.0).a;
-  if (a < select(0.45, 0.02 + 0.95 * hash3(i.world + 3.0), ly != i.variant)) { discard; }
-  let tr = vars[i.variant].info.z;   // crown transmittance, as fsMeshShadow
+  if (a < select(0.45, 0.02 + 0.95 * hash3(i.world + 3.0), ly != (i.variant & 255u))) { discard; }
+  let tr = vars[i.variant & 255u].info.z;   // crown transmittance, as fsMeshShadow
   if (tr > 0.0 && hash3(i.world) < tr) { discard; }
 }
 

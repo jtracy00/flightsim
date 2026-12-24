@@ -8,11 +8,12 @@ struct CullP {
   camPos: vec4f,             // main camera (LOD is always judged from the viewer); w: min shadow-caster radius
   lod: vec4f,                // screen-size thresholds: lod0, lod1, cull; w = tan(half fov y)
   info: vec4u,               // total instances, pass index, isShadow, variants
-  info2: vec4u,              // visible-list stride per pass, draws per pass
+  info2: vec4u,              // visible-list stride per pass, draws per pass, how bare the broadleaf trees are (0-1000)
   fade: vec4f,               // streamed pools: thin out by the instance's random between these distances (m); zw: near set gives way to the far set between these
 };
 struct VarInfo { crown: vec4f, radii: vec4f, info: vec4f, sea: vec4f };
 
+const BARE_LOD: f32 = 0.47;
 @group(0) @binding(0) var<uniform> C: CullP;
 @group(0) @binding(1) var<storage, read> inst: array<vec4f>;
 @group(0) @binding(2) var<storage, read> vars: array<VarInfo>;
@@ -57,7 +58,10 @@ fn cull(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
   let ss = R / (dist * C.lod.w);
   if (ss < C.lod.z) { return; }
   var lod = 2u;
-  if (ss > C.lod.x) { lod = 0u; } else if (ss > C.lod.y) { lod = 1u; }
+  // bare crowns hide nothing behind them and cost the most as meshes, and their twigs read the same on a card: they turn
+  // to cards sooner (Phase 19: Pax woods 52 -> 45 ms)
+  let near1 = C.lod.y * select(1.0, 1.0 + BARE_LOD * f32(C.info2.z) / 1000.0, vi.sea.x > 0.5);
+  if (ss > max(C.lod.x, near1)) { lod = 0u; } else if (ss > near1) { lod = 1u; }
   // shadows: only the nearest trees cast with a mesh; the rest cast with their impostor card
   if (C.info.z == 1u) { lod = select(2u, 1u, lod == 0u); }
   let nv = C.info.w;

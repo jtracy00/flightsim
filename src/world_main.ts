@@ -4,7 +4,7 @@
 import { WEATHER, Weather, mixWeather } from "./weather";
 import { Grass } from "./grass";
 import { NightLights } from "./night";
-import { Season, dateOf, dayOf } from "./season";
+import { Season, SEASONS, dateOf, dayOf } from "./season";
 import { Camera, V3, norm } from "./camera";
 import { GPU } from "./gpu";
 import { Renderer, Settings } from "./renderer";
@@ -231,7 +231,12 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   // the time of year: ?date=11-05 (sun, trees, ground), ?time=15.5 (standard time, noon if not given), ?snow=0.8 lying; the panel moves them live
   const season = renderer.season = new Season(world.meta.lonlat[1], world.meta.lonlat[0], (world.meta as unknown as { season?: ConstructorParameters<typeof Season>[2] }).season);
   await season.load(gpu.device, renderer.seasonMap, world.base);
-  if (params.get("date")) {
+  // ?season=winter (bare trees, nothing lying), snow, spring, autumn: the same by name
+  const byName = params.get("season") && season.named(params.get("season") === "snow" ? "winter, snow" : params.get("season")!);
+  if (byName) {
+    season.state = byName;
+    if (params.get("sunel") == null) settings.sunDir = season.sun(Number(params.get("time") ?? 12));
+  } else if (params.get("date")) {
     season.state = { on: true, doy: dayOf(params.get("date")!), snow: Number(params.get("snow") ?? 0) };
     if (params.get("sunel") == null) settings.sunDir = season.sun(Number(params.get("time") ?? 12));
   }
@@ -836,6 +841,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       const a = az / toDeg, e = el / toDeg;
       settings.sunDir = [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)];
     };
+    const sync: (() => void)[] = [];      // the sliders after something else has moved what they show
     const row = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show = (v: number) => v.toFixed(step < 1 ? 1 : 0)) => {
       const l = document.createElement("label");
       l.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
@@ -845,7 +851,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       i.style.flex = "1";
       const v = document.createElement("span"); v.style.width = "46px"; v.style.whiteSpace = "nowrap"; v.style.textAlign = "right";
       v.textContent = show(get());
-      i.oninput = () => { set(Number(i.value)); v.textContent = show(Number(i.value)); };
+      i.oninput = () => { set(Number(i.value)); for (const f of sync) f(); };
+      sync.push(() => { i.value = String(get()); v.textContent = show(get()); });
       // keep the arrow keys for flying: let go of the slider once it is set
       i.onchange = () => i.blur();
       l.append(name, i, v);
@@ -857,19 +864,34 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     // the date moves the sun, the trees and the ground; the hour only the sun
     let hour = Number(params.get("time") ?? 12);
     const bySun = () => { settings.sunDir = season.sun(hour); az = Math.atan2(settings.sunDir[0], settings.sunDir[1]) * toDeg; el = Math.asin(settings.sunDir[2]) * toDeg; };
+    const pick = (label: string, names: string[], value: string, on: (v: string) => void) => {
+      const l = document.createElement("label");
+      l.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
+      const t = document.createElement("span"); t.textContent = label; t.style.width = "62px";
+      const e = document.createElement("select");
+      e.style.cssText = "flex:1;background:#20242c;color:#fff;border:1px solid #555;border-radius:3px";
+      for (const k of names) e.add(new Option(k, k));
+      e.value = value;
+      e.onchange = () => { on(e.value); e.blur(); };
+      l.append(t, e); box.appendChild(l);
+      return e;
+    };
+    // a season by name; "winter" is bare trees and brown grass with no snow lying below the mountains' own
+    const asked = params.get("season") === "snow" ? "winter, snow" : params.get("season") ?? "";
+    const seasonSel = pick("season", SEASONS, season.state.on ? SEASONS.includes(asked) ? asked : "" : "summer", (v) => {
+      season.state = season.named(v)!; snowDate = false;
+      bySun(); for (const f of sync) f();
+    });
+    // the menu names whatever is set, or nothing when the sliders are between seasons; with no date it is summer
+    sync.push(() => {
+      const s = season.state;
+      seasonSel.value = !s.on ? "summer" : SEASONS.find((k) => { const n = season.named(k)!; return n.on && n.doy === s.doy && n.snow === s.snow; }) ?? "";
+    });
     row("date", 1, 365, 1, () => season.state.doy, (v) => { season.state = { ...season.state, on: true, doy: v }; bySun(); }, (v) => dateOf(v));
     row("hour", 0, 24, 0.25, () => hour, (v) => { hour = v; bySun(); }, (v) => `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, "0")}`);
     row("snow", 0, 1, 0.05, () => season.state.snow, (v) => { season.state = { ...season.state, on: true, doy: season.state.on ? season.state.doy : 20, snow: v }; });
     // named skies: picking one lets the weather change over half a minute; shift-pick at once
-    const wl = document.createElement("label");
-    wl.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0";
-    const wn = document.createElement("span"); wn.textContent = "weather"; wn.style.width = "62px";
-    const sel = document.createElement("select");
-    sel.style.cssText = "flex:1;background:#20242c;color:#fff;border:1px solid #555;border-radius:3px";
-    for (const k of Object.keys(WEATHER)) sel.add(new Option(k, k));
-    sel.value = params.get("weather") ?? "fair";
-    sel.onchange = () => { setWeather(sel.value, 12); sel.blur(); };
-    wl.append(wn, sel); box.appendChild(wl);
+    pick("weather", Object.keys(WEATHER), params.get("weather") ?? "fair", (v) => { setWeather(v, 12); for (const f of sync) f(); });
     row("clouds", 0, 1.4, 0.1, () => settings.weather?.cover ?? 0, (v) => { weatherTo = undefined; settings.weather = { ...(settings.weather ?? WEATHER.fair), cover: v }; });
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });

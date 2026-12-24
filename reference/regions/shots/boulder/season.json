@@ -29,6 +29,22 @@
    "date": "10-14",
    "time_h": 14
   },
+  "winter_suburb": {
+   "at": [
+    1803,
+    -2740,
+    150
+   ],
+   "look": [
+    1972,
+    -2377,
+    0
+   ],
+   "fov": 60,
+   "date": "01-20",
+   "time_h": 12,
+   "note": "winter with nothing lying: bare trees, brown grass"
+  },
   "snow_forest": {
    "at": [
     -1321,

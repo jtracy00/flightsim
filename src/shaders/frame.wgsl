@@ -24,5 +24,6 @@ struct Frame {
   // the time of year (src/season.ts): 0: on, days past the best autumn colour, days past green-up, dry west
   // 1: the season map's two layers (-1: as photographed), the way from one to the other, half side (m; 0: no map)
   // 2: lying snow (0-1), height of the lasting snow's edge (m), its softness, ice   3: forest's mean colour change, snow on trees   4: open land's
+  // 4: ... w: Angstrom exponent of the haze on this date (0: 1)
   season: array<vec4f, 5>,
 };

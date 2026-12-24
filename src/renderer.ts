@@ -40,6 +40,8 @@ export interface FrameContext {
   ts?: (label: string) => GPURenderPassTimestampWrites | undefined;
   sunDir: V3;
   frameGroup: GPUBindGroup;
+  /** how bare the broadleaf trees stand, 0-1 (season.ts) */
+  bare?: number;
 }
 
 export interface Settings {
@@ -337,7 +339,8 @@ export class Renderer {
   render(cam: Camera, set: Settings, groundZ: number, dt: number) {
     // the sun, or at night the moon, is the one light everything below works with
     const lt = lightFor(set.sunDir, set.moonDir ?? [0.682, -0.394, 0.616]), wt = set.weather ?? WEATHER.clear;
-    const s = { ...set, sunDir: lt.dir, haze: set.haze * wt.haze };
+    const air = this.season?.air(set.cloudGround ?? 0);
+    const s = { ...set, sunDir: lt.dir, haze: (air ? air.haze * set.haze / 8 : set.haze) * wt.haze };
     const canvas = this.gpu.context.canvas as HTMLCanvasElement;
     const w = s.size ? s.size[0] : Math.max(1, Math.floor(canvas.clientWidth * s.renderScale));
     const h = s.size ? s.size[1] : Math.max(1, Math.floor(canvas.clientHeight * s.renderScale));
@@ -417,9 +420,9 @@ export class Renderer {
 
     const enc = this.device.createCommandEncoder();
     this.tsLabels = [];
-    this.atmo.update(enc, s.haze, this.ts("atmosphere"));
+    this.atmo.update(enc, s.haze + 1000 * (air?.fine ?? 0), this.ts("atmosphere"));
     const ctx: FrameContext = { cam, time: this.time, viewProj: vp, shadowVP: svp, cascadeSplits: splits, groundZ, ts: this.ts,
-      cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup };
+      cascadeUpdate: s.shadows ? update : [false, false, false], cascadeTexel: texel, sunDir: s.sunDir, frameGroup: this.mainGroup, bare: this.season?.bare };
     for (const dr of this.drawables) dr.prepare?.(enc, ctx);
     this.clouds.shadow(enc, wt, s.sunDir);
 

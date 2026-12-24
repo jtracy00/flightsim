@@ -164,7 +164,7 @@ fn townGlow(dir: vec3f, dist: f32) -> f32 {
     if (all(q > vec2f(0.0)) && all(q < vec2f(1.0))) { s += textureSampleLevel(glowT, smp, q, 0.0).g * exp(-h / 1100.0 - t / 45000.0) * (e - a); }
     a = e;
   }
-  return s * 1.7e-7 * F.wx[4].w * F.wx[5].w * (0.5 + 0.0625 * F.haze);
+  return s * 1.7e-7 * F.wx[4].w * F.wx[5].w * (0.5 + 0.0625 * min(F.haze, 14.0));
 }
 
 @compute @workgroup_size(4, 4, 4)

@@ -20,8 +20,9 @@ fn medium(hKm: f32, haze: f32) -> Medium {
   let od = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   var m: Medium;
   m.scatR = vec3f(5.802, 13.558, 33.1) * 1e-3 * rd;
-  m.scatM = 3.996e-3 * md * HAZE_C;
-  m.ext = m.scatR + (3.996e-3 + 0.44e-3) * md * HAZE_C + vec3f(0.650, 1.881, 0.085) * 1e-3 * od;
+  let hc = select(HAZE_C, pow(vec3f(1.236, 1.0, 0.8), vec3f(-F.season[4].w)), F.season[4].w > 0.0);     // finer in summer (src/season.ts)
+  m.scatM = 3.996e-3 * md * hc;
+  m.ext = m.scatR + (3.996e-3 + 0.44e-3) * md * hc + vec3f(0.650, 1.881, 0.085) * 1e-3 * od;
   return m;
 }
 

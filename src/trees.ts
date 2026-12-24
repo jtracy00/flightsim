@@ -70,7 +70,7 @@ export class Trees implements Drawable {
   private drawGroup!: GPUBindGroup;
   private meshGroup!: GPUBindGroup;
   private impGroup!: GPUBindGroup;
-  variantPipe!: (edit: (s: string) => string, mesh?: boolean) => GPURenderPipeline;
+  variantPipe!: (edit: (s: string) => string, mesh?: boolean, stage?: "coverage" | "colour") => GPURenderPipeline;
   private pipes: Record<string, GPURenderPipeline> = {};
 
 
@@ -393,14 +393,14 @@ export class Trees implements Drawable {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2.5 },
     });
-    /** look-dev: the main mesh pipeline from an edited shader, to time one term (sim.ablate) */
-    this.variantPipe = (edit, mesh = true) => {
-      const m = shader(d, edit(SCENE_PRELUDE + treesWGSL), "trees.wgsl");
+    /** look-dev: a main pipeline from an edited shader, to time one term (sim.ablate); stage: of the coverage-first pair */
+    this.variantPipe = (edit, mesh = true, stage) => {
+      const m = shader(d, edit(SCENE_PRELUDE + treesWGSL), "trees.wgsl"), z = stage === "coverage";
       return d.createRenderPipeline({ layout, vertex: { module: m, entryPoint: mesh ? "vsMesh" : "vsImp", buffers: mesh ? meshVB : [] },
-        fragment: { module: m, entryPoint: mesh ? "fsMesh" : "fsImp", targets: [{ format: HDR_FORMAT }] },
+        fragment: { module: m, entryPoint: (mesh ? "fsMesh" : "fsImp") + (z ? "Z" : ""), targets: [{ format: HDR_FORMAT, writeMask: z ? 0 : GPUColorWrite.ALL }] },
         primitive: { topology: "triangle-list", cullMode: "none" },
-        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-        multisample: { count: MSAA, alphaToCoverageEnabled: true } });
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: stage !== "colour", depthCompare: stage === "colour" ? "equal" : "greater" },
+        multisample: { count: MSAA, alphaToCoverageEnabled: stage !== "colour" } });
     };
     this.pipes.mesh = main("vsMesh", "fsMesh", meshVB);
     this.pipes.imp = main("vsImp", "fsImp", []);
@@ -449,7 +449,7 @@ export class Trees implements Drawable {
       // w: shadow passes drop crowns smaller than this (about one shadow texel)
       u.set([...ctx.cam.pos, p > 0 ? Math.max(ctx.cascadeTexel[p - 1] * 0.8, this.minShadowR) : 0], 32);
       u.set([this.lodScreen[0], this.lodScreen[1], p === 0 ? this.lodScreen[2] : this.lodScreen[2] * 3, tanY], 36);
-      new Uint32Array(u.buffer).set([this.total, p, p > 0 ? 1 : 0, this.nv, this.stride, this.nDraw, 0, 0], 40);
+      new Uint32Array(u.buffer).set([this.total, p, p > 0 ? 1 : 0, this.nv, this.stride, this.nDraw, Math.round((ctx.bare ?? 0) * 1000), 0], 40);
       u.set([this.fade[0], this.fade[1], this.band[0], this.band[1]], 48);
       d.queue.writeBuffer(this.cullBufs[p], 0, u);
       // chunk list: ranges whose box is inside every plane (camera-relative), 128 instances per workgroup

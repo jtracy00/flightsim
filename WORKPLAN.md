@@ -45,7 +45,7 @@ against photos like the trees.
 
 ## Open threads (read this first in a new session)
 
-- **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (bare trees +30 %), an eye-level spring photo.
+- **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (18.1: the ground seen through bare trees is what is left), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
 **Where we are (2026-12-23)**
@@ -2519,3 +2519,18 @@ the committed picture; region_1500m the same from the old and the new code).
 - **Cost** (boulder suburb, 1920x1200, this Mac): summer 39 ms, autumn 42, bare trees 52, snow 56. One sees through bare trees, so more is drawn.
 - **Not done**: no eye-level spring photo was found, spring is held to the satellite only; cars and masts carry no snow; the season maps of the dev
   areas are not built; crops change with the satellite's mean, not field by field through ploughing and harvest.
+
+### 18.1 Winter by name, seasonal light, winter frame time (2026-12-23)
+- **Season list** in the panel and `?season=spring|autumn|winter|snow`. "winter" is bare trees and brown grass with nothing lying; only the high
+  mountains keep their own snow and still water its ice. The sliders follow whatever else moves the date, sun or snow.
+- **Light**: with a date set the air is the month's own. Daily NOAA SURFRAD measurements (2015-2023; Penn State for the humid east, Table
+  Mountain at Boulder for the dry west; tools/season_air.py) give the haze and how strongly it takes blue out: July holds 2-4 times January's.
+  At the same sun height summer light is the more orange (blue/red 0.49 against 0.57 at 25 degrees) and distance is milky; winter light is whiter
+  and distance clear. By the clock it is the other way about at noon, as the winter sun stands so low (0.73 July, 0.63 January).
+  No date: the air as before.
+- **Winter frame time** (1920x1200, this Mac, old and new code timed alternately in one page): pax woods bare 57.7 -> 52.4 ms, snow 60.5 -> 52.8;
+  boulder suburb bare 47.2 -> 46.6, snow 52.0 -> 50.6; summer unchanged. Leafless trees turn to cards sooner (tree_cull.wgsl BARE_LOD), twigs
+  have their own light shading (trees.wgsl twigs), a tree's date is worked out per vertex, and ground under snow is not worked out at all.
+- **What is left**: most of winter's extra time is the ground seen through the trees (without any trees the pax woods still take 44 ms against 38 in leaf);
+  the ground shader is about half the frame in a suburb, spread over many small terms. Tried and dropped: only the two strongest
+  materials a pixel (slower in woods), one view a small tree (cost summer 1 ms), shader versions without rain and night (under 1 ms).
