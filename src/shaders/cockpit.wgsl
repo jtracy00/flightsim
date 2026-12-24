@@ -74,8 +74,8 @@ fn pitMaterial(i: PO) -> PMat {
   // micro variation so flat paint is not CG-flat (low amplitude: lusterless paint is uniform)
   let mott = 0.96 + 0.08 * vn3(i.body * 90.0);
   switch id {
-    case 20u, 21u: {   // grey / black panel paint with legends
-      let base = select(srgb(vec3f(128.0, 132.0, 137.0)), srgb(vec3f(30.0, 31.0, 34.0)), id == 21u);
+    case 20u, 21u, 49u: {   // grey / black / dark grey panel paint with legends
+      let base = select(select(srgb(vec3f(114.0, 118.0, 122.0)), srgb(vec3f(84.0, 87.0, 86.0)), id == 49u), srgb(vec3f(30.0, 31.0, 34.0)), id == 21u);
       m.albedo = select(base * mott, art, uvk == 1u);
       m.rough = select(0.62, 0.72, id == 21u) - legend * 0.15;
       // legend backlighting (NVIS green-white), instrument panel vs console channels
@@ -84,7 +84,7 @@ fn pitMaterial(i: PO) -> PMat {
       m.emis = legend * vec3f(0.55, 1.0, 0.62) * nl * NIT;
     }
     case 22u, 39u: {   // display glass: black matrix (UFC windows: dark green filter), emissive picture
-      m.albedo = select(vec3f(0.012), srgb(vec3f(12.0, 44.0, 32.0)), id == 39u); m.rough = 0.12; m.f0 = 0.045;
+      m.albedo = select(vec3f(0.012), srgb(vec3f(12.0, 44.0, 32.0)), id == 39u); m.rough = 0.12; m.f0 = 0.012;   // contrast-enhancing filter: anti-reflection coated, so the sun leaves a glint, not a white screen
       let px = textureSample(dispTex, pitSmp, i.uv).rgb;
       // which display: by region in the display atlas
       var nits = P.disp.w;
@@ -92,7 +92,7 @@ fn pitMaterial(i: PO) -> PMat {
         if (i.uv.x < 0.25) { nits = P.disp.x; } else if (i.uv.x < 0.5) { nits = P.disp.y; } else if (i.uv.x < 0.75) { nits = P.disp.z; }
       } else if (i.uv.x > 0.74 && i.uv.y > 0.54) { nits = P.disp2.x; }
       m.emis = px * nits * NIT;
-      m.clear = 1.0;
+      m.clear = 0.3;
     }
     case 23u: { m.albedo = srgb(vec3f(30.0, 30.0, 32.0)) * mott; m.rough = 0.55; }   // rubber
     case 24u: {   // seat fabric: olive drab with a fine weave
@@ -115,7 +115,7 @@ fn pitMaterial(i: PO) -> PMat {
     }
     case 29u: { m.albedo = art; m.rough = 0.5; m.emis = legend * vec3f(0.55, 1.0, 0.62) * P.disp2.z * NIT; }   // key cap
     case 30u: {   // indicator lamp: dim coloured legend, glows when lit
-      m.albedo = art * 0.8; m.rough = 0.2; m.f0 = 0.04;
+      m.albedo = art * 0.8; m.rough = 0.42; m.f0 = 0.04;
       let lit = ctls[k].e.x;
       if (uvk == 0u) {   // gear handle: translucent red plastic with a lamp inside
         m.albedo = srgb(vec3f(120.0, 30.0, 24.0)); m.rough = 0.25;
@@ -125,10 +125,10 @@ fn pitMaterial(i: PO) -> PMat {
       let c = art / max(max(art.r, max(art.g, art.b)), 1e-3);
       let hot = smoothstep(0.02, 0.08, max(art.r, max(art.g, art.b)));
       m.emis = c * hot * lit * 700.0 * NIT;
-      m.clear = 0.6;
+      m.clear = 0.2;
     }
     case 31u: { m.albedo = srgb(vec3f(84.0, 90.0, 62.0)) * (0.85 + 0.15 * vn3(i.body * 400.0)); m.rough = 0.9; }   // webbing
-    case 32u: { m.albedo = srgb(vec3f(150.0, 153.0, 156.0)) * mott; m.rough = 0.6; }   // light grey
+    case 32u: { m.albedo = select(srgb(vec3f(126.0, 129.0, 130.0)) * mott, art, uvk == 1u); m.rough = 0.55; }   // light grey
     case 33u: { m.albedo = srgb(vec3f(42.0, 43.0, 44.0)) * (0.9 + 0.2 * vn3(i.body * 300.0)); m.rough = 0.92; }   // floor
     case 34u: {   // standby dial face under a glass cover (reflective, not emissive)
       m.albedo = textureSample(dispTex, pitSmp, i.uv).rgb * 0.85; m.rough = 0.6;
@@ -149,6 +149,28 @@ fn pitMaterial(i: PO) -> PMat {
       m.albedo = mix(srgb(vec3f(30.0, 31.0, 33.0)) * (0.95 + 0.1 * st), srgb(vec3f(66.0, 64.0, 60.0)), wear * 0.75 + scr * 0.3);
       m.rough = mix(0.5 + 0.18 * st, 0.28, wear); m.f0 = mix(0.045, 0.07, wear);
     }
+    case 41u: {   // ejection loop: twisted yellow / black rope with a braided surface (uv: x round the rope, y along it)
+      let br = 0.5 + 0.5 * sin(i.uv.x * 75.4 + i.uv.y * 700.0) * sin(i.uv.x * 75.4 - i.uv.y * 700.0);
+      let far = saturate(fwidth(i.uv.y) * 220.0);
+      let c = select(srgb(vec3f(214.0, 160.0, 20.0)), srgb(vec3f(24.0, 24.0, 23.0)), fract(i.uv.x - i.uv.y * 4.5) > 0.5);
+      m.albedo = c * mix(0.75 + 0.35 * br, 0.92, far); m.rough = 0.75;
+    }
+    case 42u: { m.albedo = srgb(vec3f(214.0, 160.0, 28.0)) * mott; m.rough = 0.42; }   // solid yellow handles
+    case 43u: {   // seat pads: waffle-weave spacer mesh, 6.2 mm cells, dark in the holes; smoothed out where cells go below a pixel
+      let kw = 6.2832 / 0.0062;
+      let ln = vec2f((i.body.x + i.body.z * 0.95) * kw, i.body.y * kw);
+      let far = saturate(max(fwidth(ln.x), fwidth(ln.y)) * 0.45 - 0.3);
+      let cell = mix(0.5 + 0.5 * sin(ln.x) * sin(ln.y), 0.5, far);
+      m.albedo = srgb(vec3f(74.0, 92.0, 48.0)) * mix(0.55, 1.22, cell) * (0.8 + 0.4 * vn3(i.body * 9.0)); m.rough = 0.95;
+    }
+    case 44u: { m.albedo = srgb(vec3f(62.0, 60.0, 122.0)) * (0.85 + 0.15 * vn3(i.body * 400.0)); m.rough = 0.9; }   // blue lanyard webbing
+    case 45u: { m.albedo = srgb(vec3f(70.0, 190.0, 70.0)); m.rough = 0.4; }   // green safety hook
+    case 46u: { m.albedo = srgb(vec3f(58.0, 54.0, 46.0)) * mott; m.rough = 0.95; }   // brush seals
+    case 47u: {   // glareshield: black leather-grain cover
+      let fine = saturate(1.0 - length(fwidth(i.body)) * 700.0);
+      m.albedo = srgb(vec3f(24.0, 24.0, 26.0)) * mix(1.0, 0.8 + 0.4 * vn3(i.body * 900.0), fine) * mott; m.rough = 0.72;
+    }
+    case 48u: { m.albedo = srgb(vec3f(60.0, 52.0, 14.0)); m.rough = 0.08; m.clear = 1.0; }   // HUD collimator lens
     default: { m.albedo = vec3f(0.1); }
   }
   // hover highlight (picking feedback): faint cool rim

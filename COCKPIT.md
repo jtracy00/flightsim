@@ -2,6 +2,17 @@
 
 Started 2026-12-05. **If a session ends mid-work, the "Status" section at the bottom is the truth.**
 
+**2026-12-23: the jet and cockpit are now made in the f18 repo (`~/Documents/f18`)** and copied here. Read its
+`tools/blender/cockpit/README.md` (how the layout was measured from photos) and `PHOTOS.md` (which references are Super Hornets) first.
+- Same files in both repos, edit in f18 and copy: `src/aircraft/{geometry,details,markings,panels}.ts`, all of `src/cockpit/` except
+  `cockpit.ts`, and `public/aircraft/f18.jet`. Only here: `cockpit.ts`, `cockpit.wgsl` (materials 41-49 mirror `FLAT` in f18's cockpit.py),
+  `sim/f18.ts` (newer than f18's).
+- Don't run this repo's `tools/blender/skin/build.sh`: its master is the older jet and it would overwrite the new `f18.jet`.
+- Eye (`EYE`): s 4.84, z 1.355, from the HUD photo usn_hud_on_cat, the headrest and the sill. HUD layout and text sizes are measured on
+  that photo; the glass is the size the photos give, so data must stay within about 6 degrees either side.
+- Positions fixed by hand when parts move: the AIM-9 nose station in `aircraft.wgsl` (material 8) and `LAMPS` in `aircraft.ts`.
+- Mesh 292k vertices / 423k triangles, 270 controls. Older notes below describe the earlier cockpit where they differ.
+
 ## How to see it
 `npm run dev` (or the `flightsim` launch config), open `/?world=knhk&fly=runway`, press **C** until the
 camera is in the cockpit. Drag to look around, **click** controls (buttons, keypad, gear handle, switches).

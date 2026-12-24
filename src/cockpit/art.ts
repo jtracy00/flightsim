@@ -2,13 +2,14 @@
 // RGB = albedo (sRGB): paint with fine mottling and wear, Dzus fasteners, screw heads, engraved outlines.
 // Opaque (Canvas2D premultiplies alpha). Legends are the only near-white texels: the shader derives the
 // back-lit legend mask from luminance (> ~0.6 sRGB), so keep every non-legend colour below ~170.
-import type { ArtReq } from "./mesh";
+import type { ArtReq } from "./mesh.ts";
 
 export const ATLAS = 4096;
 
 /** paint colours (sRGB), measured from the reference photos (see COCKPIT.md) and nudged to the FS chips */
 export const PAINT = {
-  grey: [128, 132, 137],     // main instrument panel surround: light blue-grey (hd_front_2 samples 134-147 under hangar light)
+  grey: [114, 118, 122],     // main instrument panel surround: light blue-grey (hd_front_2 samples 134-147 under hangar light)
+  dgrey: [84, 87, 86],       // HUD control box face (rama_6180)
   black: [30, 31, 34],       // lusterless black housings
   legend: [232, 232, 226],   // legend paint (white, a little warm)
   light: [150, 153, 156],    // light grey sills / side walls (F-18 IMG 6187)

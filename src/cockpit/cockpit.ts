@@ -223,12 +223,13 @@ export class Cockpit implements Drawable {
         m = trans([-def.axis[0] * depth, -def.axis[1] * depth, -def.axis[2] * depth]);
       } else if (def.kind === "toggle") {
         const n = def.positions?.length ?? 2, p = st.sw[id] ?? n - 1;
-        const tt = n === 2 ? (p === 0 ? -1 : 1) : p - 1;
-        m = about(def.pivot, def.axis, follow(`t.${id}`, tt * (def.throwDeg ?? 24) * D, 40));
+        const spring = id === "MPCD.CRS" || id === "MPCD.HDG";   // centred until flicked
+        const tt = spring ? (st.time - (st.pushT[id] ?? -9) < 0.15 ? st.pushDir[id] ?? 1 : 0) : n > 1 ? (p / (n - 1)) * 2 - 1 : 0;
+        m = about(def.pivot, def.axis, follow(`t.${id}`, (tt * (def.throwDeg ?? 24) - (def.restDeg ?? 0)) * D, 40));
       } else if (def.kind === "knob") {
         const n = def.positions?.length ?? 0;
         const v = st.knob[id] ?? (n ? 0 : 0.5);
-        const a = n >= 2 ? (v / (n - 1) - 0.5) * 0.9 * Math.PI : -0.75 * Math.PI + 1.5 * Math.PI * ((v % 1) + 1) % 1;
+        const a = n >= 2 ? (v / (n - 1) - 0.5) * 0.9 * Math.PI : -0.75 * Math.PI + 1.5 * Math.PI * (v >= 0 && v <= 1 ? v : ((v % 1) + 1) % 1);
         m = about(def.pivot, def.axis, -follow(`k.${id}`, a, 30));
       } else if (id === "GEAR") m = about(def.pivot, def.axis, -42 * D * smooth(gearH));
       else if (id === "HOOK") m = about(def.pivot, def.axis, 28 * D * hookH);
@@ -237,7 +238,8 @@ export class Cockpit implements Drawable {
         m = about(def.pivot, def.axis, a * D);
       } else if (id === "STICK") {
         m = mmul(about(def.pivot, def.axis2!, -sx * 14 * D), about(def.pivot, def.axis, sy * 13 * D));
-      } else if (id === "PEDAL.L") m = trans([ped * 0.04, 0, 0]);
+      } else if (id === "WINGFOLD") m = about(def.pivot, def.axis, follow("wfold", (2 - (st.sw[id] ?? 2)) * 40 * D, 20));
+      else if (id === "PEDAL.L") m = trans([ped * 0.04, 0, 0]);
       else if (id === "PEDAL.R") m = trans([-ped * 0.04, 0, 0]);
       put(k, m, lampOn.get(id) ? 1 : 0, k - 1 === this.hover ? 1 : 0);
     });

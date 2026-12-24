@@ -5,7 +5,7 @@
 // ctl: index into the control transform table (0 = fixed), mat: CMAT id, uvk: 0 none / 1 panel-art atlas /
 // 2 display texture (emissive screens) / 3 display texture (reflective dials) / 4 HUD symbology,
 // art: art-handle index (+1) until the atlas is packed, then uv is remapped into the atlas.
-import { CG_STATION, CG_Z } from "../sim/f18";
+import { CG_STATION, CG_Z } from "../sim/f18.ts";
 
 export type V3 = [number, number, number];
 export const STRIDE = 14;
@@ -31,8 +31,17 @@ export const CMAT = {
   helmetish: 36, // headbox (black with yellow markings)
   suit: 37,      // flight suit / G-suit (sage green Nomex)
   boot: 38,      // flight boots (black leather)
-  ufcglass: 39,
-  grip: 40,      // control stick grip: worn black paint over cast metal, fine stipple, polished wear  // UFC scratchpad / option windows: display glass with the dark green tint seen unlit (hd_front_2)
+  ufcglass: 39,  // UFC scratchpad / option windows: display glass with the dark green tint seen unlit (hd_front_2)
+  grip: 40,      // stick and throttle grips: worn black paint over cast metal, fine stipple, polished wear
+  rope: 41,      // ejection loop: twisted yellow / black rope (uv: x round the rope, y along it)
+  yellow: 42,    // solid yellow handles
+  mesh: 43,      // seat pads: green waffle-weave spacer mesh
+  blue: 44,      // blue-violet lanyard webbing
+  green: 45,     // bright green safety hook
+  brush: 46,     // throttle-slot brush seals
+  hood: 47,      // glareshield: black leather-grain cover
+  dgrey: 49,     // dark grey boxes (HUD control box, camera, arch feet)
+  lens: 48,      // HUD collimator lens (amber-green coating)
 } as const;
 
 export const UVK = { none: 0, art: 1, screen: 2, dial: 3, hud: 4 } as const;
@@ -73,6 +82,14 @@ export class MeshBuilder {
   i: number[] = [];
   /** art requests; a vertex's art slot holds (index + 1) */
   art: ArtReq[] = [];
+  /** named groups (Blender objects): the group index goes in each vertex's last slot */
+  groups: string[] = ["Tub"];
+  private cur = 0;
+  /** following geometry belongs to this group (a group can be re-opened) */
+  group(name: string) {
+    const k = this.groups.indexOf(name);
+    this.cur = k >= 0 ? k : this.groups.push(name) - 1;
+  }
   get nv() { return this.v.length / STRIDE; }
 
   /** request an atlas region drawn at load; returns the handle for Style.art */
@@ -83,7 +100,7 @@ export class MeshBuilder {
 
   vert(p: V3, n: V3, uv: [number, number], s: Style) {
     const b = toBody(p), nb = nToBody(n);
-    this.v.push(b[0], b[1], b[2], nb[0], nb[1], nb[2], uv[0], uv[1], s.ctl ?? 0, s.mat, s.uvk ?? (s.art != null ? UVK.art : 0), 1, s.art != null ? s.art + 1 : 0, 0);
+    this.v.push(b[0], b[1], b[2], nb[0], nb[1], nb[2], uv[0], uv[1], s.ctl ?? 0, s.mat, s.uvk ?? (s.art != null ? UVK.art : 0), 1, s.art != null ? s.art + 1 : 0, this.cur);
     return this.nv - 1;
   }
 

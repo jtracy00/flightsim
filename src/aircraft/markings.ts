@@ -172,9 +172,11 @@ function specs(): Spec[] {
   // fin audit 2026-12-12 night (rudder raised 2026-12-13: now hh -0.07..1.36, hinge 0.24 chord from the TE). Stripes stay on
   // the rudder (were 0.25-1.40, past its top); SD (0.47-0.78 from the TE, across the hinge line) moves forward of the
   // badge; the small modex moves forward, clear of the top antenna fairing (ends 0.77 m ahead of the TE)
+  // 2026-12-23: the formation strip now runs where the photos have it (0.54 chord), so the badge sits ahead of it, as
+  // VFA-15's lion does (side_ground), and SD between it and the rudder hinge
   out.push({ cell: "stripes", c: finAt(0.60, 0.17), n: fn, u: fwd, w: 0.22, h: 0.90, depth: 0.12, mirror: "u" });
-  out.push({ cell: "sd", c: finAt(0.62, 1.74), n: fn, u: up, w: 0.56, h: 0.28, depth: 0.12, mirror: "v" });
-  out.push({ cell: "badge", c: finAt(0.66, 1.12), n: fn, u: fwd, w: 0.64, h: 0.95, depth: 0.12, mirror: "u" });
+  out.push({ cell: "sd", c: finAt(0.62, 0.80), n: fn, u: up, w: 0.56, h: 0.28, depth: 0.12, mirror: "v" });
+  out.push({ cell: "badge", c: finAt(0.66, 1.44), n: fn, u: fwd, w: 0.64, h: 0.95, depth: 0.12, mirror: "u" });
   out.push({ cell: "modexSmall", c: finAt(1.84, 1.00), n: fn, u: fwd, w: 0.30, h: 0.15, depth: 0.12, mirror: "u" });
   // mirror to the left side
   const mir = (a: V3): V3 => [a[0], -a[1], a[2]];

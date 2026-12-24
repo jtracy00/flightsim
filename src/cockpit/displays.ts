@@ -4,10 +4,10 @@
 //   HUD canvas (HUD_PX square): symbology in angular coordinates (azimuth / elevation from the design eye),
 //     sampled by the combiner shader through the eye ray, so it is collimated (conformal at infinity).
 // Page contents are a public-level approximation of the Hornet formats (no restricted data).
-import type { F18 } from "../sim/f18";
-import { D2R } from "../sim/f18_data";
-import { DISP, DISP_H, DISP_W, HUD_EL0, HUD_PX, HUD_SPAN } from "./displays_layout";
-import { type PitState, cautions, ilsDev, pbLabels } from "./state";
+import type { F18 } from "../sim/f18.ts";
+import { D2R } from "../sim/f18_data.ts";
+import { DISP, DISP_H, DISP_W, HUD_EL0, HUD_PX, HUD_SPAN } from "./displays_layout.ts";
+import { type PitState, cautions, ilsDev, pbLabels } from "./state.ts";
 
 const FT = 0.3048, KT = 0.514444;
 const MONO = `"DIN Condensed", "Menlo", ui-monospace, monospace`;
@@ -531,8 +531,9 @@ export class Displays {
 
   // ---------------------------------------------------------------- HUD (angular canvas)
   drawHud(st: PitState, jet: F18) {
-    const g = this.h, a = jet.air, S = HUD_PX;
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    // drawn in 512 units; angles and sizes measured on usn_hud_on_cat (27.4 px per degree from its pitch ladder)
+    const g = this.h, a = jet.air, S = 512, K = HUD_PX / S;
+    g.setTransform(K, 0, 0, K, 0, 0);
     g.clearRect(0, 0, S, S);
     g.fillStyle = "#000"; g.fillRect(0, 0, S, S);
     const ppd = S / HUD_SPAN;
@@ -551,8 +552,8 @@ export class Displays {
     ];
     const toBody = (n: number[]) => [0, 1, 2].map((c) => R[0][c] * n[0] + R[1][c] * n[1] + R[2][c] * n[2]);
     const green = "rgb(120,255,140)";
-    g.strokeStyle = green; g.fillStyle = green; g.lineWidth = 2.4; g.lineCap = "round";
-    g.font = `bold 17px ${DDI_FONT}`; g.textBaseline = "middle";
+    g.strokeStyle = green; g.fillStyle = green; g.lineWidth = 1.7; g.lineCap = "round";
+    g.font = `bold 13px ${DDI_FONT}`; g.textBaseline = "middle";
     const e = jet.euler();
     const vb = jet.vel;
     const vv = px(a.V > 5 ? vb : [1, 0, 0]);
@@ -565,7 +566,7 @@ export class Displays {
       const c = px(dir(0));
       if (!c || c[1] < -60 || c[1] > S + 60) continue;
       const sc = 1 / Math.max(Math.cos(el), 0.25);
-      const span = (p === 0 ? 10 : 4) * D2R * sc, gap = (p === 0 ? 1.5 : 1.3) * D2R * sc;
+      const span = (p === 0 ? 6.3 : 2.8) * D2R * sc, gap = (p === 0 ? 0.7 : 1.2) * D2R * sc;
       const L1 = px(dir(-span)), L2 = px(dir(-gap)), R1 = px(dir(gap)), R2 = px(dir(span));
       if (!L1 || !L2 || !R1 || !R2) continue;
       g.setLineDash(p < 0 ? [7, 5] : []);
@@ -588,7 +589,7 @@ export class Displays {
     }
     // velocity vector
     if (vv) {
-      const r = 8;
+      const r = 6.5;
       g.beginPath(); g.arc(vv[0], vv[1], r, 0, Math.PI * 2);
       g.moveTo(vv[0] - r, vv[1]); g.lineTo(vv[0] - r * 2.5, vv[1]); g.moveTo(vv[0] + r, vv[1]); g.lineTo(vv[0] + r * 2.5, vv[1]);
       g.moveTo(vv[0], vv[1] - r); g.lineTo(vv[0], vv[1] - r * 2); g.stroke();
@@ -608,30 +609,30 @@ export class Displays {
     const P = (az: number, el: number): [number, number] => [S / 2 + az * ppd, S / 2 - (el - HUD_EL0) * ppd];
     const box = (az: number, el: number, t: string, al: CanvasTextAlign) => {
       const [x0, y0] = P(az, el);
-      g.font = `bold 20px ${DDI_FONT}`; g.textAlign = al;
+      g.font = `bold 14.5px ${DDI_FONT}`; g.textAlign = al;
       const tw = g.measureText(t).width;
-      const bx = al === "right" ? x0 - tw - 6 : x0 - 6;
-      g.strokeRect(bx, y0 - 13, tw + 12, 26);
+      const bx = al === "right" ? x0 - tw - 4 : x0 - 4;
+      g.strokeRect(bx, y0 - 10, tw + 8, 20);
       g.fillText(t, x0, y0 + 1);
     };
-    box(-5.2, 0.5, String(Math.round(a.kcas / KT)), "right");
+    box(-3.9, -0.8, String(Math.round(a.kcas / KT)), "right");
     const alt = a.agl < 5000 * FT && a.agl > 0 ? `${Math.round(a.agl / FT / 10) * 10}R` : `${Math.round(a.h / FT / 10) * 10}`;
-    box(5.2, 0.5, alt, "left");
-    g.font = `bold 16px ${DDI_FONT}`;
+    box(3.4, -0.8, alt, "left");
+    g.font = `bold 13px ${DDI_FONT}`;
     g.textAlign = "right";
-    const [lx, ly] = P(-5.2, -2.5);
+    const [lx, ly] = P(-3.5, -3.6);
     g.fillText(`α ${(a.alpha / D2R).toFixed(1)}`, lx, ly);
-    g.fillText(`M ${a.mach.toFixed(2)}`, lx, ly + 20);
-    g.fillText(`G ${a.nz.toFixed(1)}`, lx, ly + 40);
+    g.fillText(`M ${a.mach.toFixed(2)}`, lx, ly + 16);
+    g.fillText(`G ${a.nz.toFixed(1)}`, lx, ly + 32);
     g.textAlign = "left";
-    const [rx, ry] = P(5.2, -2.5);
+    const [rx, ry] = P(3.4, -2.6);
     g.fillText(`${Math.round(a.vs / FT * 60 / 10) * 10}`, rx, ry);
-    g.fillText(st.masterMode === "NAV" ? "NAV" : st.masterMode === "AA" ? "A/A" : "A/G", rx, ry + 20);
-    if (st.ufc.ap) g.fillText(`A/P ${st.ufc.ap}`, rx, ry + 40);
+    g.fillText(st.masterMode === "NAV" ? "NAV" : st.masterMode === "AA" ? "A/A" : "A/G", rx, ry + 16);
+    if (st.ufc.ap) g.fillText(`A/P ${st.ufc.ap}`, rx, ry + 32);
     // heading tape across the top
     const hdg = ((e.psi / D2R) % 360 + 360) % 360;
-    const [tx, ty] = P(0, 3.4);   // just above the airspeed / altitude boxes (thesis fig. 2; usn_hud_on_cat ~3 deg over the waterline)
-    const half = 6 * ppd;
+    const [tx, ty] = P(0, 1.9);   // just above the airspeed / altitude boxes (thesis fig. 2; usn_hud_on_cat ~3 deg over the waterline)
+    const half = 4 * ppd;
     g.textAlign = "center";
     for (let d = Math.floor(hdg - 15); d <= hdg + 15; d++) {
       const xx = tx + (d - hdg) / 15 * half;
@@ -649,8 +650,8 @@ export class Displays {
       db = Math.max(-15, Math.min(15, db));
       const xx = tx + db / 15 * half;
       g.beginPath(); g.moveTo(xx, ty - 24); g.lineTo(xx - 5, ty - 32); g.lineTo(xx + 5, ty - 32); g.closePath(); g.fill();
-      const [qx, qy] = P(5.2, -8.5);
-      g.textAlign = "left"; g.font = `bold 16px ${DDI_FONT}`;
+      const [qx, qy] = P(3.2, -6.6);
+      g.textAlign = "left"; g.font = `bold 13px ${DDI_FONT}`;
       g.fillText(`${(Math.hypot(p[0], p[1]) / 1852).toFixed(1)} T`, qx, qy);
       // ILS needles: localizer (vertical) and glide slope (horizontal) about the waterline, +-3 HUD deg full scale
       if (st.nav.ils) {
@@ -658,15 +659,15 @@ export class Displays {
         if (il.valid) {
           const lx = wl[0] + Math.max(-1, Math.min(1, -il.loc / 2.5)) * 3 * ppd;
           const gy = wl[1] + Math.max(-1, Math.min(1, il.gs / 0.7)) * 3 * ppd;
-          g.lineWidth = 2.6;
+          g.lineWidth = 2;
           g.beginPath(); g.moveTo(lx, wl[1] - 3.2 * ppd); g.lineTo(lx, wl[1] + 3.2 * ppd); g.moveTo(wl[0] - 3.2 * ppd, gy); g.lineTo(wl[0] + 3.2 * ppd, gy); g.stroke();
-          g.lineWidth = 2.4;
+          g.lineWidth = 1.7;
         }
       }
     }
     // bank scale (bottom)
-    const [bx, by] = P(0, -10.5);
-    const r0 = 3.2 * ppd;
+    const [bx, by] = P(0, -6.7);
+    const r0 = 2.6 * ppd;
     for (const t of [-45, -30, -20, -10, 0, 10, 20, 30, 45]) {
       const an = t * D2R;
       g.beginPath(); g.moveTo(bx + Math.sin(an) * r0, by + Math.cos(an) * r0 - r0); g.lineTo(bx + Math.sin(an) * (r0 + 8), by + Math.cos(an) * (r0 + 8) - r0); g.stroke();
@@ -679,8 +680,8 @@ export class Displays {
     g.closePath(); g.stroke();
     // advisories
     const cs = cautions(jet);
-    g.textAlign = "center"; g.font = `bold 18px ${DDI_FONT}`;
-    const [cx, cy] = P(0, -6.5);
+    g.textAlign = "center"; g.font = `bold 14px ${DDI_FONT}`;
+    const [cx, cy] = P(0, -5.0);
     if (cs.length) g.fillText(cs[0], cx, cy);
     if (jet.ctl.throttle > 0.75) g.fillText("AB", cx, cy + 22);
   }

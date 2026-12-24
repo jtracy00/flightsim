@@ -1,6 +1,6 @@
 // Cockpit state and what each control does. Pure logic (no rendering): displays.ts draws from this,
 // cockpit.ts animates controls from it, and control presses come in through press().
-import type { F18 } from "../sim/f18";
+import type { F18 } from "../sim/f18.ts";
 
 export type Page = "MENU" | "ENG" | "FUEL" | "FCS" | "ADI" | "HSI" | "SMS" | "BIT" | "CHK" | "OFF";
 export interface DisplayState { page: Page; menu: "TAC" | "SUPT"; mode: number; bright: number; cont: number }
@@ -21,6 +21,8 @@ export interface PitState {
   knob: Record<string, number>;
   /** time each pushbutton was last pressed (for the push animation) */
   pushT: Record<string, number>;
+  /** and which way (spring-centred switches) */
+  pushDir: Record<string, number>;
   bingo: number;          // lb
   time: number;
   hsiCrs: number;         // selected course (deg)
@@ -40,10 +42,12 @@ export function newState(): PitState {
     lights: { inst: 0.0, console: 0.0, flood: 0.0, mode: 2, test: false },
     sw: { MASTER_ARM: 1, FLAPS: 0, LBAR: 1, WINGFOLD: 2, PROBE: 1, PROBE2: 1, CANOPY: 2, "HUD.MODE": 0, SPIN: 1, "LT.MODE": 2, "LT.TEST": 1,
       "ELEC.LGEN": 0, "ELEC.RGEN": 0, "ELEC.BATT": 0, APU: 1, CRANK: 1, "FCS.GAIN": 1, "FCS.RESET": 1, "FUEL.INTR": 1, "FUEL.DUMP": 1, "FUEL.EXT": 1,
-      "COMM.IFF": 0, "COMM.CRYPTO": 1, "EXT.STROBE": 1, "ECS.PRESS": 0, "SNSR.FLIR": 1 },
+      "COMM.IFF": 0, "COMM.CRYPTO": 1, "EXT.STROBE": 1, "ECS.PRESS": 0, "SNSR.FLIR": 1,
+      "FUEL.EXT2": 1, "GPWR.1": 1, "GPWR.2": 1, "GPWR.3": 1, "GPWR.4": 1, "GPWR.EXT": 1, ADF: 1, ANTISKID: 0, "ECS.MODE2": 0, "HUD.ATT": 1, "HUD.REJ": 0, "VREC.MODE": 1 },
     knob: { "LDDI.MODE": 2, "RDDI.MODE": 2, "MPCD.MODE": 2, "LDDI.BRT": 0.8, "RDDI.BRT": 0.8, "MPCD.BRT": 0.8, "UFC.BRT": 0.8, "HUD.SYM": 0.8, "LT.INST": 0, "LT.CONSOLE": 0, "LT.FLOOD": 0,
-      "SNSR.RADAR": 1, "SNSR.INS": 1, "EXT.POS": 0, "EXT.FORM": 0, "ECS.TEMP": 0.5, "ECS.DEFOG": 0, "KY.MODE": 1, "KY.FILL": 0 },
+      "SNSR.RADAR": 1, "SNSR.INS": 1, "EXT.POS": 0, "EXT.FORM": 0, "ECS.TEMP": 1, "ECS.DEFOG": 0, "KY.MODE": 1, "KY.FILL": 0 },
     pushT: {},
+    pushDir: {},
     bingo: 3000,
     time: 0,
     hsiCrs: 22,
@@ -178,7 +182,9 @@ export function press(st: PitState, jet: F18, id: string, positions: string[] | 
     case "MA.AG": st.masterMode = st.masterMode === "AG" ? "NAV" : "AG"; return;
     case "IFEI.ET": st.ifei.et = st.ifei.et == null ? st.time : null; return;
     case "IFEI.ZONE": st.ifei.zone = !st.ifei.zone; return;
-    case "MPCD.CRS": st.hsiCrs = (st.hsiCrs + dir + 360) % 360; st.knob[id] = (st.knob[id] ?? 0) + dir / 36; return;
+    // spring-centred set switches: a flick each way (cockpit.ts animates them from pushT / pushDir)
+    case "MPCD.CRS": st.hsiCrs = (st.hsiCrs + dir + 360) % 360; st.pushDir[id] = dir; return;
+    case "MPCD.HDG": st.pushDir[id] = dir; return;
     case "ALT.SET": st.baro = Math.round((st.baro + dir * 0.01) * 100) / 100; st.knob[id] = (st.knob[id] ?? 0) + dir * 0.05; return;
   }
   // knobs: step through detents (or a continuous 0..1 in 10% steps)
@@ -196,14 +202,16 @@ export function press(st: PitState, jet: F18, id: string, positions: string[] | 
     p = p + dir;
     if (p >= n) p = n - 2; if (p < 0) p = 1;
     if (n === 2) p = (st.sw[id] ?? 1) === 0 ? 1 : 0;
+    // probe: a click extends or retracts, shift-click selects EMERG EXTD
+    if (id === "PROBE") p = dir < 0 ? 2 : st.sw[id] === 1 ? 0 : 1;
     st.sw[id] = p;
     const pos = positions[p];
     switch (id) {
-      case "MASTER_ARM": st.masterArm = pos === "ARM"; break;
+      case "MASTER_ARM": st.masterArm = p === 0; break;
       case "FLAPS": c.flaps = (["AUTO", "HALF", "FULL"].indexOf(pos) as 0 | 1 | 2); break;
       case "LBAR": c.launchBar = pos === "EXTEND"; break;
       case "WINGFOLD": if (pos !== "HOLD") c.wingFold = pos === "FOLD"; break;
-      case "PROBE": case "PROBE2": c.probe = pos === "EXTD"; st.sw.PROBE = st.sw.PROBE2 = p; break;
+      case "PROBE": case "PROBE2": c.probe = pos !== "RETRACT"; st.sw.PROBE = st.sw.PROBE2 = p; break;
       case "CANOPY": if (pos !== "HOLD") c.canopy = pos === "OPEN"; break;
       case "HUD.MODE": st.hud.mode = p; break;
       case "LT.MODE": st.lights.mode = p; break;
@@ -215,15 +223,16 @@ export function press(st: PitState, jet: F18, id: string, positions: string[] | 
 function applyKnobs(st: PitState) {
   for (const k of ["LDDI", "RDDI", "MPCD"] as const) {
     const ds = st.disp[k];
-    ds.mode = Math.round(st.knob[`${k}.MODE`] ?? 2);
+    const m = Math.round(st.knob[`${k}.MODE`] ?? 2);
+    ds.mode = k === "MPCD" ? m : [1, 0, 2][m];   // DDI knobs read NIGHT / OFF / DAY, the MPCD OFF / NGT / DAY; mode 0 off, 1 night, 2 day
     ds.bright = st.knob[`${k}.BRT`] ?? 0.8;
     ds.cont = st.knob[`${k}.CONT`] ?? 0.5;
   }
   st.hud.sym = st.knob["HUD.SYM"] ?? 0.8;
   st.ufc.bright = st.knob["UFC.BRT"] ?? 0.8;
-  st.lights.inst = (st.knob["LT.INST"] ?? 0) / 2;
+  st.lights.inst = st.knob["LT.INST"] ?? 0;
   st.lights.console = (st.knob["LT.CONSOLE"] ?? 0) / 2;
-  st.lights.flood = (st.knob["LT.FLOOD"] ?? 0) / 2;
+  st.lights.flood = st.knob["LT.FLOOD"] ?? 0;
 }
 
 /** keep switch positions in step with the jet when the keyboard changes things */
@@ -231,7 +240,7 @@ export function syncFromJet(st: PitState, jet: F18) {
   const c = jet.ctl;
   st.sw.FLAPS = c.flaps;
   st.sw.LBAR = c.launchBar ? 0 : 1;
-  st.sw.PROBE = st.sw.PROBE2 = c.probe ? 0 : 1;
+  if (!c.probe) st.sw.PROBE = st.sw.PROBE2 = 1; else if (st.sw.PROBE === 1) st.sw.PROBE = st.sw.PROBE2 = 0;
   if ((st.sw.CANOPY ?? 2) !== 1) st.sw.CANOPY = c.canopy ? 0 : 2;
   if ((st.sw.WINGFOLD ?? 2) !== 1) st.sw.WINGFOLD = c.wingFold ? 0 : 2;
   // master caution comes on for any new caution

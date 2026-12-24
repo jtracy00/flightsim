@@ -481,9 +481,9 @@ fn material(i: VO) -> Mat {
     }
     case 23u: { m.albedo = srgb(vec3f(168.0, 26.0, 30.0)); m.rough = 0.4; }   // red door / panel edges (USN gear-door warning red)
     case 7u: { m.albedo = vec3f(0.035); m.rough = 0.7; }   // cockpit
-    case 8u: {   // AIM-9M: light grey, yellow warhead band, brown live-motor band (nose at s 9.714)
+    case 8u: {   // AIM-9M: light grey, yellow warhead band, brown live-motor band (nose at s 9.464)
       m.albedo = srgb(vec3f(184.0, 187.0, 187.0)); m.rough = 0.42;
-      let d = (CG_S - i.body.x) - 9.714;   // metres aft of the missile nose
+      let d = (CG_S - i.body.x) - 9.464;   // metres aft of the missile nose
       let wb = step(abs(d - 0.86), 0.022);
       let mb = step(abs(d - 1.40), 0.022);
       m.albedo = mix(m.albedo, srgb(vec3f(205.0, 168.0, 38.0)), wb);

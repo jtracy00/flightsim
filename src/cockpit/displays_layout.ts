@@ -13,7 +13,7 @@ export const DISP: Record<string, Rect> = {
   ATT: [0, 512, 256, 256], ASI: [256, 512, 256, 256], ALT: [512, 512, 256, 256], VSI: [768, 512, 256, 256],
   BRK: [1024, 512, 256, 256], CLK: [1280, 512, 256, 256],
 };
-export const HUD_PX = 512;
+export const HUD_PX = 1024;
 /** HUD symbology canvas: angular, centred on azimuth 0 / elevation HUD_EL0, HUD_SPAN degrees across */
 export const HUD_SPAN = 28, HUD_EL0 = -4.5;
 export const dispUV = (k: string): [number, number, number, number] => {

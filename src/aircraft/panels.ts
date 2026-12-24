@@ -15,9 +15,10 @@
 //
 // Layout from the reference photos (blender/refs/photos, fitted cameras in blender/build/photo): radome bulkhead at
 // FS 127 (s 1.67, side_ground; the loft sheet's first section), engine-bay doors and the touch-up panel on the
-// nacelle tops (top_clean), avionics doors on the nose sides (top_3q, side_ground), underside access doors
-// (under, under_clean), wing spar / rib fastener rows (top_3q, top_clean). Registered against orthographic
+// nacelle tops (top_clean), avionics doors on the nose sides (side_ground), underside access doors
+// (under, under_clean), wing spar / rib fastener rows (top_clean, top_34_flight). Registered against orthographic
 // renders of the exported jet: tools/panels/ortho.py + grid.py, overlay check tools/panels/overlay.py.
+// (top_3q is a video-game screenshot, not a photo: it is not evidence for anything here. rear_34 is a Super Hornet.)
 import { FIN } from "./geometry.ts";
 
 export const PANEL = {
@@ -356,7 +357,7 @@ function drawSide() {
   // ---- forebody
   seam([[RADOME, -0.45], [RADOME, 0.75]], { w: 2.4, k: 1.0, rivets: false });
   rivets([[RADOME + 0.018, -0.45], [RADOME + 0.018, 0.75]], false, { pitch: 0.03 });
-  // avionics bay doors on the nose sides (side_ground / top_3q: big fastener-outlined doors under the chine)
+  // avionics bay doors on the nose sides (side_ground: big fastener-outlined doors under the chine)
   // one long upward-hinged avionics door under the chine, a hinge line along its top edge, two lower bays
   door(rect(1.95, 0.0, 3.46, 0.47), { r: 0.055, w: 2.6 });
   row([[1.98, 0.505], [3.43, 0.505]], { pitch: 0.06, k: 0.9 });
@@ -387,7 +388,7 @@ function drawSide() {
   for (const s of [9.3, 10.1]) seam([[s, -0.45], [s, 0.5]], { k: 0.65 });
   seam(pf((s) => [s, 0.05], 8.6, 0, 10.6, 0, 8), { w: 1.1, k: 0.55 });
   door(rect(9.4, 0.12, 10.0, 0.42), { r: 0.03 });
-  // ---- nacelle sides: engine-bay doors (aft_close, rear_34)
+  // ---- nacelle sides: engine-bay doors (aft_close, fin_tops_side)
   for (const s of [10.75, 11.9, 12.9, 13.9, 14.9]) seam([[s, -0.55], [s, 0.62]], { w: 1.7, k: 0.8 });
   seam(pf((s) => [s, 0.12], 10.75, 0, 15.15, 0, 10), { w: 1.3, k: 0.65 });
   door(rect(11.0, 0.18, 11.82, 0.5), { r: 0.03 });

@@ -1253,13 +1253,18 @@ export function buildF18(opts: { aim9?: boolean; tank?: boolean; pylons?: boolea
     surfacePatch(B, wingPF, uOf(FOLD + 0.08), uOf(5.45), AIL_X, 1, { part: ail, mat: MAT.paint, uvk: UVK.ctrl, nu: 10, nx: 8 });
     // tip: LE of the last bit
     surfacePatch(B, wingPF, uOf(5.6), 1, 0, LEF_X, { part: fold, mat: MAT.paint, uvk: UVK.wing, nu: 1, nx: 8 });
-    // wingtip launcher (LAU-7 rail with its ogive nose and stepped tail; deck photo aim9_tips_deck: the rail
-    // starts just aft of the missile canards and ends a hand ahead of the tail fins)
-    const tipLE = wingLE(5.715);
-    revolve(B, [tipLE[0] - 0.55, 5.742, tipLE[2] - 0.035], [1, 0, 0],
-      [[0, 0], [0.06, 0.028], [0.18, 0.05], [0.32, 0.058], [1.86, 0.058], [1.9, 0.046], [2.02, 0.046], [2.05, 0.0]],
-      { part: fold, mat: MAT.paint, seg: 16, scaleY: 0.62 });
-    box(B, [tipLE[0] + 0.62, 5.742, tipLE[2] - 0.035], [0.72, 0.012, 0.072], { part: fold, mat: MAT.paint });   // rail spine into the tip
+    // wingtip launcher: LAU-7, 2.79 m, nose 1.15 m ahead of the tip leading edge, tail level with the trailing edge
+    // (top_clean, bare rails on a Finnish C: 1.69 / 1.73 tip chords long on the two wings). Until 2026-12-23 it was
+    // 2.05 m, read off aim9_tips_deck, which is a Super Hornet (VFA-14) with a different launcher.
+    const tipLE = wingLE(5.715), rz = tipLE[2] - 0.035;
+    revolve(B, [tipLE[0] - 1.15, 5.800, rz], [1, 0, 0],
+      [[0, 0], [0.03, 0.017], [0.10, 0.035], [0.20, 0.049], [0.32, 0.058], [0.42, 0.060], [2.42, 0.060], [2.62, 0.050], [2.74, 0.034], [2.785, 0.018], [2.79, 0]],
+      { part: fold, mat: MAT.paint, seg: 20, scaleY: 0.80 });
+    box(B, [tipLE[0] + 0.12, 5.850, rz], [0.95, 0.010, 0.022], { part: fold, mat: MAT.strut });   // guide rail the hangers ride in
+    // adapter fairing between the rail and the wing tip: pointed nose 0.4 m ahead of the leading edge (top_clean,
+    // top_34_flight)
+    revolve(B, [tipLE[0] - 0.40, 5.742, rz + 0.012], [1, 0, 0],
+      [[0, 0], [0.03, 0.014], [0.12, 0.030], [0.26, 0.042], [0.44, 0.046], [1.50, 0.046], [1.80, 0.030], [1.98, 0.0]], { part: fold, mat: MAT.paint, seg: 16, scaleY: 0.8 });
     // LEX fence (small vertical plate on the LEX top, C-model fix for tail buffet)
     box(B, [7.45, 1.15, lexTopZ(7.45, 1.15) + 0.05], [0.32, 0.008, 0.07], { part: 0, mat: MAT.paint });
     const pidEnd = B.parts.length;
@@ -1411,8 +1416,8 @@ export function buildF18(opts: { aim9?: boolean; tank?: boolean; pylons?: boolea
   }
 
   // ======================= wheel-bay structure (2026-12-11): frames across the roof, a keel longeron, hydraulic
-  // runs, valve/accumulator boxes and the uplock, gloss-white like the gear (kit and Super Hornet bay photos in
-  // blender/refs/gear). Hangs from the BAYS roof; the master cuts the openings and walls the rims up to it.
+  // runs, valve/accumulator boxes and the uplock, gloss-white like the gear (from the 1/48 and 1/72 kit and
+  // Super Hornet bay photos in blender/refs/gear: generic structure, NOT checked against a C's bay). Hangs from the BAYS roof; the master cuts the openings and walls the rims up to it.
   bayStructure(B);
 
   // ======================= landing gear
@@ -1682,12 +1687,13 @@ export function buildF18(opts: { aim9?: boolean; tank?: boolean; pylons?: boolea
   // ======================= stores: wingtip AIM-9s, optional 330 gal centreline tank
   if (opts.aim9 !== false) for (const side of [1, -1]) {
     const tipLE = wingLE(5.715);
-    const o: V3 = [tipLE[0] - 1.15, 5.82 * side, tipLE[2] - 0.085];
+    // nose 0.25 m ahead of the rail's, tails about level, beside the rail (top_34_flight, a C with AIM-9Ms)
+    const o: V3 = [tipLE[0] - 1.40, 5.928 * side, tipLE[2] - 0.035];
     const fp = side > 0 ? id.foldR : id.foldL;
     const [mv0] = B.mark();
     // AIM-9M: 2.87 m, 127 mm body. Amber IR dome, guidance section with the double-delta canards, section joints,
     // warhead / fuze / motor bands (shader), the umbilical raceway on the launcher side, tail fins with rollerons,
-    // motor nozzle (deck photo aim9_tips_deck)
+    // motor nozzle (aim9_tips_deck: a Super Hornet, but the same missile)
     const R = 0.0635;
     revolve(B, o, [1, 0, 0], [[0.05, 0.048], [0.075, 0.058], [0.11, R], [2.83, R], [2.85, 0.056], [2.86, 0.045], [2.86, 0]], { part: fp, mat: MAT.missile, seg: 20 });
     revolve(B, o, [1, 0, 0], [[-0.002, 0], [0.012, 0.026], [0.03, 0.04], [0.052, 0.049]], { part: fp, mat: MAT.seeker, seg: 20 });
@@ -1696,10 +1702,10 @@ export function buildF18(opts: { aim9?: boolean; tank?: boolean; pylons?: boolea
     }
     revolve(B, add(o, [2.86, 0, 0]), [1, 0, 0], [[0, 0.045], [-0.05, 0.03], [-0.05, 0]], { part: fp, mat: MAT.dark, seg: 14 });   // nozzle
     // raceway (umbilical cover) along the top-inboard side, facing the launcher
-    const rw: V3 = [0, -0.62 * side, 0.78];
+    const rw: V3 = [0, 0, 1];
     box(B, add(add(o, mul(rw, R)), [1.5, 0, 0]), [1.1, 0.008, 0.008], { part: fp, mat: MAT.missile });
     // hangers between the missile and the rail
-    for (const d of [0.95, 1.85]) box(B, add(o, [d, -0.065 * side, 0.03]), [0.05, 0.02, 0.012], { part: fp, mat: MAT.strut });
+    for (const d of [0.95, 1.85]) box(B, add(o, [d, -0.066 * side, 0]), [0.05, 0.012, 0.012], { part: fp, mat: MAT.strut });
     // canards: double delta (steep forward strake, then a less swept main panel, clipped tip), and the
     // tail fins: swept LE, square trailing edge, rolleron wheel in the outer aft corner
     for (let k = 0; k < 4; k++) {

@@ -190,12 +190,18 @@ export function scoop(B: Builder, F: Frame, len: number, wid: number, h: number,
 }
 
 /** formation (strip) light: a thin flat panel proud of the skin */
-export function stripLight(B: Builder, F: Frame, len: number, wid: number, o: { part: number }) {
+export function stripLight(B: Builder, F0: Frame | ((d: number) => Frame), len: number, wid: number, o: { part: number }) {
   // 2026-12-12 night: was a bare tile. Real strips: a flat electroluminescent panel with rounded ends, set in a thin
   // dark bezel flush with the skin. Bezel 6 mm all round, panel 1.5 mm proud of it.
-  const bz = 0.006;
-  pod(B, F, len + 2 * bz, wid + 2 * bz, 0.0025, { part: o.part, mat: MAT.frame, nose: 0.5, flat: 0.92, sink: 0.006, nj: 24, ni: 12 });
-  pod(B, { ...F, p: at(F, 0, 0, 0.0012) }, len, wid, 0.0028, { part: o.part, mat: MAT.formation, nose: 0.5, flat: 0.92, sink: 0.004, nj: 24, ni: 12 });
+  // 2026-12-23: square ends and three segments with dark joints (fin_tops_side, side_ground); the pods it was made of
+  // came to a point once the strips got their real length.
+  const bz = 0.006, gap = 0.004, L = (len - 2 * gap) / 3;
+  // F0 as a function (metres along the strip -> frame on the skin): each segment sits on the skin at its own place
+  for (let k = 0; k < 3; k++) {
+    const d = (k - 1) * (L + gap), F = typeof F0 === "function" ? F0(d) : { ...F0, p: at(F0, d, 0, 0) };
+    obox(B, F, -L / 2 - bz, L / 2 + bz, -wid / 2 - bz, wid / 2 + bz, -0.008, 0.0022, { part: o.part, mat: MAT.frame });
+    obox(B, F, -L / 2, L / 2, -wid / 2, wid / 2, -0.004, 0.0038, { part: o.part, mat: MAT.formation });
+  }
 }
 
 /** position / anti-collision light: a clear coloured dome lens (teardrop in plan) on a thin metal bezel. Colour is
@@ -401,7 +407,7 @@ export function airframeDetails(B: Builder, c: DetailCtx) {
     rod(B, at(F, 0.01, 0, 0.05), at(F, -0.05, 0, 0.05), 0.006, { part: 0, mat: MAT.strut }, 6, 0.004);
   }
   // formation (strip) light on the nose side below the windscreen
-  stripLight(B, onSkinAngle(3.55, 72, [0, 0.35]), 0.42, 0.055, P0);
+  stripLight(B, (d) => onSkinAngle(3.55 + d, 72, [0, 0.35]), 0.42, 0.055, P0);
   // M61 gun-gas louvres on the upper nose sides just aft of the radome bulkhead (top_clean: a curved stack of
   // slots right behind the joint, then four horizontal purge slots further aft)
   {
@@ -412,11 +418,11 @@ export function airframeDetails(B: Builder, c: DetailCtx) {
   }
   // ---- centre body
   // boundary-layer bleed exhaust louvres on the upper fuselage beside the spine, ahead of the wing root
-  // (top_3q photo: the dark slots at the LEX root)
+  // (top_clean, top_34: the dark slots at the LEX root)
   vent(B, onSkin(8.15, [0.56, -0.2], [0, 1]), 0.28, 0.11, 5, P0);
   // heat-exchanger exhaust grilles under the nacelles just aft of the intakes (under_clean photo: 2 x 2 grids)
   grille(B, onSkin(9.75, [0.98, -0.3], [0.15, -1]), 0.24, 0.18, 2, 2, P0);
-  // ---- aft body (between and beside the tails; top_3q / aft_close photos)
+  // ---- aft body (between and beside the tails; aft_close, fin_tops_side, top_clean)
   // louvred engine-bay vents on the nacelle tops at the fin roots
   vent(B, onSkin(12.05, [0.70, -0.2], [0, 1]), 0.32, 0.09, 6, P0);
   // flush scoops on the nacelle tops and sides (engine-bay cooling air)
@@ -425,7 +431,8 @@ export function airframeDetails(B: Builder, c: DetailCtx) {
   // vertical vent slots on the upper outboard nacelle sides ahead of the nozzles
   vent(B, onSkin(15.15, [0.475, 0.195], [Math.sin(55 * D), Math.cos(55 * D)]), 0.055, 0.17, 1, P0);
   // aft formation light on the nacelle side under the stab
-  stripLight(B, onSkin(14.3, [0.55, 0.1], [1, 0.3]), 0.42, 0.055, P0);
+  // (fin_tops_side: s 12.5-13.5, half a metre below the fin root; was 0.42 m long at s 14.3)
+  stripLight(B, (d) => onSkin(13.0 + d, [0.55, 0.24], [1, 0.05]), 0.95, 0.060, P0);
   // fuel drain masts and the round vent under the aft nacelles (under_clean photo)
   blade(B, onSkin(13.7, [0.62, 0], [0.1, -1]), 0.075, 0.065, 0.03, 0.05, 0.008, paint);
   pod(B, onSkin(12.45, [0.72, 0], [0.35, -1]), 0.09, 0.06, 0.012, { part: 0, mat: MAT.dark, nose: 0.5 });
@@ -453,14 +460,17 @@ export function airframeDetails(B: Builder, c: DetailCtx) {
   // ---- vertical tail: formation light on the outer face, tail position light, dischargers
   {
     const F = c.fin;
-    const p = pfPt(F, 0.74, 0.34, 1);
-    const spanDir = norm(sub(F.le(1), F.le(0)));
-    stripLight(B, frame(p, F.tdir, spanDir), 0.42, 0.05, P0);
+    // strip from 0.27 to 0.61 of the span at 0.54 chord (fin_tops_side .27-.61 at .52; side_ground .27-.62 at .56;
+    // side_clean agrees). Was a 0.42 m strip at 0.74 span, 0.34 chord.
+    const a0 = pfPt(F, 0.27, 0.54, 1), a1 = pfPt(F, 0.61, 0.54, 1), spanDir = norm(sub(a1, a0));
+    const Ls = Math.hypot(...sub(a1, a0));
+    stripLight(B, (d) => frame(pfPt(F, 0.44 + 0.34 * d / Ls, 0.54, 1), F.tdir, spanDir), Ls, 0.055, P0);
     discharger(B, pfPt(F, 0.97, 1, 0), [1, 0, 0.05], P0);
     discharger(B, pfPt(F, 0.5, 1, 0), [1, 0, 0], { part: c.id.rudR });
     // red anti-collision strobe on the outboard face near the top, forward (DCS/NATOPS-derived layout: strobes on the
     // outboard vertical tails); the white tail position light is on the right fin only (centreline section below)
-    const ps = pfPt(F, 0.93, 0.2, 1);
+    // (fin_tops_side, side_ground: 0.765 of the span, 0.40 chord, level with the third antenna fairing)
+    const ps = pfPt(F, 0.765, 0.40, 1);
     lens(B, frame(ps, F.tdir, [1, 0, 0]), 0.09, 0.05, 0.02, P0);
     // ECM / RWR antenna fairings on the upper trailing-edge corner (fin_tops_side close-up, side_clean). 2026-12-11
     // rework (user: "too harsh, jutting out too far"): bullet-shaped bodies, widest near the aft end, a long taper
@@ -487,8 +497,8 @@ export function airframeDetails(B: Builder, c: DetailCtx) {
       const te = pfPt(F, 0.91, 1, 0);
       revolve(B, add(te, [-0.13, 0, 0]), [1, 0, 0], [[0, 0], [0.05, 0.02], [0.12, 0.03], [0.21, 0.032], [0.24, 0.024], [0.25, 0]], { part: 0, mat: MAT.paint, seg: 16 });
     }
-    // rudder actuator fairing low on the outboard face, ahead of the hinge line (rear_34: the box at the fin root)
-    pod(B, frame(pfPt(F, 0.07, 0.6, 1), F.tdir, F.cdir), 0.36, 0.07, 0.035, { part: 0, mat: MAT.paint, nose: 0.35, sink: 0.01 });
+    // (no box at the rudder root: that actuator fairing is the Super Hornet's, rear_34. fin_tops_side, a legacy
+    // jet, shows a flush root with a few small round doors.)
   }
   // ---- exterior lights on the wing tips and LEX (2026-12-12 night). Layout from the DCS F/A-18C manual (NATOPS-
   // derived): position lights three a side (LEX side, wing tip upper and lower), formation lights on each wing tip

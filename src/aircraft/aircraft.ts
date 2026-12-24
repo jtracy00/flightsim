@@ -267,7 +267,7 @@ export class Aircraft implements Drawable {
   /** where the outside lights shine from (details.ts lenses; the nose leg's landing light): body frame, part, kind */
   private static LAMPS: [string, number, number, number, "red" | "green" | "white" | "strobe" | "landing"][] = [
     ["airframe", 3.9, -1.15, -0.36, "red"], ["airframe", 3.9, 1.15, -0.36, "green"], ["foldL", -0.86, -5.7, -0.01, "red"], ["foldR", -0.86, 5.7, -0.01, "green"],
-    ["airframe", -5.0, 1.78, -2.66, "white"], ["airframe", -3.8, -1.80, -2.50, "strobe"], ["airframe", -3.8, 1.80, -2.50, "strobe"], ["noseLeg", 4.82, 0, 0.88, "landing"]];
+    ["airframe", -5.0, 1.78, -2.66, "white"], ["airframe", -3.85, -1.68, -2.12, "strobe"], ["airframe", -3.85, 1.68, -2.12, "strobe"], ["noseLeg", 4.82, 0, 0.88, "landing"]];
   /** this frame's lights, world positions, and the way the nose points */
   lamps: { p: [number, number, number]; kind: string }[] = [];
   nose: [number, number, number] = [1, 0, 0];

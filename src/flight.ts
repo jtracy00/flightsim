@@ -17,6 +17,7 @@ import { Hud } from "./hud";
 import { JetAudio } from "./audio";
 import { TURB_NAMES, type TurbLevel } from "./sim/weather";
 import { Cockpit } from "./cockpit/cockpit";
+import { EYE } from "./cockpit/geometry";
 import type { Renderer } from "./renderer";
 
 // KNHK runway 02/20 (from the hero AOI runway fit), world frame metres from the KNHK reference point
@@ -195,7 +196,7 @@ export async function setupFlight(renderer: Renderer, cam: Camera, canvas: HTMLC
     const p = jet.enu();
     const fB = bodyToENU([1, 0, 0]), uB = bodyToENU([0, 0, -1]), rB = bodyToENU([0, 1, 0]);
     if (camMode === "cockpit") {
-      const eye = modelToBody(4.98 + headPos[0], headPos[1], 1.27 + headPos[2]);   // headPos: look-dev offset (model s, y, z)
+      const eye = modelToBody(EYE[0] + headPos[0], EYE[1] + headPos[1], EYE[2] + headPos[2]);   // headPos: look-dev offset (model s, y, z)
       const e = bodyToENU(eye);
       cam.pos = [p[0] + e[0], p[1] + e[1], p[2] + e[2]];
       // head look: yaw about the body up axis, then pitch
