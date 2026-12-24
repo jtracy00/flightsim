@@ -129,6 +129,15 @@ fn scatter(o: vec3f, d: vec3f, sun: vec3f, tLimit: f32, n: i32) -> vec4f {
     T *= sT;
   }
   scatT = T;
+  // after sunset (measured against dusk photos, reference/sky): the band over the sun goes orange, not rose, for dust high up
+  // that this air leaves out; the sky across from it is a greener blue
+  let tw = smoothstep(-0.02, -0.07, sun.z) * smoothstep(-0.18, -0.12, sun.z);
+  if (tw > 0.0) {
+    let ca = (c - d.z * sun.z) / max(sqrt(max(1.0 - d.z * d.z, 0.0) * (1.0 - sun.z * sun.z)), 0.02);
+    let side = 0.5 + 0.5 * clamp(ca, -1.0, 1.0);
+    let band = side * side * exp(-3.2 * max(d.z, 0.0));
+    L *= mix(vec3f(1.0), mix(vec3f(0.95, 1.35, 1.10), mix(vec3f(1.35, 1.30, 1.20), vec3f(2.3, 1.65, 0.70), exp(-5.0 * max(d.z, 0.0))), band), tw);
+  }
   L *= F.wx[5].rgb;
   return vec4f(L, dot(T, vec3f(1.0 / 3.0)));
 }

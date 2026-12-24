@@ -2620,3 +2620,21 @@ Old and new, same Mac, one after the other (busy ms a frame; GPU memory 1.51 to 
 Colour against the old match: 1500 m within 1 %, straight down at 400 m 6 % darker.
 **Still wrong**: desert plants keep their old sprays; needles don't show singly beyond 15 m; pine crowns are rounder than a loblolly's flat tiers;
 trunks are smooth tubes with a bark picture.
+
+### 19.5 Clouds
+Against `reference/sky/photos`, worst first (all in `clouds.wgsl` and `atmosphere.wgsl`; no new textures, so no Blender volumes were needed):
+- **Flat, dark storm undersides.** More relief at two smaller sizes, light through the thin places twice as strong, grey instead of blue, and
+  half of the haze in front of a near storm is in its shade. `storm_belly` brightness (5th, 50th, 95th percentile) was 32, 49, 104.
+- **Four storm shapes in a square.** A slow field over 200 km makes each round of them up to 30 % lower. Slimming them the same way tore the
+  flanking towers loose from their storm and was dropped. The four shapes themselves are still four.
+- **Towers cut off square.** Found by looking down from 9 km: the bell under a storm went on up through its top. It now ends 4.5 km up.
+- **Dusk.** After sunset the band over the sun is orange and brighter, and the sky across from it a greener blue; clouds in the last light are
+  grey-violet, not maroon. This is a correction fitted to the photos, not computed scattering.
+- **Edges.** The crisp heads start in 15 m instead of 24, drying ones in 120 instead of 220. The rest of the softness is the half resolution.
+- **Rain at a storm's edge.** Far, long steps take the mean of the shadows: no hard line, less grain.
+
+Cost, busy ms, frozen old build against new: anvil 18.2 to 18.1, storm underside 11.4 to 11.9, shelf 11.2 to 11.6, golden cumulus 21.1 to 20.0,
+clear dusk 12.5 to 11.6. The cloud pass alone is 0.1 to 0.4 ms dearer in storms.
+
+Still wrong: the shelf stays brighter and bluer than its photo; seen side on it is a band, not a wedge; cumulus bases far off run together in
+stripes; storm shapes repeat, only their height differs.

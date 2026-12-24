@@ -1,0 +1,3 @@
+{"note":"Phase 19 D: the storms of several rounds of the pattern at once, from high up and far off","shots":{
+"storms_wide":{"at":[0,-20000,9000],"look":[40000,60000,4000],"fov":65,"weather":"storm","sun":{"az":220,"el":35}},
+"storms_down":{"at":[0,0,60000],"look":[20000,70000,0],"fov":75,"weather":"storm","sun":{"az":220,"el":45}}}}
