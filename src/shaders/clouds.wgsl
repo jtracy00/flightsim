@@ -467,10 +467,10 @@ fn trace(id: vec2u, carried: bool) {
   let ph = vec4f(mix(hg(c, 0.80), hg(c, -0.18), 0.42), mix(hg(c, 0.45), hg(c, -0.10), 0.42), hg(c, 0.12), 1.0 / (4.0 * PI));
   var A = Acc(vec3f(0.0), 1.0, 0.0, 0.0);
   // cloud lights cloud: what fills the hollows has been white on its way
-  let amb0 = mix(atmo.clear.rgb, vec3f(dot(atmo.clear.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.45 * saturate(F.sunDir.z * 5.0)); let gam = atmo.groundAmbient.rgb;
+  let amb0 = mix(atmo.clear.rgb, vec3f(dot(atmo.clear.rgb, vec3f(0.2126, 0.7152, 0.0722))), max(0.45 * saturate(F.sunDir.z * 5.0), 0.60 * F.wx[0].w * smoothstep(0.35, 0.1, F.sunDir.z))); let gam = atmo.groundAmbient.rgb;
   // the glow of the horizon under the sun reaches the undersides
   let low = normalize(vec3f(S.xy + vec2f(1e-4, 0.0), 0.12 * length(S.xy) + 0.01));
-  let glow = skyAt(low) * smoothstep(0.30, 0.02, S.z);
+  let glow = skyAt(low) * smoothstep(0.30, 0.02, S.z) * (1.0 - 0.95 * F.wx[0].w * smoothstep(0.8, 1.2, F.wx[0].z));    // none gets under a closed deck
   if (t1 > t0) {
     let D = cTop() - cBase();
     let s0 = clamp(D / 40.0, 26.0, 160.0);
@@ -513,6 +513,8 @@ fn trace(id: vec2u, carried: bool) {
       let up = 0.89 * SD - (zz - cBase());
       if (F.wx[1].x > 0.5 && up > 0.0) { tau += stormVol(p.xy + S.xy * (up / sz) - drift(), 0.89 * SD).w * 0.4 / max(S.z, 0.25) * smoothstep(0.0, 3000.0, up); }
       tau *= EXT * F.wx[1].w;
+      // a closed deck reaches on past the samples: a low sun has all of it to get through
+      tau = max(tau, 0.5 * Z * EXT * F.wx[1].w / max(S.z, 0.03) * F.wx[0].w * smoothstep(0.8, 1.2, F.wx[0].z) * smoothstep(0.35, 0.15, S.z));
       }
       let h = saturate((zz - B) / D);
       let sun = 1.28 * (ph.x * exp(-tau) + 0.62 * ph.y * exp(-tau * 0.42) + 0.50 * ph.z * exp(-tau * 0.16));
@@ -580,7 +582,9 @@ fn trace(id: vec2u, carried: bool) {
       let p = F.camPos.xy + dir.xy * t;
       var shd = 1.0; var mr = 0.0;
       if (F.wx[0].z > 0.01) {
-        let q = p - drift() + S.xy * ((B - zz) / max(S.z, 0.1));
+        // (each drop scatters the beam a little: a shadow's edge blurs over kilometres of rain, it never draws a line)
+        let bl = (120.0 + 0.30 * (B - zz)) * step(0.01, rn + sn) * sqrt(fract(dn * 7.31 + f32(k) * 0.618)); let an = 6.2832 * fract(dn * 3.17 + f32(k) * 0.382);
+        let q = p - drift() + S.xy * ((B - zz) / max(S.z, 0.1)) + vec2f(cos(an), sin(an)) * bl;
         shd = mix(textureSampleLevel(shadeT, rep, q / PER, 0.0).r, 1.0, smoothstep(B - 80.0, B + 60.0, zz));
         shd = mix(sm, shd, smoothstep(0.02, 0.10, S.z));
         // drops lag downwind of the cloud they left
@@ -595,9 +599,9 @@ fn trace(id: vec2u, carried: bool) {
       var sg = 0.0;
       if (mr > 0.0) {
         let str = n3(vec3f((p - drift()) / 2400.0, 0.4)).b;
-        sg = mr * mix(0.55, 1.45, str) * mix(0.0013, 0.0008, F.wx[1].x) * smoothstep(B + 60.0, B - 150.0, zz);
+        sg = mr * mix(0.55, 1.45, str) * mix(0.0013, 0.0011, F.wx[1].x) * smoothstep(B + 60.0, B - 150.0, zz);
       }
-      sg += sn * 0.0010 * mix(0.7, 1.3, n3(vec3f((p - drift() * 0.5) / 1800.0, zz / 1800.0)).g);
+      sg += sn * 0.0021 * mix(0.7, 1.3, n3(vec3f((p - drift() * 0.5) / 1800.0, zz / 1800.0)).g);
       var fgd = 0.0;
       if (fg > 0.0) {
         let e = exp(-max(zz - terr(p), 0.0) / F.wx[4].z);

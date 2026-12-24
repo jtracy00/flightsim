@@ -205,7 +205,7 @@ fn ambient() {
   // under cloud the blue above is hidden and the deck glows with what sun soaks through it, near grey
   let deck = saturate((F.wx[0].z - 0.2) / 0.9) * (1.0 - smoothstep(mix(F.wx[0].x, F.wx[0].y, 0.5), F.wx[0].y, F.camPos.z - F.cascadeTexel.w));
   let k = saturate((1.0 - F.wx[3].w) * 1.15) * deck;
-  let soak = (sunG + 0.9 * E) * mix(0.62, 0.30, smoothstep(0.5, 0.05, F.wx[3].w)) * vec3f(0.90, 1.0, 1.10);
+  let soak = (sunG + 0.9 * mix(E, vec3f(dot(E, vec3f(0.2126, 0.7152, 0.0722))), 0.6 * smoothstep(0.35, 0.1, F.sunDir.z))) * mix(0.62, 0.30, smoothstep(0.5, 0.05, F.wx[3].w)) * vec3f(0.90, 1.0, 1.10);
   let fl = vec3f(0.72, 0.80, 1.0) * F.wx[3].x * 0.35 * exp(-distance(F.camPos.xy, F.wx[3].yz) / 7000.0);
   let sky = mix(E, soak, k);
   let du = vec3f(0.0125, 0.0165, 0.0215) * F.lamp[5].w;      // (a camera set for the dusk still sees the ground)

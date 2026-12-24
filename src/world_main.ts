@@ -444,6 +444,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     season.state = { on: true, doy: dayOf(q.date), snow: q.snow ?? 0 };
     if (q.time_h != null) settings.sunDir = season.sun(q.time_h);
   };
+  /** the sky and time of year a set starts each shot from, so one shot's own don't stay for the next */
+  let shotBase = { weather: settings.weather, season: season.state };
   const fixConditions = () => {
     const keepS = season.state;
     const keep = { sunDir: settings.sunDir, exposure: settings.exposure, size: settings.size, hfov, time: renderer.frozenTime, weather: settings.weather };
@@ -452,6 +454,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
     if (shots.size) settings.size = shots.size;
     renderer.frozenTime = shots.time ?? 0;
+    shotBase = { weather: settings.weather, season: season.state };
     return () => { settings.sunDir = keep.sunDir; settings.exposure = keep.exposure; settings.size = keep.size; settings.weather = keep.weather; hfov = keep.hfov; renderer.frozenTime = keep.time; season.state = keepS; };
   };
   /** Put the camera on a shot (z above the finest resident ground) and wait until everything has streamed in. */
@@ -461,8 +464,8 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     hfov = q.fov ?? 75;
     if (q.sun) settings.sunDir = sunDirOf(q.sun);
     else if (shots.sun) settings.sunDir = sunDirOf(shots.sun);
-    seasonShot(shots); seasonShot(q);
-    if (shots.weather || q.weather) settings.weather = weatherOf(q.weather ?? shots.weather, shots.clouds);
+    season.state = shotBase.season; seasonShot(shots); seasonShot(q);
+    settings.weather = q.weather || shots.weather ? weatherOf(q.weather ?? shots.weather, shots.clouds) : shotBase.weather;
     if (shots.exposure) settings.exposure = q.exposure ?? (q.at[2] <= shots.exposure.split_m ? shots.exposure.ground : shots.exposure.air);
     else if (q.exposure != null) settings.exposure = q.exposure;
     // ground height comes from the finest resident tile: re-place until it stops changing (finer tiles arrive)
@@ -701,7 +704,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     const own = shots.set === "night" || shots.set === "season";      // sets saved under their own name
     const list = names ?? (shots.set === "night" ? SNAP_NIGHT[name] : own ? Object.keys(shots.shots).filter((k) => !k.startsWith("sat_")) : undefined) ?? SNAP_DEFAULT[name]?.terrain ?? ["region_5000m", "region_1500m", "forest_150m"];
     const sky = settings.weather, restore = fixConditions();
-    settings.weather = sky;                          // the gallery shows the sky as flown
+    settings.weather = shotBase.weather = sky;       // the gallery shows the sky as flown
     try {
       for (const n of list) {
         const { base, sunset, file } = split(n);
@@ -931,6 +934,10 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       if (f >= 1) weatherTo = undefined;
     }
     settings.cloudGround = Math.max(0, Math.round(world.heightAt(0, 0) / 50) * 50);
+    if ((settings.weather?.rain ?? 0) > 0 && cam.pos[2] - gz < 12) {
+      const [x, y] = cam.pos;
+      settings.groundSlope = [(groundAt(x + 4, y) - groundAt(x - 4, y)) / 8, (groundAt(x, y + 4) - groundAt(x, y - 4)) / 8];
+    }
     renderer.render(cam, settings, gz, dt);
     drawn++;
     cpuMs.push(performance.now() - c0);

@@ -883,8 +883,10 @@ fn fs(i: VOut) -> FOut {
   rough = mix(rough, 0.38, rainW * paved);
   var pool = 0.0;
   if (rainW > 0.0) {
-    let lowN = vn(i.world.xy * 0.045) * 0.55 + vn(i.world.xy * 0.21 + 9.0) * 0.45;
-    pool = smoothstep(0.64 - 0.08 * paved, 0.72 - 0.05 * paved, lowN) * rainW * smoothstep(0.985, 0.998, ng.z) * mix(0.45 * (1.0 - saturate(mw.a * i.hasMat)), 1.0, paved);
+    // water stands where paving has sunk: a metre to a few across, with a clean edge, more of them in some places than others
+    let q = i.world.xy + 1.3 * vec2f(vn(i.world.xy * 0.7), vn(i.world.xy * 0.7 + 31.0));
+    let hol = vn(q * 0.24) * 0.62 + vn(q * 0.83 + 9.0) * 0.38 + (vn(i.world.xy * 0.03) - 0.5) * 0.42;
+    pool = smoothstep(0.66 - 0.04 * paved, 0.70 - 0.04 * paved, hol) * rainW * smoothstep(0.985, 0.998, ng.z) * mix(0.6 * smoothstep(0.60, 0.72, vn(i.world.xy * 0.021 + 5.0)) * (1.0 - saturate(mw.a * i.hasMat)), 1.0, paved);
   }
   // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly
   // in their shade, which texels of metres smear to grey (Boulder and pax from 1500 m: 6 points too few dark pixels
@@ -897,21 +899,6 @@ fn fs(i: VOut) -> FOut {
   // every forest beyond 4 km stood at a fifth of its sunlight, a navy block beside the surroundings)
   let sh = shadowAt(i.world, n) * mix(1.0, FLOOR_VIS, smoothstep(0.3, 2.0, ftx) * saturate(mw.a * i.hasMat) * (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))));
   var land = shade(alb, n, V, i.world, rough, 0.03, sh);
-  var film = vec4f(0.0);
-  if (rainW > 0.0) {
-    var wn = mix(n, vec3f(0.0, 0.0, 1.0), 0.6 + 0.4 * pool);
-    let fine = saturate((0.05 - pfw) / 0.04) * F.wx[2].x;
-    if (fine > 0.0) {
-      // rings where drops strike
-      let q = i.world.xy * 3.3; let c0 = floor(q); let h = h21(c0 + floor(F.time * 1.7 + h21(c0) * 9.0)); let r = fract(q) - 0.3 - 0.4 * vec2f(h, h21(c0 + h));
-      let ph = fract(F.time * 1.7 + h21(c0) * 9.0); let d = length(r);
-      wn = normalize(wn + vec3f(r / max(d, 0.01), 0.0) * sin((d - ph * 0.45) * 60.0) * exp(-pow((d - ph * 0.45) * 14.0, 2.0)) * (1.0 - ph) * 0.16 * fine);
-    }
-    let R = reflect(-V, normalize(wn));
-    let fr = 0.02 + 0.98 * pow(1.0 - saturate(dot(wn, V)), 5.0);
-    film = vec4f(skyRadiance(normalize(vec3f(R.xy, max(R.z, 0.02)))), fr * max(pool, 0.38 * rainW * paved));
-  }
-
   // shadowed ground also sees sunlit surroundings (facades across a street, crowns around a clearing), which
   // bounce warm-neutral light into it; without this a shaded street is lit by blue sky alone and reads blue next
   // to the street photos (WORKPLAN 5B.4)
@@ -925,7 +912,7 @@ fn fs(i: VOut) -> FOut {
   // (only where the map resolves crowns: past that FLOOR_VIS stands for the floor's whole shade, fill included)
   land += alb * (1.0 - sh) * sunFill(i.world.z) * max(F.sunDir.z, 0.0) / PI * FLOOR_FILL * saturate(mw.a * i.hasMat)
         * (1.0 - smoothstep(0.3, 2.0, ftx)) * vec3f(0.95, 1.0, 0.7);
-  land = mix(land * (1.0 - 0.25 * pool), film.rgb, film.a);
+  land *= 1.0 - 0.25 * pool;
   // far canopy (WORKPLAN 4.8): past the tree instances the photo is the forest, but it was taken from straight
   // above with its own sun. A canopy seen at an angle brightens with the sun behind the viewer (sunlit crown
   // sides, shadows hidden) and darkens looking toward it; fitted per channel to the tree instances over one
@@ -985,7 +972,8 @@ fn fs(i: VOut) -> FOut {
     col = mix(land, wc, wmask);
   }
   var o: FOut;
-  o.c = vec4f(col, 1.0);
+  // how wet the ground stands: the composite mirrors the scene in it
+  o.c = vec4f(col, 1.0 + max(pool, 0.62 * rainW * paved) * (1.0 - wmask) * (1.0 - snow));
   if (P.dbg.x > 0.5) { o.c = vec4f(c.rgb * 0.08, 1.0); }
   if (P.dbg.x > 1.5) { o.c = vec4f(vec3f(c.a) * 0.08, 1.0); }
   if (P.dbg.x > 2.5) { o.c = vec4f((mw.r * vec3f(0.3, 0.3, 0.33) + mw.g * vec3f(0.9, 0.9, 0.85) + mw.b * vec3f(0.5, 0.8, 0.3) + mw.a * vec3f(0.05, 0.3, 0.08)) * 0.08 * i.hasMat, 1.0); }

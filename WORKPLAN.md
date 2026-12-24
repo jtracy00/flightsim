@@ -2534,3 +2534,29 @@ the committed picture; region_1500m the same from the old and the new code).
 - **What is left**: most of winter's extra time is the ground seen through the trees (without any trees the pax woods still take 44 ms against 38 in leaf);
   the ground shader is about half the frame in a suburb, spread over many small terms. Tried and dropped: only the two strongest
   materials a pixel (slower in woods), one view a small tree (cost summer 1 ms), shader versions without rain and night (under 1 ms).
+
+## Phase 19: Better models and weather (built 2026-12-23/24)
+Real photos drive each item; no view may end slower than it began. The starting code was kept frozen beside the new one, so both could be
+timed in the same hour on the same warm Mac.
+
+### 19.0 Baseline
+- Shot sets `shots/pax/p19.json`, `shots/nyc/p19.json`; numbers in `baselines/2026-12-23_p19/`. Harness fixed: a shot's season and weather no longer
+  leak into the next one.
+- **60 frames a second is not where this Mac starts from.** At 1280x800 the region views take 10 to 27 ms of GPU work; woods, open water and
+  bare trees were at 30. In flight (new jet and cockpit) the starting point is 31 to 37 frames a second in fair weather, 30 to 40 in rain or storm.
+- **Ranked by how fake times how often seen**: rain on the ground (grey blobs, scratches for streaks, nothing mirrored); wedge-shaped cars; empty
+  airfield; metre-wide leaves on near trees; clouds (already the best of the five). So the airfield models moved ahead of trees.
+
+### 19.1 Rain and snow
+- **What the photos say** (reference/weather, with ledger): rain is a dark road mirroring what stands on it. The streaks hardly show.
+- **Wet ground mirrors the scene**: the ground writes how wet it is into the picture's alpha and the last pass walks the mirrored ray over the
+  screen (composite.wgsl `wetGround`): sharp in puddles, smeared on wet paving, rings where drops strike. Puddles are metres wide with a clean edge, rare on grass.
+- **Drops by measurement**: Marshall-Palmer sizes, Atlas fall speeds, a 1/60 s exposure; thin and faint. Splashes near the eye. Flakes
+  2.6 to 8 mm half width, soft-edged, twice as many. Snow now hides the distance about as far as the photos.
+- **Light**: the hard shadow line across sunlit rain is gone (each drop scatters the beam, so the edge blurs with depth). A closed deck at dusk
+  is slate grey, not pink: no sunset gets under it.
+- **Cost**: paid for by drawing one shadow map a frame instead of up to three under a closed deck and at night, where no shadow shows. Old / new:
+  wet road by day 17.6 / 17.5 ms, by night 20.2 / 20.1.
+- **Correction to the notes**: puddle rings and drops on the canopy already existed (Phase 16); the rings were too faint to see.
+- **Still wrong**: a mirror only shows what is on the screen, so tall things cut off by the top edge vanish from the puddle; roofs do not
+  look wet; the storm's rain shaft still darkens the land under it to one blue tone.

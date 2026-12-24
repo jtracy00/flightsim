@@ -1,0 +1,2 @@
+{"note":"old code, fly=approach, 1280x800, 12 s each: [p50 ms, p95 ms, mean ms, frames, gpu sum ms]",
+"fair_chase":[32.9,50,28.1,427,45.5],"fair_cockpit":[32.5,50,27.2,442,38.1],"rain_chase":[33.3,50.9,31,388,47.2],"rain_cockpit":[16.9,49.9,24.7,486,36.4],"storm_chase":[33.3,66.6,33.6,358,50.3],"storm_cockpit":[32.6,50,27.3,439,39.7]}

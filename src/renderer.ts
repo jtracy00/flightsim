@@ -58,6 +58,8 @@ export interface Settings {
   moonDir?: V3;
   /** ground elevation the cloud layer stands over, m (cumulus forms ~1300 m over the ground, a mile up in Denver too) */
   cloudGround?: number;
+  /** how the ground under the camera slopes, east and north (splashes) */
+  groundSlope?: [number, number];
   /** fixed drawing-buffer size in pixels (repeatable captures); default: the canvas's CSS size x renderScale */
   size?: [number, number];
 }
@@ -207,6 +209,7 @@ export class Renderer {
         { binding: 9, resource: { buffer: this.meterBuf } },
         { binding: 10, resource: this.clouds.colour[k].createView() },
         { binding: 11, resource: this.clouds.dist[k].createView() },
+        { binding: 12, resource: { buffer: this.atmo.atmoBuf } },
       ],
     }));
     this.meterGroup = [0, 1].map((k) => d.createBindGroup({
@@ -370,7 +373,7 @@ export class Renderer {
       }
     }
     this.lastSplits = splits;
-    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > 300);
+    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > 300 || set.sunDir[2] < 0 || (!!wt && wt.sheet > 0.9 && wt.cover > 1.1));   // (nor does a shadow show under a closed deck)
 
     const fl = this.flash = lightning(wt, this.time, cam.pos);
     if (this.lastCam && dt > 1e-4) {
@@ -379,7 +382,7 @@ export class Renderer {
       for (let i = 0; i < 3; i++) this.camVel[i] = jump ? 0 : this.camVel[i] + (v[i] - this.camVel[i]) * 0.5;
     }
     this.lastCam = [...cam.pos] as V3;
-    this.precip.update(wt, fl, cam.pos, this.camVel, groundZ, s.cloudGround ?? 0, dt, this.time, this.frozenTime != null);
+    this.precip.update(wt, fl, cam.pos, this.camVel, groundZ, s.groundSlope ?? [0, 0], s.cloudGround ?? 0, dt, this.time, this.frozenTime != null);
     // lamps come on around sunset
     const lamps = this.night?.visible ? Math.min(1, Math.max(0, (0.01 - lt.sun[2]) / 0.05)) : 0;
     if (this.night) this.night.level = lamps;

@@ -204,13 +204,89 @@ var<workgroup> mW: array<f32, 256>;
   }
 }
 
+// ---- wet ground (Phase 19): world.wgsl leaves how wet a pixel is in the scene's alpha (1 + film, 2 = standing water); here
+// it mirrors what stands on the screen behind it. Rain photographs as this, not as streaks: a dark road with the trees, poles
+// and sky smeared down it (reference/weather/photos).
+struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };
+@group(0) @binding(12) var<storage, read> atmo: Atmo;
+fn hh(q: vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
+fn vv(q: vec2f) -> f32 {
+  let i = floor(q); var f = fract(q); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hh(i), hh(i + vec2f(1.0, 0.0)), f.x), mix(hh(i + vec2f(0.0, 1.0)), hh(i + vec2f(1.0, 1.0)), f.x), f.y);
+}
+fn mirrorSky(R: vec3f) -> vec3f {
+  let d = normalize(vec3f(R.xy, max(R.z, 0.02)));
+  let L = textureSampleLevel(skyLUT, smp, skyViewUV(RG + max(F.camPos.z, 0.0) / 1000.0, d.z, lightViewCos(d, F.sunDir)), 0.0).rgb;
+  return mix(L, atmo.skyAmbient.rgb * (0.75 + 0.5 * d.z), atmo.skyAmbient.w);
+}
+fn toPx(ndc: vec2f) -> vec2i { return vec2i(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.viewport); }
+fn wetGround(c: vec3f, film: f32, rel: vec3f, frag: vec2f) -> vec3f {
+  let dist = length(rel); let V = -rel / dist; let w = rel.xy + F.camPos.xy;
+  let px = dist * 2.0 * F.tanHalfFovY / F.viewport.y; let foot = px / max(V.z, 0.04);
+  let pool = smoothstep(0.80, 0.97, film);
+  // the stones of the paving break a thin film up; standing water lies flat until a drop strikes it
+  var g = vec2f(0.0);
+  let k1 = saturate(1.0 - foot / 0.016) * (1.0 - pool); let k2 = saturate(1.0 - foot / 0.30) * (1.0 - 0.9 * pool);
+  if (k1 > 0.0) { let q = w * 42.0; let a = vv(q); g += (vec2f(vv(q + vec2f(0.35, 0.0)), vv(q + vec2f(0.0, 0.35))) - a) * 0.22 * k1; }
+  if (k2 > 0.0) { let q = w * 5.0; let a = vv(q); g += (vec2f(vv(q + vec2f(0.3, 0.0)), vv(q + vec2f(0.0, 0.3))) - a) * 0.055 * k2; }
+  let hit = saturate((0.06 - foot) / 0.04) * F.wx[2].x * mix(0.35, 1.0, pool);
+  if (hit > 0.0) {
+    for (var n = 0; n < 2; n++) {       // two sets of drops, each cell struck again and again at its own time
+      let q = w * select(4.1, 6.7, n == 1) + f32(n) * 37.0; let c0 = floor(q); let s = hh(c0 + 3.0) * 9.0; let t = F.time * 1.6 + s; let e = floor(t); let ph = t - e;
+      let r = fract(q) - 0.28 - 0.44 * vec2f(hh(c0 + e), hh(c0 + e + 17.0)); let d = length(r); let x = (d - ph * 0.42) * 15.0;
+      g += r / max(d, 0.02) * sin(x * 3.6) * exp(-x * x) * (1.0 - ph) * (1.0 - ph) * 0.30 * hit;
+    }
+  }
+  let N = normalize(vec3f(-g, 1.0));
+  let fr = (0.02 + 0.98 * pow(1.0 - saturate(dot(N, V)), 5.0)) * film;
+  if (fr < 0.012) { return c; }
+  var R = reflect(-V, N); R.z = max(R.z, 0.008); R = normalize(R);
+  let sky = mirrorSky(R);
+  if (dist > 1500.0) { return c * (1.0 - fr) + sky * fr; }
+  // walk the mirrored ray over the screen
+  let a = F.viewProj * vec4f(rel, 1.0); let bd = F.viewProj * vec4f(R, 0.0);
+  var L = 600.0; if (bd.w < 0.0) { L = min(L, (a.w - 0.2) / -bd.w); }
+  let b = a + bd * L; let s0 = a.xyz / a.w; let s1 = b.xyz / max(b.w, 0.05); let ds = s1 - s0;
+  let lim = min(min(select((sign(ds.x) - s0.x) / ds.x, 9.0, abs(ds.x) < 1e-5), select((sign(ds.y) - s0.y) / ds.y, 9.0, abs(ds.y) < 1e-5)), 1.0);
+  let jit = fract(52.9829189 * fract(dot(frag, vec2f(0.06711056, 0.00583715))));
+  const N1 = 10;
+  var pr = s0; var found = false; var tp = 0.0;
+  for (var i = 0; i < N1; i++) {
+    let u = (f32(i) + 0.35 + 0.65 * jit) / f32(N1); let t = u * lim;
+    let p = s0 + ds * t; let zs = textureLoad(depthTex, toPx(p.xy), 0);
+    if (zs > p.z * 1.01 && zs < p.z * 1.6 + 2e-5) {
+      var lo = tp; var hi = t;
+      for (var m = 0; m < 3; m++) { let mid = 0.5 * (lo + hi); let q = s0 + ds * mid; if (textureLoad(depthTex, toPx(q.xy), 0) > q.z) { hi = mid; } else { lo = mid; } }
+      pr = s0 + ds * hi; found = true; break;
+    }
+    tp = t;
+  }
+  if (!found) { pr = s1; }
+  // slopes too fine to see smear the picture down the road
+  let rough = mix(0.050, 0.006, pool) + 0.02 * F.wx[2].x * pool;
+  let span = 2.0 * rough / F.tanHalfFovY * (0.3 + 0.7 * saturate(foot / 0.3));
+  var sum = vec3f(0.0); let zh = pr.z;
+  for (var k = 0; k < 4; k++) {
+    let q = pr.xy + vec2f(0.0, (f32(k) - 1.5 + (jit - 0.5) * 0.6) * 0.65 * span);
+    if (abs(q.x) >= 1.0 || abs(q.y) >= 1.0) { sum += sky; continue; }
+    let i = toPx(q); let zs = textureLoad(depthTex, i, 0);
+    var v = sky;
+    if (zs > 0.0) { if (zs < zh * 1.6 || !found) { if (found || zs < s0.z * 0.8) { v = textureLoad(hdr, i, 0).rgb; } } else { v = textureLoad(hdr, toPx(pr.xy), 0).rgb; } }
+    let em = textureLoad(emisTex, i, 0); v += em.rgb * (1.0 - em.a);
+    sum += v;
+  }
+  let edge = smoothstep(1.0, 0.85, abs(pr.x)) * smoothstep(1.0, 0.9, pr.y);
+  return c * (1.0 - fr) + mix(sky, sum / 4.0, edge) * fr;
+}
+
 fn toSRGB(c: vec3f) -> vec3f {
   return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
 
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let px = vec2i(i.pos.xy);
-  var c = textureLoad(hdr, px, 0).rgb;
+  let c4 = textureLoad(hdr, px, 0);
+  var c = c4.rgb;
   // MSAA: the HDR target is the resolved average of geometry samples and the black clear colour. Count the
   // sky samples so silhouette pixels (leaves, poles, roof edges against the sky) blend with the sky instead
   // of darkening toward black. Geometry depth = the nearest covered sample (reverse-Z: largest).
@@ -245,6 +321,7 @@ fn toSRGB(c: vec3f) -> vec3f {
     c = c / (1.0 - fsky);   // un-mix the black clear: average of the geometry samples only
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
     let dist = length(pw.xyz / pw.w) / 1000.0;
+    if (c4.a > 1.01) { c = wetGround(c, min(c4.a - 1.0, 1.0), pw.xyz / pw.w, i.pos.xy); }
     c = applyAP(c, i.uv, dist);
     zdist = dist * 1000.0;
     if (F.cascadeSplits.w > 0.0) { let q = cloudsAt(i.uv, zdist); c = c * q.a + q.rgb; }
