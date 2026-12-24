@@ -147,9 +147,13 @@ function build(B: Builder, o: Obstacle, z: number) {
   } else if (o.kind === "tank") {
     if (h > 15) {
       // elevated water tower: column and bowl
-      B.shaft(x, y, z, z + h * 0.7, 1.4, 1.4, () => WHITE, 16);
-      B.shaft(x, y, z + h * 0.62, z + h * 0.82, 2, h * 0.28, () => WHITE, 20);
-      B.shaft(x, y, z + h * 0.82, z + h, h * 0.28, 0.6, () => WHITE, 20);
+      // a flared foot, a slim column and a flattened ball: the common municipal shape
+      const R = Math.min(11, Math.max(4.5, h * 0.17)), zc = z + h - R * 0.82, c = Math.max(1.2, R * 0.2), V = (zz: number) => () => (zz > 0.2 ? WHITE : [0.62, 0.64, 0.66] as V3);
+      B.shaft(x, y, z, z + h * 0.06, c * 2.1, c * 1.3, V(1), 24); B.shaft(x, y, z + h * 0.06, z + h * 0.16, c * 1.3, c, V(1), 24);
+      B.shaft(x, y, z + h * 0.16, zc - R * 0.62, c, c, V(1), 24); B.shaft(x, y, zc - R * 1.0, zc - R * 0.74, c, c * 1.9, V(1), 24);
+      const N = 12;
+      for (let k = 0; k < N; k++) { const a = -1.2 + (2.75 * k) / N, b = -1.2 + (2.75 * (k + 1)) / N; B.shaft(x, y, zc + Math.sin(a) * R * 0.82, zc + Math.sin(b) * R * 0.82, Math.max(0.05, Math.cos(a) * R), Math.max(0.05, Math.cos(b) * R), V(1), 28); }
+      B.shaft(x, y, z + h - 0.1, z + h + 1.1, 0.35, 0.35, V(0), 8);
     } else B.shaft(x, y, z, z + h, Math.max(3, h * 0.9), Math.max(3, h * 0.9), () => WHITE, 24);
     topLight();
   } else if (o.kind === "turbine") {

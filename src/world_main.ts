@@ -15,6 +15,7 @@ import { Water } from "./water";
 import { Trees } from "./trees";
 import { Scatter, regionVariants, treeVariants } from "./scatter";
 import { Cars } from "./cars";
+import { Props } from "./props";
 import { Obstacles } from "./obstacles";
 import { BuildingTiles } from "./buildings";
 import type { Meta } from "./meta";
@@ -244,6 +245,19 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   const night = params.get("night") === "0" ? undefined : new NightLights(gpu.device, world, world.base, renderer.frameLayout, renderer.lampMap, renderer.frameBuf);
   if (night) renderer.setNight(night);
 
+  // parked aircraft, lamps, signs and lights on their posts (WORKPLAN 19.3): with the other solid things, before the ground
+  let props: Props | undefined;
+  if (params.get("props") !== "0") {
+    try {
+      const p = new Props(gpu.device, world, night);
+      await p.load(renderer.frameLayout);
+      renderer.drawables.splice(renderer.drawables.indexOf(world), 0, p);
+      renderer.drawables.splice(renderer.drawables.indexOf(world) + 1, 0, p.under);
+      props = p;
+      if (cars) cars.taken = p.taken;
+    } catch (e) { console.warn("props", e); }
+  }
+
   let hfov = 75;
   const setPreset = (p: string) => {
     const q = PRESETS[p];
@@ -428,7 +442,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     while (performance.now() - t0 < maxMs) {
       await new Promise((r) => setTimeout(r, 100));
       const busy = world.stats.inflight + world.stats.queued + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
-        (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0) + (cars ? cars.stats.pending : 0);
+        (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0) + (cars ? cars.stats.pending : 0) + (props ? props.stats.pending : 0);
       if (busy !== 0) { calm0 = drawn; calmT = performance.now(); }
       if (drawn - calm0 >= calmFrames && performance.now() - calmT >= calmMs) { await new Promise((r) => setTimeout(r, 300)); return true; }
     }
@@ -900,7 +914,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

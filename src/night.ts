@@ -26,7 +26,7 @@ const FEET = 0.3048;
 
 /** how a lamp shines. beam 0: downward (street light), 1: all round, > 1: along dir and back, narrower as it grows, -1: PAPI (dir z: its angle)
  *  flash 0 steady, 1..2 sequenced flasher (phase), 3..4 red beacon (phase), 5..6 double strobe */
-interface Lamp { x: number; y: number; h: number; I: number; f: C3; b?: C3; dx?: number; dy?: number; beam?: number; flash?: number }
+export interface Lamp { x: number; y: number; h: number; I: number; f: C3; b?: C3; dx?: number; dy?: number; beam?: number; flash?: number }
 interface Chunk { x: number; y: number; r: number; first: number; n: number; pools: number; zAt: number; near: boolean }
 
 const rand = (a: number, b: number, c = 0) => { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 1274126177)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -135,7 +135,7 @@ export class NightLights implements Drawable {
   }
 
   /** on a runway or in the clear ground round it: no street lamps there */
-  private byRunway(x: number, y: number): boolean {
+  byRunway(x: number, y: number): boolean {
     for (const r of this.world.runways) {
       const L = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]), ux = (r.b[0] - r.a[0]) / L, uy = (r.b[1] - r.a[1]) / L, dx = x - r.a[0], dy = y - r.a[1];
       const u = dx * ux + dy * uy, v = Math.abs(dx * uy - dy * ux);
@@ -144,7 +144,10 @@ export class NightLights implements Drawable {
     return false;
   }
 
-  private async loadSat(extra: string[]) {
+  private satJob?: Promise<void>;
+  /** the satellite's picture, read once: what stands along the roads by day hangs on it too (src/props.ts) */
+  loadSat(): Promise<void> { return this.satJob ??= this.readSat((this.world.meta as unknown as { files_extra?: string[] }).files_extra ?? []); }
+  private async readSat(extra: string[]) {
     if (!extra.includes("night.png")) return;
     const bmp = await createImageBitmap(await (await fetch(`${this.base}/night.png`)).blob(), { colorSpaceConversion: "none" });
     const n = bmp.width, c = new OffscreenCanvas(n, n), g = c.getContext("2d", { willReadFrequently: true })!;
@@ -167,11 +170,85 @@ export class NightLights implements Drawable {
     this.glowHalf = half;
   }
 
+  /** the lamp type runs by neighbourhood: a city changes its lamps district by district */
+  private lampColour(x: number, y: number, city: boolean): C3 {
+    const d = rand(Math.floor(x / 700), Math.floor(y / 700), 3), own = rand(Math.round(x), Math.round(y), 4);
+    return (own < 0.86 ? d : own * 7 % 1) < (city ? 0.86 : 0.52) ? LED : HPS;
+  }
+  private get city() { return !!(this.world.meta.layers as unknown as { buildings?: { dense_urban?: boolean } }).buildings?.dense_urban; }
+
+  /** the street lamps of one road tile, foot and head (loadSat first), and its roads */
+  roadLamps(d: { s?: number[][]; r?: number[][] }, f?: { paint?: number[][]; cars?: number[][] } | null) {
+    // the lines found in the photo say how wide a road really is: a post stands clear of the outermost
+    const paint = new Map<string, number[]>(), at = (x: number, y: number) => `${Math.floor(x / 14)}_${Math.floor(y / 14)}`;
+    for (const q of f?.paint ?? []) for (let i = 3; i + 3 < q.length; i += 2) {
+      const n = Math.max(1, Math.ceil(Math.hypot(q[i + 2] - q[i], q[i + 3] - q[i + 1]) / 5));
+      for (let k = 0; k < n; k++) { const x = q[i] + (q[i + 2] - q[i]) * k / n, y = q[i + 1] + (q[i + 3] - q[i + 1]) * k / n, c = at(x, y); let a = paint.get(c); if (!a) paint.set(c, a = []); a.push(x, y); }
+    }
+    const kerb = (x: number, y: number, nx: number, ny: number): number => {      // how much farther out, m
+      let out = 0;
+      for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const l = paint.get(at(x + a * 14, y + b * 14)); if (l) for (let k = 0; k < l.length; k += 2) {
+        const dx = l[k] - x, dy = l[k + 1] - y, u = dx * nx + dy * ny;
+        if (Math.abs(dx * ny - dy * nx) < 6 && u > -1.5 && u < 13) out = Math.max(out, u + 1.8);
+      } }
+      return out;
+    };
+    const city = this.city, list: { cls: number; w: number; p: number[]; city: boolean }[] = [], poles: (Lamp & { px: number; py: number })[] = [];
+    for (const q of d.s ?? []) list.push({ cls: 2, w: 2 * q[0], p: q.slice(2), city: true });
+    const served = new Set<string>();       // 24 m cells a fitted street runs through: the map's own line of it is left out
+    for (const s of list) walk(s.p, 12, (x, y) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(x / 16) + a}_${Math.floor(y / 16) + b}`); });
+    for (const q of d.r ?? []) if (q[0] <= 6) list.push({ cls: q[0], w: q[1], p: q.slice(2), city: false });
+    const pole = new Set<string>();         // no two lamps within a few metres where streets meet
+    list.forEach((s, n) => {
+      const dense = s.city || city;
+      const step = s.city ? 30 : s.cls <= 1 ? 48 : s.cls === 3 ? 45 : s.cls === 6 ? 70 : 52;
+      const side0 = rand(n, s.p.length, Math.round(s.p[0]));
+      let k = 0;
+      walk(s.p, step, (x, y, dx, dy) => {
+        k++;
+        if (!s.city && served.has(`${Math.floor(x / 16)}_${Math.floor(y / 16)}`)) return;
+        const v = this.lit(x, y), major = s.cls <= 1 || s.cls === 3;
+        const p = dense ? 0.97 : Math.min(0.96, Math.max(0, (v - (major ? 0.10 : 0.20)) / (major ? 0.35 : 0.5)));
+        if (rand(Math.round(x), Math.round(y), 9) > p) return;
+        const side = (s.city || s.w > 12 ? (k & 1 ? 1 : -1) : side0 < 0.5 ? 1 : -1), o = s.w / 2 + 0.3;
+        let px = x + dy * side * o, py = y - dx * side * o;
+        const more = kerb(px, py, dy * side, -dx * side);
+        if (more > 9) return;                  // (another road beside it)
+        px += dy * side * more; py -= dx * side * more;
+        const ck = `${Math.round(px / 14)}_${Math.round(py / 14)}`;
+        if (pole.has(ck) || this.byRunway(px, py)) return;
+        pole.add(ck);
+        const h = major ? 11 : 8.5;
+        // the wide avenues carry the light; side streets have smaller lamps behind trees and house fronts, no two alike
+        const wide = s.city ? Math.min(1.5, Math.max(0.35, (s.w - 6) / 9)) : 1, own = 0.35 + 1.5 * rand(Math.round(px), Math.round(py), 8) ** 2;
+        // the head hangs ~1.8 m out over the road
+        poles.push({ px, py, x: px - dy * side * 1.8, y: py + dx * side * 1.8, h, I: (major ? 330 : 170) * (dense ? 0.75 * wide * own : 1) * (0.8 + 0.4 * rand(k, n, 5)), f: this.lampColour(x, y, dense) });
+      });
+    });
+    return { list, poles };
+  }
+  /** the lamps of the parking lots of one feature tile: a lot is where cars stand together; the pole stands clear of them */
+  lotLamps(d: { cars?: number[][] } | null): Lamp[] {
+    const cell = new Map<string, [number, number, number]>(), out: Lamp[] = [], cars = d?.cars ?? [];
+    if (this.city) return out;
+    for (const c of cars) { const k = `${Math.floor(c[0] / 36)}_${Math.floor(c[1] / 36)}`, v = cell.get(k) ?? [0, 0, 0]; v[0] += c[0]; v[1] += c[1]; v[2]++; cell.set(k, v); }
+    for (const [sx, sy, n] of cell.values()) if (n >= 3) {
+      const x = sx / n, y = sy / n, near = cars.filter((c) => Math.hypot(c[0] - x, c[1] - y) < 24);
+      for (let k = 0; k < 40; k++) {
+        const X = x + 0.65 * k * Math.cos(k * 2.4) / 2, Y = y + 0.65 * k * Math.sin(k * 2.4) / 2;
+        if (near.some((c) => Math.hypot(c[0] - X, c[1] - Y) < 3.4)) continue;
+        out.push({ x: X, y: Y, h: 10, I: 420, f: this.lampColour(x, y, false) === HPS ? WHITE : LED });
+        break;
+      }
+    }
+    return out;
+  }
+
   /** Place every lamp (once, at the first dusk). */
   private async build() {
     this.building = true;
     const t0 = performance.now(), W = this.world, meta = W.meta, extra = (meta as unknown as { files_extra?: string[] }).files_extra ?? [];
-    await this.loadSat(extra);
+    await this.loadSat();
     await this.loadSea();
     this.onGlow?.();
     const lay = meta.layers as unknown as Record<string, { tiles?: Record<string, number> } | undefined>;
@@ -179,44 +256,16 @@ export class NightLights implements Drawable {
     const lamps = new Map<string, Lamp[]>(), cars = new Map<string, number[]>();
     // chunks of one tile inside the region, of 8 outside
     const put = (l: Lamp) => { const s = Math.max(Math.abs(l.x), Math.abs(l.y)) < half ? S : S * 8, k = `${s}_${Math.floor((l.x + H) / s)}_${Math.floor((l.y + H) / s)}`; let a = lamps.get(k); if (!a) lamps.set(k, a = []); a.push(l); };
-    // the lamp type runs by neighbourhood: a city changes its lamps district by district
-    const lampColour = (x: number, y: number, city: boolean): C3 => {
-      const d = rand(Math.floor(x / 700), Math.floor(y / 700), 3), own = rand(Math.round(x), Math.round(y), 4);
-      return (own < 0.86 ? d : own * 7 % 1) < (city ? 0.86 : 0.52) ? LED : HPS;
-    };
     const get = (p: string) => W.files.json(p).catch(() => null);
-    const city = !!(lay.buildings as { dense_urban?: boolean } | undefined)?.dense_urban;
+    const city = this.city;
 
     const roads = async (key: string) => {
       const d = await get(`r/${key}.json`);
       if (!d) return;
-      const list: { cls: number; w: number; p: number[]; city: boolean }[] = [];
-      for (const q of (d.s ?? []) as number[][]) list.push({ cls: 2, w: 2 * q[0], p: q.slice(2), city: true });
-      const served = new Set<string>();       // 24 m cells a fitted street runs through: the map's own line of it is left out
-      for (const s of list) walk(s.p, 12, (x, y) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(x / 16) + a}_${Math.floor(y / 16) + b}`); });
-      for (const q of (d.r ?? []) as number[][]) if (q[0] <= 6) list.push({ cls: q[0], w: q[1], p: q.slice(2), city: false });
-      const pole = new Set<string>();         // no two lamps within a few metres where streets meet
+      const { list, poles } = this.roadLamps(d, await get(`f/${key}.json`));
+      for (const l of poles) put(l);
       list.forEach((s, n) => {
         const dense = s.city || city;
-        const step = s.city ? 30 : s.cls <= 1 ? 48 : s.cls === 3 ? 45 : s.cls === 6 ? 70 : 52;
-        const side0 = rand(n, s.p.length, Math.round(s.p[0]));
-        let k = 0;
-        walk(s.p, step, (x, y, dx, dy) => {
-          k++;
-          if (!s.city && served.has(`${Math.floor(x / 16)}_${Math.floor(y / 16)}`)) return;
-          const v = this.lit(x, y), major = s.cls <= 1 || s.cls === 3;
-          const p = dense ? 0.97 : Math.min(0.96, Math.max(0, (v - (major ? 0.10 : 0.20)) / (major ? 0.35 : 0.5)));
-          if (rand(Math.round(x), Math.round(y), 9) > p) return;
-          const side = (s.city || s.w > 12 ? (k & 1 ? 1 : -1) : side0 < 0.5 ? 1 : -1), o = s.w / 2 + 0.3;
-          const px = x + dy * side * o, py = y - dx * side * o, ck = `${Math.round(px / 14)}_${Math.round(py / 14)}`;
-          if (pole.has(ck) || this.byRunway(px, py)) return;
-          pole.add(ck);
-          const h = major ? 11 : 8.5;
-          // the wide avenues carry the light; side streets have smaller lamps behind trees and house fronts, no two alike
-          const wide = s.city ? Math.min(1.5, Math.max(0.35, (s.w - 6) / 9)) : 1, own = 0.35 + 1.5 * rand(Math.round(px), Math.round(py), 8) ** 2;
-          // the head hangs ~1.8 m out over the road
-          put({ x: px - dy * side * 1.8, y: py + dx * side * 1.8, h, I: (major ? 330 : 170) * (dense ? 0.75 * wide * own : 1) * (0.8 + 0.4 * rand(k, n, 5)), f: lampColour(x, y, dense) });
-        });
         // traffic: both ways, each on its own side; spacing and speed by the road's class
         const v0 = this.lit(s.p[0], s.p[1]);
         const gap = s.city ? Math.min(260, Math.max(28, 800 / Math.max(3, s.w - 5))) : s.cls === 0 ? 85 : s.cls === 1 ? 260 - 150 * v0 : s.cls === 3 ? 400 : s.cls === 2 ? (dense ? 110 : 1500 - 900 * v0) : 0;
@@ -265,11 +314,7 @@ export class NightLights implements Drawable {
         }
       }
     };
-    const lots = async (key: string) => {      // a lot is where cars stand together
-      const d = await get(`f/${key}.json`), cell = new Map<string, [number, number, number]>();
-      for (const c of (d?.cars ?? []) as number[][]) { const k = `${Math.floor(c[0] / 36)}_${Math.floor(c[1] / 36)}`, v = cell.get(k) ?? [0, 0, 0]; v[0] += c[0]; v[1] += c[1]; v[2]++; cell.set(k, v); }
-      if (!city) for (const [x, y, n] of cell.values()) if (n >= 3) put({ x: x / n, y: y / n, h: 10, I: 420, f: lampColour(x / n, y / n, false) === HPS ? WHITE : LED });
-    };
+    const lots = async (key: string) => { for (const l of this.lotLamps(await get(`f/${key}.json`))) put(l); };
     const jobs: (() => Promise<void>)[] = [];
     for (const k of Object.keys(lay.roads?.tiles ?? {})) jobs.push(() => roads(k));
     for (const k of Object.keys(lay.buildings?.tiles ?? {})) jobs.push(() => houses(k));
@@ -309,7 +354,7 @@ export class NightLights implements Drawable {
             if (rand(x / p, y / p, 610 + k) < 0.6) a = Math.round(a / 190) * 190; else b = Math.round(b / 95) * 95;
             X = a * ct - b * st; Y = a * st + b * ct;
           }
-          if (!this.wet(X, Y)) put({ x: X, y: Y, h: 9, I: far * (170 + 420 * v * rand(x / p, y / p, 810 + k) ** 2), f: lampColour(x + k * 41, y, false) });
+          if (!this.wet(X, Y)) put({ x: X, y: Y, h: 9, I: far * (170 + 420 * v * rand(x / p, y / p, 810 + k) ** 2), f: this.lampColour(x + k * 41, y, false) });
         }
       }
     }
@@ -363,7 +408,7 @@ export class NightLights implements Drawable {
   onGlow?: () => void;
 
   /** Runway, threshold, centreline, touchdown and approach lights of every lighted runway near by (FAA AC 150/5340-30, JO 6850.2). */
-  private airfields(put: (l: Lamp) => void) {
+  airfields(put: (l: Lamp) => void) {
     interface End { displaced_m: number; als: string; vgsi: string; centreline_lights: boolean; tdz_lights: boolean; reil: boolean }
     for (const r of this.world.runways as unknown as { a: number[]; b: number[]; width_m: number; edge_lights: string; end_a: End; end_b: End }[]) {
       if (!r.edge_lights || Math.hypot((r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2) > 90000) continue;

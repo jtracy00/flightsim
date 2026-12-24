@@ -73,6 +73,8 @@ export class Cars implements Drawable {
   lodAt = [32, 90];
   stats = { tiles: 0, cars: 0, pending: 0, tris: 0 };
   private dirty = false;
+  /** places taken by something else (parked aircraft, src/props.ts) */
+  taken?: (x: number, y: number) => boolean;
 
   constructor(private device: GPUDevice, private world: World) {}
 
@@ -185,7 +187,7 @@ export class Cars implements Drawable {
       this.pending.add(k);
       this.world.files.json(`f/${k}.json`).catch(() => null).then((j) => {
         this.pending.delete(k);
-        this.tiles.set(k, { key: k, cars: [...((j?.cars ?? []) as number[][]), ...((j?.boats ?? []) as number[][]).map((b) => [...b, 1])], at: -1 });
+        this.tiles.set(k, { key: k, cars: [...((j?.cars ?? []) as number[][]).filter((c) => !this.taken?.(c[0], c[1])), ...((j?.boats ?? []) as number[][]).map((b) => [...b, 1])], at: -1 });
         this.dirty = true;
       });
     }

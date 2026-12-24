@@ -2,7 +2,8 @@
 
     regions/<r>/night.png   8 bit, north up, 500 m pixels over 340 km: light seen by the VIIRS satellite in NASA's Black Marble
                             composite (public domain), 0 dark country, 255 a city centre
-    regions/<r>/night.json  {"taxi": [x, y, ...] blue edge lights, "mast": [x, y, ...] apron floodlights}, world m
+    regions/<r>/night.json  {"taxi": [x, y, ...] blue edge lights, "mast": [x, y, ...] apron floodlights}, world m; and what stands
+                            on the airfield by rule: "stand", "sock", "sign" (rb/ramps.py)
 
 Which road has street lights is not in any free map: the satellite says which towns and roads are lit and which country roads
 are dark (src/night.ts). Taxiway lights follow the edge of the pavement that touches a runway: the material tiles' asphalt
@@ -17,7 +18,7 @@ import math
 import numpy as np
 from PIL import Image
 
-from . import net
+from . import net, ramps
 from .spec import Region
 
 PX, N = 500.0, 680
@@ -64,7 +65,7 @@ def airfield(r: Region, d) -> dict:
     """Edge lights and masts of every paved airfield whose runways lie on the baked square."""
     from scipy import ndimage as ndi
     from rasterio import features
-    out = {"taxi": [], "mast": []}
+    out = {"taxi": [], "mast": [], "stand": [], "sock": [], "sign": []}
     m = json.loads((d / "manifest.json").read_text())
     root, half = m["root"], r.half
     if not (d / "airfield.json").exists():
@@ -138,11 +139,19 @@ def airfield(r: Region, d) -> dict:
                 if 0 <= ix < P.shape[1] and 0 <= iy < P.shape[0]:
                     bl[iy, ix] = True
         ys_, xs_ = np.nonzero(ring & (dists > 170) & (ndi.distance_transform_edt(~bl) * px < 110))
-        cells = {}
+        cells, masts = {}, []
         for a, b in zip(ys_, xs_):
             cells.setdefault((int(a * px // MAST_M), int(b * px // MAST_M)), (a, b))
         for a, b in cells.values():
-            out["mast"] += [round(X0 + (b + 0.5) * px, 1), round(Y1 - (a + 0.5) * px, 1)]
+            masts += [round(X0 + (b + 0.5) * px, 1), round(Y1 - (a + 0.5) * px, 1)]
+        apr = wide
+        if max(w["width_m"] for w in rr) < 31:       # a small field: its taxiways are 7 to 11 m wide (and have no lights of their own)
+            op = ndi.binary_opening(pav & near, disc(3.0)) | on
+            lab, _ = ndi.label(ndi.binary_dilation(op, disc(2.5)))
+            keep = op & np.isin(lab, np.unique(lab[on & (lab > 0)]))
+            apr = ndi.binary_opening(keep & (dists > 60), disc(13.0))
+        for k, v in ramps.place(d, ap, X0, Y1, px, keep, apr, dists, rr, masts).items():
+            out[k] += v
     return out
 
 
@@ -161,4 +170,4 @@ def st_night(r: Region) -> dict:
                             "licence": "public domain (NASA)", "used_for": "night.png: which places are lit after dark"})
     k = int(r.half / PX)
     c = g[N // 2 - k:N // 2 + k, N // 2 - k:N // 2 + k]
-    return {"taxi_lights": len(a["taxi"]) // 2, "masts": len(a["mast"]) // 2, "mean_here": round(float(c.mean()), 3), "mean_all": round(float(g.mean()), 3)}
+    return {"taxi_lights": len(a["taxi"]) // 2, "masts": len(a["mast"]) // 2, "stands": len(a["stand"]) // 4, "socks": len(a["sock"]) // 2, "signs": len(a["sign"]) // 4, "mean_here": round(float(c.mean()), 3), "mean_all": round(float(g.mean()), 3)}

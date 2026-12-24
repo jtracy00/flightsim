@@ -2574,3 +2574,21 @@ timed in the same hour on the same warm Mac.
   150 m over it 24.9 / 25.4, street 20.4 / 19.1. Only vehicles in view are drawn.
 - **Still wrong**: no larger ship (nothing in the data places one: the longest boat found is 31 m); moving traffic is still lights only; the ground photo
   keeps smudges where cars were taken out; some lamp edges are ragged from 2 m.
+
+### 19.3 What stands on airfields and along streets
+- **Models** (`tools/blender/airfield/build.py`, one script, 1.3 MB): parked Hornet thinned from the sim's own jet (18,900 / 4,100 / 2,300 triangles, plus a
+  centreline tank, as in the photos), light high-wing four-seater, ramp refueller, tow tractor, cobra-head street light, twin-head car-park light, 26 m
+  floodlight mast, taxiway and runway edge lights, PAPI box, wind cone, distance signs 1 to 13. Drawn by `src/props.ts`.
+- **Placing** (`tools/rb/ramps.py`, in the `night` stage; pax and boulder re-run, taxi lights and `night.png` unchanged):
+  - *Hornets* only at Navy fields (FAA ownership), in rows of two or more in front of a hangar, nose out: whole footprint on apron, 4 m from
+    any building, 110 m from a runway, open pavement ahead to taxi out, no parked car in the way. 34 at NAS Patuxent River, with 3 refuellers and 3 tractors.
+  - *Light aircraft* where the photo shows one: a cross of the common size matched at 24 headings. Boulder Municipal: 26 found, none false, about 6 missed.
+  - *Distance signs*: every 1000 ft on the left of runways over 1800 m, on grass. *Wind cones*: 300 m in from the ends of lighted runways; they turn and lift with the weather's wind.
+  - *Lamps*: the posts stand exactly where the night's light already came from. Both now use the lane lines found in the photo to stand clear
+    of wide roads; posts that would be in a crossing road, a building or a car are left out. 19 floodlight masts that stood in hangars are gone.
+- **Water towers** are a ball on a flared column, not a diamond.
+- **Cost**, on against off: ramp row +0.7 ms (10.7 in all), 150 m over the ramps -0.1, road 0.0, 60 m over the road -0.2.
+- **Left out**: traffic signals (no data says which junctions have them), dock pieces (the photo's docks are not told apart from boats), approach-light
+  masts, hold signs (no taxiway names in the data).
+- **Still wrong**: Boulder's photo still has the flat aircraft under the models; big transport aircraft in Pax's photo stay flat; Hornets carry no unit markings;
+  the ramps' positions are a rule, not a record of any day.
