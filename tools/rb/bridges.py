@@ -137,6 +137,41 @@ def find(r: Region) -> list[dict]:
     return out
 
 
+def find_low(r: Region) -> list[dict]:
+    """Low road bridges over open water that `find` leaves out (over 600 m long, or under 2.5 m clear): a road that runs 60 m
+    and more over levelled water (tools/flatwater.py), dry at both ends, with the road there in the photo. A tunnel is not."""
+    import flatwater
+
+    import region as reg
+    from .night import _seen
+    if flatwater.mask(r.slug) is None:
+        return []
+    dem = _Dem(r.slug)
+    seen, out = set(), []
+    for f in sorted((reg.region_dir(r.slug) / "r").glob("*_*.json")):
+        for rec in json.loads(f.read_text())["r"]:
+            key = tuple(round(v, 1) for v in rec[2:6])
+            pts = np.array(rec[2:], float).reshape(-1, 2)
+            if key in seen or rec[0] > 6 or len(pts) < 2:
+                continue
+            seen.add(key)
+            st, xy = _stations(pts)
+            i = np.flatnonzero(flatwater.at(r.slug, xy[:, 0], xy[:, 1])) if len(xy) else np.zeros(0, int)
+            if len(i) < 60:
+                continue
+            for run in np.split(i, np.flatnonzero(np.diff(i) > 25) + 1):          # (an islet under it splits nothing)
+                a, b = run[0] - 6, run[-1] + 6                                   # 6 m onto the bank
+                if len(run) < 60 or a < 0 or b >= len(xy) or not _seen(r.slug, xy[run][::5]):
+                    continue
+                g = np.array([dem.at(x, y) for x, y in xy[a:b + 1]])
+                w = float(np.nanmedian(g[6:-6]))
+                deck = np.linspace(max(g[0], w + 1.5), max(g[-1], w + 1.5), len(g))
+                keep = sorted(set(range(0, len(g) - 1, 5)) | {len(g) - 1})
+                out.append({"cls": int(rec[0]), "width_m": round(float(rec[1]), 1), "clear_m": round(float(np.max(deck - g)), 1), "len_m": float(len(g) - 1),
+                            "pts": [[round(float(v), 2) for v in (*xy[a + k], deck[k])] for k in keep]})
+    return out
+
+
 # ---- long bridges over water, traced through the lidar (WORKPLAN 13.10)
 CELL = 2.0
 DEBUG = False
@@ -266,9 +301,18 @@ def find_long(r: Region) -> list[dict]:
             print("seed", c.round(), "L", round(L), "w", round(w0, 1))
         if L < 60 or L < 2.0 * w0 or not 6 <= w0 <= 60:
             continue
-        zc = float(np.nanpercentile(z(xy[np.abs(t) < 15])[0], 20))
-        fw, bk = _track(z, c, u, zc, w0), _track(z, c, -u, zc, w0)
-        P = np.array(bk[::-1] + fw)
+        # a trace can lose the deck at a tower, by where it starts and how wide it takes the deck to be (another shoreline moved
+        # the seed, and the Williamsburg Bridge ended at its towers): the longest of nine stands
+        P = np.zeros((0, 6))
+        for f in (0.0, -0.25, 0.25):
+            near = xy[np.abs(t - f * L) < 15]
+            if not len(near):
+                continue
+            c0, zc = near.mean(0), float(np.nanpercentile(z(near)[0], 20))
+            for w in (w0, 0.85 * w0, 1.15 * w0):
+                q = _track(z, c0, -u, zc, w)[::-1] + _track(z, c0, u, zc, w)
+                if len(q) > 1.05 * len(P):
+                    P = np.array(q)
         if len(P) < 20:
             continue
         # a road runs straight or in long curves and grades: 5 m stations smoothed over ~90 and ~60 m, about the
@@ -332,6 +376,10 @@ def st_bridges(r: Region) -> dict:
     if not any((_fsp.CACHE / r.slug / "lidar").glob("*_ndsm.tif")) or not (_fsp.CACHE / r.slug / "height_region.json").exists():
         return {"skipped": "no lidar or DEM"}
     b, long = find(r), find_long(r)
+    for q in find_low(r):
+        x, y = q["pts"][len(q["pts"]) // 2][:2]
+        if not any(math.hypot(x - p[0], y - p[1]) < 30 for o in b + long for p in o["pts"]):
+            b.append(q)
     # a short span found along a road that runs on one of the long decks
     on = [(np.array(q["pts"]), q["width_m"] / 2 + 6) for q in long]
     def ridden(q):

@@ -2758,7 +2758,7 @@ Asked for: "little things out in the middle of the harbor that seem to be gettin
 | Little Island cut off, quays wrong | survey older than the island | shoreline of 19.8 run at nyc |
 | 135 records of ships, barges, pier decks as buildings | 2013 lidar, no water check then | rules of 19.7 (`flatwater.py nyc`) |
 | 28 more ships, ferries, round caissons | look like boathouses to the rules | read one by one off the photo: `reference/labels/nyc/afloat.json`; a rebuild leaves them out |
-| Rows of street lamps and traffic across the water | the map draws the Battery, Holland and Midtown tunnels as roads | `rb/night.py tunnels`: 429 cells of 20 m, no lamp, car or sign there |
+| Rows of street lamps and traffic across the water | the map draws the Battery, Holland and Midtown tunnels as roads | `rb/night.py tunnels`: 429 cells of 20 m, no lamp, car or sign there. A road the photo shows stays (a low bridge at pax) |
 | Two clumps of trees in open water | dark green water passed for forest the lidar had missed (rule of 6B.0, made for steep slopes) | that rule now needs a slope (0.8 m over 16 m). Boulder's forest tiles come out the same to the tree |
 | No footbridges, no concrete piers | the pier finder takes timber decks up to 9 m wide | wide decks, below |
 | A container yard and part of a rail yard drawn as water | filled basins still in the survey | `rb/water.py phantoms`: big, uneven, grey and bright patches go |
@@ -2779,3 +2779,7 @@ pier's concrete. Piers on against off, interleaved: footbridge 17.5 / 17.5 ms, m
 3. Ships over 32 m, ferries and their slips are not drawn: no model, and the photo leaves a pale smudge of them on the water.
 4. In the half with 0.6 m photos (Brooklyn, Red Hook) narrow finger docks are mostly missing. A few small moored boats are drawn as flat hulls.
 5. The south-west and north edges have a blurred photo; what stands in the water there cannot be checked.
+
+**Bridges** (`rb/bridges.py`). Checking the tunnel rule turned up a 633 m low road bridge at pax, (541, 1975) to (1158, 2114): over the 600 m limit of the short-bridge rule, so its road ran
+under water. `find_low` adds such decks: dry at both ends, over levelled water, and a road in the photo. Its map line lies up to 8 m off the photo's road, so there is a small jog at the ends.
+The new shoreline had also moved the seeds of the long-bridge trace, and a re-run cut the Williamsburg Bridge from 2130 to 580 m; the trace now takes the longest of nine starts.

@@ -13,6 +13,9 @@
   "pier_dusk": {"at": [-4206, 5180, 4], "look": [-4186, 5190.5, 0.8], "fov": 50, "weather": "highs", "sun": {"az": 262, "el": -3.5}},
   "pier_night": {"at": [-4120, 5100, 60], "look": [-4200, 5300, 0], "fov": 60, "date": "07-15", "time_h": 22},
   "pier_storm": {"at": [-4120, 5100, 60], "look": [-4200, 5300, 0], "fov": 60, "weather": "storm"},
-  "snow_60m": {"at": [-4120, 5100, 60], "look": [-4200, 5300, 0], "fov": 60, "weather": "snow", "date": "01-20", "snow": 0.7}
+  "snow_60m": {"at": [-4120, 5100, 60], "look": [-4200, 5300, 0], "fov": 60, "weather": "snow", "date": "01-20", "snow": 0.7},
+  "low_bridge": {"at": [560, 1780, 70], "look": [820, 2035, 0], "fov": 60},
+  "low_bridge_night": {"at": [560, 1780, 70], "look": [820, 2035, 0], "fov": 60, "sun": {"az": 280, "el": -14}, "exposure": 1},
+  "low_bridge_end": {"at": [1080, 2060, 12], "look": [1165, 2114, 1], "fov": 60}
  }
 }

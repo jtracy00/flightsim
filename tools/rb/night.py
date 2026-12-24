@@ -156,10 +156,29 @@ def airfield(r: Region, d) -> dict:
     return out
 
 
+def _seen(slug: str, P: np.ndarray) -> bool:
+    """Is there a road in the photo along P (5 m steps over water)? Paved in the material map, and another brightness than the
+    water 14 to 24 m to both sides. The material map alone took a stray map line through a creek for a road (0.7)."""
+    from .bridges import _paved
+    from .features import Mosaic
+    if _paved(slug, P) < 0.35:                                   # (New York's tunnels: 0.05 at most; pax's low bridge 0.61)
+        return False
+    u = np.gradient(P, axis=0)
+    u /= np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+    o = np.arange(-24, 25.0)
+    X = P[:, None] + o[None, :, None] * np.stack([-u[:, 1], u[:, 0]], 1)[:, None]
+    lo, hi = X.min((0, 1)) - 4, X.max((0, 1)) + 4
+    v = Mosaic(slug, "c", 12, *map(float, lo), *map(float, hi)).sample(X[..., 0].ravel(), X[..., 1].ravel())
+    v = v.reshape(*X.shape[:2], -1)[..., :3].mean(-1)
+    a, b = np.median(v[:, o < -14], 1), np.median(v[:, o > 14], 1)
+    mid = [np.median(v[:, abs(o - k) <= 2], 1) for k in range(-6, 7, 2)]          # (the map's line may lie a few metres off)
+    return max((np.minimum(abs(m - a), abs(m - b)) > 7).mean() for m in mid) > 0.15
+
+
 def tunnels(r: Region, d) -> list[int]:
     """The 20 m cells of roads that cross levelled open water (tools/flatwater.py) on no bridge of ours: road tunnels, which the
     map draws like any road. 19 km of them at New York (Battery, Holland, Midtown); a road beside the water is no such thing,
-    so a run under 60 m stays."""
+    so a run under 60 m stays, and so does a low bridge the bridge finder missed, seen in the photo (`_seen`)."""
     import flatwater
     from .docks import _bridges
     if flatwater.mask(r.slug) is None:
@@ -183,7 +202,7 @@ def tunnels(r: Region, d) -> list[int]:
                 e = B - A
                 t = np.clip(((P[:, None] - A) * e).sum(-1) / np.maximum((e * e).sum(-1), 1e-9), 0, 1)
                 P = P[~(np.hypot(*np.moveaxis(A + t[..., None] * e - P[:, None], -1, 0)) < W).any(1)]
-            if len(P) * 5 >= 60:
+            if len(P) * 5 >= 60 and not _seen(r.slug, P):
                 cells |= {(int(a), int(b)) for a, b in np.floor(P / 20)}
     return [v for c in sorted(cells) for v in c]
 
