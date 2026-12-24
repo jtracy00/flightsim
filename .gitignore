@@ -39,6 +39,7 @@ tools/blender/*
 !tools/blender/trees/
 !tools/blender/vehicles/
 !tools/blender/airfield/
+!tools/blender/docks/
 tools/cage/
 tools/gearfit/
 tools/loft/

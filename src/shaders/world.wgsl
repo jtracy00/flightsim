@@ -40,7 +40,7 @@ struct GroundP {
   tile: array<vec4f, 8>,      // x: tile size m, yzw: mean linear colour of the flattened detail texture
   n: vec4f,                   // x: runways in use, y: detail strength, z: paint gain
   rw: array<Rwy, 16>,
-  wi: vec4f,                  // water_info.png: half size m, px m, pixels per side, 1 if present
+  wi: vec4f,                  // water_info.png: half size m, px m, pixels per side, 1 if present (2: wNhd holds distances)
   ln: vec4f,                  // ground lines window: SW corner x, y, cell m (0: none), cells per side
   fi: vec4f,                  // fields.png: half size m, px m, pixels per side, 1 if present
   fl: vec4f,                  // floor.png: half size m, px m, pixels per side, 1 if present
@@ -163,16 +163,18 @@ fn vs(@location(0) grid: vec2f, @builtin(instance_index) ii: u32) -> VOut {
 // ---------------------------------------------------------------- water (WORKPLAN 6.6: looks by NHD type)
 // Water info at a point (tools/rb/water.py): type (0 unknown, 1 stream, 2 river, 3 pond, 4 lake, 5 bay, 6 marsh,
 // 7 veto), flow direction, distance to the shore (m, coarse: the raster's own resolution).
-struct WInfo { t: i32, nhd: f32 };
+struct WInfo { t: i32, nhd: f32, edge: f32 };       // open water 0..1; how far out from its edge, 0..1 over ~3 m
 fn winfo(p: vec2f) -> WInfo {
   var w: WInfo;
-  w.t = 0; w.nhd = 0.0;
+  w.t = 0; w.nhd = 0.0; w.edge = 0.0;
   if (G.wi.w < 0.5) { return w; }
   let uv = (vec2f(p.x, -p.y) + G.wi.x) / (2.0 * G.wi.x);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return w; }
   let c = clamp(vec2i(uv * G.wi.z), vec2i(0), vec2i(i32(G.wi.z) - 1));
   w.t = i32(round(textureLoad(wInfo, c, 0).r * 255.0));
   w.nhd = textureSampleLevel(wNhd, csmp, uv, 0.0).r;
+  if (G.wi.w > 1.5) { let d = (w.nhd - 0.5) * 16.0; w.nhd = saturate(0.5 + d / 1.6); w.edge = saturate(d / 3.0); }     // (tools/rb/water.py shoreline)
+  else { w.edge = smoothstep(0.5, 0.98, w.nhd); }
   return w;
 }
 // flow direction (xy) and shore distance (z), bilinear (the type is nearest); only looked up where there is water
@@ -858,9 +860,11 @@ fn fs(i: VOut) -> FOut {
   let level = select(smoothstep(0.94, 0.975, ng.z), smoothstep(0.988, 0.997, ng.z), wi.t == 0 && wi.nhd < 0.01);
   var wmask = smoothstep(0.35, 0.75, c.a) * level;
   if (wi.t == 7) { wmask = 0.0; }
+  // well out from a levelled shoreline it is water whatever the photo shows there: a dock, a boat, their shade
+  let open = select(0.0, smoothstep(0.5, 1.0, wi.edge), G.wi.w > 1.5);
   // NHD outlines add the water the photo's NDWI misses (dark, weedy ponds), but not under overhanging canopy
   // (only a confident forest class: sun glint on open water classifies as ~0.55 forest, real crowns >= 0.9)
-  wmask = max(wmask, smoothstep(0.35, 0.65, wi.nhd) * (1.0 - smoothstep(0.78, 0.92, mw.a * i.hasMat)));
+  wmask = max(wmask, smoothstep(0.35, 0.65, wi.nhd) * (1.0 - smoothstep(0.78, 0.92, mw.a * i.hasMat) * (1.0 - open)));
   // a stream ribbon under canopy is seen between the trunks, not through the crowns from far away
   let rib = lh.ribbon * mix(1.0, smoothstep(350.0, 120.0, dcam), saturate(mw.a * i.hasMat * 1.5));
   wmask = max(wmask, rib);
@@ -939,7 +943,7 @@ fn fs(i: VOut) -> FOut {
     let Lk = wlook(wt, wf.z);
     // depth: coarse shore distance (water_info) against the type's depth scale, and the photo's own blurred water
     // edge (dark centre, lighter or browner margins)
-    var depth = smoothstep(0.55, 1.0, wfar);
+    var depth = max(smoothstep(0.55, 1.0, wfar), open);
     if (G.wi.w > 0.5 && wt > 0) { depth = min(depth, saturate(wf.z / Lk.depthM)); }
     // type tints scaled to the photo: pax river/bay rendered 0.49 of the land beside them where the orthophoto
     // has 0.72; now 0.7 (Chesapeake water is turbid, not black; WORKPLAN 6.6)
@@ -951,12 +955,30 @@ fn fs(i: VOut) -> FOut {
     // dark lines on the Chesapeake; WORKPLAN 12.5)
     let bay = wt == 5 || wt == 0;
     // (13.6: open water in the tiles is the satellite's measured colour now, so it leads)
-    let pa = alb0 * 1.25 * (clamp(lum, select(0.0, 0.022, bay), 0.09) / max(lum, 1e-4));
-    tint = mix(tint, pa, 0.85 * smoothstep(0.004, 0.018, lum));
+    var pc = alb0; var pl = lum;
+    let photoK = lum / max(dot(c.rgb, vec3f(0.3, 0.59, 0.11)), 1e-4);
+    if (open > 0.0 && dcam < 2500.0) {
+      // a dock or a boat in the photo is no colour of the water's: where it is brighter than the places round it, their
+      // brightness (the second darkest: the darkest may be a boat's shade) and the water type's own hue
+      let W = vec3f(0.3, 0.59, 0.11);
+      var a = 1e3; var b = 1e3;
+      for (var k = 0; k < 4; k++) {
+        let o = vec2f(select(-1.0, 1.0, (k & 1) == 1), select(-1.0, 1.0, k > 1)) * (6.0 / max(mpu, 1e-3));
+        let q = dot(textureSampleLevel(cPages, csmp, clamp(i.cuv + o, vec2f(0.002), vec2f(0.998)), i.clayer, 3.0).rgb, W) * photoK;
+        if (q > 0.004) { b = min(b, max(a, q)); a = min(a, q); }
+      }
+      if (b < 1e2) {
+        let by = open * smoothstep(1.08, 1.4, lum / b);
+        let own = mix(Lk.deep, vec3f(dot(Lk.deep, W)), 0.35);
+        pc = mix(alb0, own * (b / dot(own, W)), by); pl = mix(lum, b, by);
+      }
+    }
+    let pa = pc * 1.25 * (clamp(pl, select(0.0, 0.022, bay), 0.09) / max(pl, 1e-4));
+    tint = mix(tint, pa, 0.85 * smoothstep(0.004, 0.018, pl));
     var wc = water(i.world, i.rel, V, fw, sdx, sdy, tint, sh, Lk, wf.xy, select(200.0, wf.z, G.wi.w > 0.5 && wt > 0));
     // foam line along lake and bay shores, broken up along the shore
     // shore proximity from the photo's water and the NHD outline together (NHD-only water has no photo edge)
-    let edgeF = max(wnear, smoothstep(0.5, 0.98, wi.nhd));
+    let edgeF = max(wnear, wi.edge);
     // only on open water: a tidal creek through marsh has no surf, and its 10 m type cells (bay beside marsh)
     // drew foam in stair steps along the banks (marsh_400m, WORKPLAN 6.6). The photo's water ~20 m around says
     // whether this shore faces open water

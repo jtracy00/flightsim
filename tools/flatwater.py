@@ -77,8 +77,9 @@ def _known(slug: str, lab: np.ndarray, ok: np.ndarray, px: float, half: float) -
     wet = np.zeros(L.shape, bool)
     p = reg.region_dir(slug) / "water_nhd.png"
     m = reg.load(slug)
-    if p.exists() and m.get("water_info"):
-        w = np.asarray(Image.open(p))
+    own = _fsp.CACHE / slug / "nhd_open.npy"            # the survey before this mask was added to it (rb/water.py)
+    if (own.exists() or p.exists()) and m.get("water_info"):
+        w = np.load(own) if own.exists() else np.asarray(Image.open(p))
         c = np.clip(((q + half) / m["water_info"]["nhd_px_m"]).astype(int), 0, w.shape[0] - 1)
         wet |= w[np.ix_(c, c)] > 127
     ph = rbw._ndwi(slug, half, 2 * half / rbw.N) > 0.5

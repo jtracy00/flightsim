@@ -48,6 +48,7 @@ against photos like the trees.
 
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
   trees with true-size leaves, storm undersides and dusk. Results per step in 19.1-19.6; what is left is ranked in 19.6.
+  Marina, shoreline and piers at pax: 19.7, 19.8.
 - **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (18.1: the ground seen through bare trees is what is left), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
@@ -2672,7 +2673,7 @@ show, the mirrored ray stops at 600 m, and a storm draws one shadow map a frame 
 60 frames a second holds in the median of most still views, not of the forest edge, nor in the chase view.
 
 **Still wrong, ranked**
-1. ~~Marina at pax: sheds and trees standing in the water~~ (fixed, 19.7). What is left there: docks and piers are hardly visible under the drawn water.
+1. ~~Marina at pax: sheds and trees standing in the water~~ (fixed, 19.7). ~~Docks and piers hardly visible, quay drawn as water~~ (fixed, 19.8).
 2. Smudges in the ground photo where cars were taken out; a dark patch shows beside parked cars at eye level.
 3. The shelf cloud is too bright and blue, and a band instead of a wedge; storm shapes repeat, only their height differs.
 4. Pine crowns are rounder than loblolly's flat tiers; trunks are smooth tubes; desert plants still have the old sprays.
@@ -2711,5 +2712,40 @@ Boulder has two islands with a "building" on them.
 **Result**: 3D boats 669 to 679, `region.py verify` and `shape_check` OK. Marina from 60 m, old packed region against new: 20.3 to 20.9 ms of work a frame (boats stand close where
 the sheds were); ramp view 13.4 to 13.6. (The display was pacing both at 30 frames a second that day, so only the work is comparable.)
 
-**Next here**: a strip of the quay and car park is still drawn as water, because the drawn shoreline adds the national survey. The new water map could replace it. Docks as models
-would go with that. Covered docks still wear shop or warehouse walls down to the water.
+**Next here**: covered docks still wear shop or warehouse walls down to the water. (The quay drawn as water and the docks: 19.8.)
+
+### 19.8 Shoreline and piers (2026-12-24)
+**Shoreline** (`rb/water.py shoreline`): the water's edge the sim draws came from the national survey, up to 20 m off along the quay, so a strip of car park was water.
+It now comes from the levelled height model (19.7), with the survey kept only for what that model lacks: small ponds, narrow creeks, regions without 1 m heights.
+Beside levelled water the survey's water also has to be no higher than it (0.25 m). `water_nhd.png` holds the distance to the edge, 8 m either way, instead of coverage
+(`nhd_coding` "distance"): at 5 m a pixel an edge interpolates to a straight quay where coverage gave steps. 118 to 328 KB for pax. Regions not rebuilt read as before.
+
+**Finding piers** (stage `docks`, `rb/docks.py` -> `docks.json`): a deck is grey or tan, clearly brighter than the water round it, straight, even in width, and tied to the bank or to
+another deck. Lines are taken greedily, best first: deck counts for a line, water against it, a boat lying across for nothing. Height is the lidar's, one for decks that hang
+together. What it had to learn, each from looking at photo sheets:
+- Brightness is judged against the water within 30 m. One level for a whole tile hid every dock over pale shallows.
+- Sun glint lines up into dozens of parallel "decks": a deck is solid between its edges, glint has water all through it.
+- Boats have grey insides: a finger has to be square to a deck it touches and of its colour, and one colour from end to end.
+- Sand under shallow water fades out at its edges, a deck does not.
+
+**Models** (`tools/blender/docks/build.py`, 16 KB): one bay of deck (planks, stringers, caps; 250, 20 and 20 triangles) and one piling (106, 19, 10). Vertices hold on to an edge, the deck or
+the water instead of being scaled, so planks keep their size at any width. `src/docks.ts` lays the bays: planks to 38 m, plain bays to 260 m, one long box beyond, to 5 km.
+Colour is the photo's for that pier.
+
+**Two survey levels**: at pax two height surveys meet at sea with 0.00 m on one side and -0.75 m on the other. The higher side looked like land beside its neighbour
+and left 931 false islets and slivers. Ground is now compared with the highest levelled water within 60 m, and low level ground counts as a creek's own sheet: 70 were left,
+mostly single cells, before a last pass for specks. The twelve largest places that changed were read off photos; all are water, and no quay moved.
+
+**Water colour**: a dock or boat in the photo tinted the drawn water brown and red. Where the photo is brighter than the places 6 m round it, the shader takes their
+brightness and the water type's own hue. The photo's forest class no longer puts ground in open water more than about 2 m from the edge.
+
+**A swapped setting, old**: `world.ts` wrote the water raster's and the forest floor's settings into each other's places (since 6B.0). Harmless where both rasters have the
+same size (pax, boulder); in nyc and pax_dev, where they differ, water types and shore distances were read from the wrong cell. Fixed.
+
+**Result**: pax has 1,299 decks, 34.1 km, the longest 248 m. pax_dev has none, rightly. Of 60 picked at random, 58 were piers and two were boat wakes; wakes are now
+refused (no bank within 30 m and nothing standing in the lidar). Work a frame, old shader / new with piers: marina from 60 m 21.8 / 22.2 ms, beside a pier 18.3 / 18.4,
+from above 17.5 / 17.9; repeat runs differ by 0.6. Turning the piers off saves nothing measurable, and they take 1 MB. (The display ran at 30 a second that day, so only the
+work compares.) Looked at in rain, snow, dusk, night and storm.
+
+**Still wrong**: some heads of T piers and short docks under crowns are missed; a wide ladder-shaped trestle near (-1537, -2117) is two thin decks; now and then a boat's inside
+is a short finger dock; decks may run a few metres past the bank; faint smudges of the photo's boats remain in the water from above.

@@ -11,8 +11,9 @@ each pixel belongs to. This stage writes one small raster over the region square
     regions/<r>/hydro/<i>_<j>.json   level-9 tiles: NHD flowlines narrower than the photo resolves (streams, ditches,
       canals the NDWI misses, mostly under canopy), [[kind, width_m, x0, y0, x1, y1, ...], ...] (kind 1 stream,
       2 canal/ditch), drawn by the runtime as water ribbons near the camera.
-    regions/<r>/water_nhd.png    8-bit open-water coverage from the NHD outlines (river, pond, lake, bay), up to 4096 px
-      over the square (pax_dev 1.25 m, pax 5 m): the runtime adds it to the photo's water off the canopy
+    regions/<r>/water_nhd.png    8 bit, up to 4096 px over the square (pax_dev 1.25 m, pax 5 m): open water the runtime adds
+      to the photo's, off the canopy. "nhd_coding" distance: metres to the water's edge, see shoreline(); coverage
+      (regions built before 19.8 or without 1 m heights): the NHD outlines (river, pond, lake, bay)
     manifest "water_info": {"file", "half_m", "px_m", "types", "counts"}
 
 Sources: the NHD high-resolution GeoPackages staged per HU8 watershed (prd-tnm, found through the WBD service),
@@ -212,6 +213,7 @@ def bake(r: Region) -> dict:
     if open_shapes:
         rfeat.rasterize([(g, 1) for g in open_shapes], out=fine, transform=from_origin(-half, half, pxf / 2, pxf / 2))
     fine = (fine.reshape(NF, 2, NF, 2).mean((1, 3)) * 255).astype(np.uint8)
+    shore = shoreline(r.slug, open_shapes, fine, half)     # (None: no levelled heights, the survey as it is)
 
     # flowlines: direction raster (nearest flowline wins) and narrow streams for the ribbon tiles
     dirx = np.zeros((N, N), np.float32)
@@ -321,7 +323,7 @@ def bake(r: Region) -> dict:
     rgba = np.stack([typ, np.clip(fx * 127 + 128, 0, 255), np.clip(fy * 127 + 128, 0, 255), a], -1).astype(np.uint8)
     out = reg.region_dir(r.slug)
     Image.fromarray(rgba, "RGBA").save(out / "water_info.png", optimize=True)
-    Image.fromarray(fine, "L").save(out / "water_nhd.png", optimize=True)
+    Image.fromarray(fine if shore is None else shore, "L").save(out / "water_nhd.png", optimize=True)
     hd = out / "hydro"
     hd.mkdir(exist_ok=True)
     for f in hd.glob("*.json"):
@@ -335,12 +337,80 @@ def bake(r: Region) -> dict:
     reg.update_layer(r.slug, "hydro", level=L9, tiles={k: len(v) for k, v in sorted(hydro.items())})
     reg.set_fields(r.slug, water_info={"file": "water_info.png", "half_m": half, "px_m": round(px, 4), "types": TYPES,
                                        "shore_coding": "d = (A/255)^2 * 1024 m", "counts_px": counts,
-                                       "nhd_file": "water_nhd.png", "nhd_px_m": round(pxf, 4)})
+                                       "nhd_file": "water_nhd.png", "nhd_px_m": round(pxf, 4),
+                                       "nhd_coding": "coverage" if shore is None else "distance"})
     reg.add_source(r.slug, {"name": "USGS National Hydrography Dataset (NHD, large scale)", "url": SERVICE,
                             "licence": "public domain (USGS)",
                             "used_for": "water_info.png: water type, flow direction, shore distance; hydro/ narrow streams"})
     return {"px_m": round(px, 2), "nhd": {"waterbody": len(wbs), "area": len(areas), "flowline": len(flows)},
             "types_px": counts, "photo_blobs": int(nl), "vetoed_blobs": vetoed, "refused_km2": round(float(refused.sum()) * px * px / 1e6, 3), "stream_pieces": nstream}
+
+
+SHORE_M = 8.0        # water_nhd.png as distance: 0..255 = 8 m ashore .. 8 m out, 127.5 the water's edge
+
+
+def shoreline(slug: str, shapes: list, nhd: np.ndarray, half: float) -> np.ndarray | None:
+    """The water's edge as a distance (WORKPLAN 19.8): from the levelled height model (tools/flatwater.py), which follows
+    quays to ~2 m where the survey is up to 20 m off, plus the survey's own water where that model has none: small ponds,
+    narrow creeks, and next to levelled water only ground no higher than it. A distance keeps a straight quay straight
+    between raster pixels many times wider than the edge."""
+    import flatwater
+    from rasterio import features as rfeat
+    from rasterio.transform import from_origin
+    from scipy import ndimage as ndi
+    np.save(_fsp.CACHE / slug / "nhd_open.npy", nhd)          # the survey alone: what flatwater checks itself against
+    m = flatwater.mask(slug)
+    if m is None:
+        return None
+    bits, px, h2 = m
+    n = bits.shape[0]
+    H = np.memmap(_fsp.CACHE / slug / "height_region.raw", np.float32, "r").reshape(n, n)
+    NF = nhd.shape[0]
+    out = np.zeros((NF, NF), np.uint8)
+    # the output's pixel centres on the height grid (corner samples, spacing px)
+    at = ((np.arange(NF) + 0.5) * (2 * half / NF) - half + h2) / px
+    pad, step = 64, 2048
+    for r0 in range(0, n, step):
+        a, b = max(r0 - pad, 0), min(r0 + step + pad, n)
+        flat = np.unpackbits(bits[a:b], axis=1)[:, :n].astype(bool)
+        sv = np.zeros(flat.shape, np.uint8)
+        if shapes:
+            rfeat.rasterize([(g, 1) for g in shapes], out=sv, transform=from_origin(-h2 - px / 2, h2 + px / 2 - a * px, px, px))
+        wet = flat | (sv > 0)
+        extra = (sv > 0) & ~flat
+        if extra.any() and flat.any():
+            d, (ri, ci) = ndi.distance_transform_edt(~flat, return_indices=True)
+            q = np.nonzero(extra & (d * px < 60.0))
+            z = np.array(H[a:b])
+            # against the highest levelled sheet near by: two surveys meet at sea with a step of 0.7 m between their waters,
+            # and the higher side's ragged edge is no land. Level ground just above the water is a creek's own sheet
+            k = 2 * int(60.0 / px) + 1
+            top = np.maximum(ndi.maximum_filter(np.where(flat, z, -1e4), k)[q], z[ri[q], ci[q]])
+            even = ndi.maximum_filter(z, 3) - ndi.minimum_filter(z, 3) < 0.05
+            dry = (z[q] > top + 0.25) & ~(even[q] & (z[q] < top + 0.8))
+            wet[q[0][dry], q[1][dry]] = False
+            wet = ndi.binary_opening(wet, iterations=1) | flat  # single cells left on a bank
+            lab, k = ndi.label(~wet)                             # specks left along such a seam
+            size = np.bincount(lab.ravel(), minlength=k + 1) * px * px
+            for i, sl in enumerate(ndi.find_objects(lab)):
+                if size[i + 1] < 120:
+                    c = lab[sl] == i + 1
+                    y0, x0 = max(sl[0].start - 20, 0), max(sl[1].start - 20, 0)
+                    w = (slice(y0, sl[0].stop + 20), slice(x0, sl[1].stop + 20))
+                    if flat[w].any() and z[sl][c].max() < z[w][flat[w]].max() + 0.4:
+                        wet[sl] |= c
+        if wet.all():
+            sd = np.full(wet.shape, 99.0, np.float32)
+        elif not wet.any():
+            sd = np.full(wet.shape, -99.0, np.float32)
+        else:
+            sd = ((ndi.distance_transform_edt(wet) - ndi.distance_transform_edt(~wet)) * px).astype(np.float32)
+            sd -= np.sign(sd) * px / 2                           # from cell centres to the edge between them
+        rows = np.flatnonzero((at >= r0) & (at < min(r0 + step, n)) if r0 + step < n else at >= r0)
+        if len(rows):
+            v = ndi.map_coordinates(sd, np.meshgrid(np.minimum(at[rows], n - 1) - a, np.minimum(at, n - 1), indexing="ij"), order=1)
+            out[rows] = np.clip(np.round((v / (2 * SHORE_M) + 0.5) * 255), 0, 255).astype(np.uint8)
+    return out
 
 
 def st_water(r: Region) -> dict:

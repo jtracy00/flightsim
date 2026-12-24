@@ -378,7 +378,7 @@ export class World {
       const bmp = await createImageBitmap(await (await fetch(`${this.base}/${wi.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       wiTex = d.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "water info" });
       d.queue.copyExternalImageToTexture({ source: bmp }, { texture: wiTex }, [bmp.width, bmp.height]);
-      this.gU.set([wi.half_m, wi.px_m, bmp.width, 1], 304);
+      this.gU.set([wi.half_m, wi.px_m, bmp.width, 1], 292);      // (GroundP.wi in world.wgsl)
       bmp.close();
       const nf = (wi as { nhd_file?: string }).nhd_file;
       if (nf && this.meta.files_extra?.includes(nf)) {
@@ -386,6 +386,7 @@ export class World {
         wnTex = d.createTexture({ size: [b2.width, b2.height], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "water nhd" });
         d.queue.copyExternalImageToTexture({ source: b2 }, { texture: wnTex }, [b2.width, b2.height]);
         b2.close();
+        if ((wi as { nhd_coding?: string }).nhd_coding === "distance") this.gU[295] = 2;      // metres to the water's edge, not coverage
       } else wnTex = d.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "water nhd (none)" });
     } else {
       wnTex = d.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "water nhd (none)" });
@@ -408,7 +409,7 @@ export class World {
       const bmp = await createImageBitmap(await (await fetch(`${this.base}/${flr.file}`)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       flTex = d.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm-srgb", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT, label: "floor" });
       d.queue.copyExternalImageToTexture({ source: bmp }, { texture: flTex }, [bmp.width, bmp.height]);
-      this.gU.set([flr.half_m, flr.px_m, bmp.width, 1], 292);
+      this.gU.set([flr.half_m, flr.px_m, bmp.width, 1], 304);      // (GroundP.fl)
       bmp.close();
     } else flTex = d.createTexture({ size: [1, 1], format: "rgba8unorm-srgb", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: "floor (none)" });
     // where pavement is plausible (tools/rb/paved.py, WORKPLAN 14.3)

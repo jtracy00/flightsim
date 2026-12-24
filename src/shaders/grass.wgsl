@@ -72,7 +72,7 @@ fn vnoise(p: vec2f) -> f32 {
   if (G.pv.w > 0.5) { m = vec4f(m.rg * textureSampleLevel(pMap, smp, vec2f(p.x + G.pv.x, G.pv.x - p.y) / (2.0 * G.pv.x), 0.0).r, m.ba); }   // paved.png: soil taken for asphalt
   let ph = textureSampleLevel(cPages, smp, uv, i32(C.x), 1.0);
   if (m.r + m.g > 0.3 || textureSampleLevel(cPages, smp, uv, i32(C.x), 2.0).a > 0.12) { return; }
-  if (G.wi.w > 0.5 && textureSampleLevel(wNhd, smp, vec2f(p.x + G.wi.x, G.wi.x - p.y) / (2.0 * G.wi.x), 0.0).r > 0.15) { return; }   // mapped water the photo misses
+  if (G.wi.w > 0.5 && textureSampleLevel(wNhd, smp, vec2f(p.x + G.wi.x, G.wi.x - p.y) / (2.0 * G.wi.x), 0.0).r > select(0.15, 0.48, G.wi.w > 1.5)) { return; }   // mapped water the photo misses
   for (var k = 0; k < i32(G.n.x); k++) {
     let W = G.rw[k]; let v = p - W.a.xy; let u = dot(v, W.a.zw);
     if (u > -1.0 && u < W.b.x + 1.0 && abs(v.x * W.a.w - v.y * W.a.z) < W.b.y + 0.4) { return; }

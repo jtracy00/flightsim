@@ -1,7 +1,7 @@
 {
  "version": 1,
- "sealed_at": "2026-12-24T00:34:16-0500",
- "tools_rev": "67f6b6f",
+ "sealed_at": "2026-12-24T11:06:20-0500",
+ "tools_rev": "05a2e21+dirty-tools",
  "sets": {
   "trees": "tools/make_trees.py (procedural, no outside data)",
   "ground": "tools/ground_textures.py from Poly Haven asphalt_04, grass_ground, forest_leaves_03, dry_ground_rocks, withered_grass, gravelly_sand, gravel_ground_01 and ambientCG Concrete034 (CC0)"
@@ -42,6 +42,8 @@
   "buildings/9_c.jpg": "93906e1d038add2ed91cf20fa3fdb803a80783eeb05e0b408a72de6c1c0a05fe",
   "buildings/9_n.png": "7f196af68a97c1813aae71f72182869d677ba4edc1c8d763a0067bc7bb4bead8",
   "buildings/materials.json": "3a07cdb97fdeafac3608fabdd7b70e70744b9931ddf039eb72b0286ad5e7c8c4",
+  "docks/docks.bin": "ae1cddae61f0693bfdc27bf8084949143a3a86ce91434d0cc5c6fc58fe92f768",
+  "docks/docks.json": "519289fc870897a38e039acbb9472f4bc727650d5b31d2176379802e79369dce",
   "ground/0_c.jpg": "ef6328eb4584ec41addf29610a41b4133e1522b3317a899c130e7a176e91d9ef",
   "ground/0_n.png": "d00e73ab89fe7ccabcdcd1d0a6d6f75e51a2258254d025a60e0e424af7aeb576",
   "ground/1_c.jpg": "c76d785d83113ab56069fa80cf2d23ed77d96af90caad98e1fc19be0a7c66389",

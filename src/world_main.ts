@@ -15,6 +15,7 @@ import { Water } from "./water";
 import { Trees } from "./trees";
 import { Scatter, regionVariants, treeVariants } from "./scatter";
 import { Cars } from "./cars";
+import { Docks } from "./docks";
 import { Props } from "./props";
 import { Obstacles } from "./obstacles";
 import { BuildingTiles } from "./buildings";
@@ -204,6 +205,17 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
       renderer.drawables.push(o);
       obstacles = o;
     } catch (e) { console.warn("obstacles", e); }
+  }
+
+  // piers and docks found in the photo (tools/rb/docks.py, WORKPLAN 19.8)
+  let docks: Docks | undefined;
+  if (params.get("docks") !== "0" && extra.includes("docks.json")) {
+    try {
+      const k = new Docks(gpu.device, world);
+      await k.load(renderer.frameLayout);
+      renderer.drawables.push(k);
+      docks = k;
+    } catch (e) { console.warn("docks", e); }
   }
 
   // forest everywhere else: grown around the camera from the world's vegetation tiles (tools/veg_tiles.py)
@@ -914,7 +926,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     document.body.appendChild(box);
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
-  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+  (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, docks, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {
