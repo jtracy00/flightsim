@@ -37,6 +37,8 @@ JET_REFINEMENTS.md
 tools/blender/*
 !tools/blender/tree_review.py
 !tools/blender/trees/
+!tools/blender/vehicles/
+!tools/blender/airfield/
 tools/cage/
 tools/gearfit/
 tools/loft/
