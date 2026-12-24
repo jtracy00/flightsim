@@ -29,7 +29,16 @@
  },
  "spray": {
   "kind": "pine",
-  "length_m": 0.55
+  "length_m": 0.55,
+  "set": "tuft",
+  "drawn_m": 0.95,
+  "shoots": 12,
+  "sub_per_m": 6,
+  "bundles_per_m": 380,
+  "brush_m": 0.22,
+  "wood_mm": 7,
+  "needle_w": 1.8,
+  "half_width": 0.42
  },
  "forms": {
   "forest": {
@@ -70,7 +79,12 @@
    },
    "l3": null,
    "spray_every_m": 0.12,
-   "spray_from": 0.4
+   "spray_from": 0.4,
+   "widths": [
+    0.65,
+    0.95,
+    1.4
+   ]
   },
   "open": {
    "sim_forms": [
@@ -111,7 +125,12 @@
    "l3": null,
    "spray_every_m": 0.22,
    "spray_from": 0.4,
-   "spray_scale": 1.9
+   "spray_scale": 1.0,
+   "widths": [
+    0.52,
+    0.9,
+    1.5
+   ]
   }
  },
  "flare": 0.2,
@@ -119,6 +138,6 @@
   4,
   8
  ],
- "spray_scale": 1.6,
+ "spray_scale": 0.85,
  "cross_cards": true
 }

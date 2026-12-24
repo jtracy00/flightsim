@@ -145,7 +145,7 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter:
   let nv = saturate(dot(n, V));
   let fres = 0.04 + 0.16 * pow(1.0 - nv, 5.0);   // rough cuticle: Fresnel rise is damped
   let ndh = saturate(dot(n, h));
-  let spec = fres * pow(ndh, 10.0) * 0.5 * saturate(ndl);
+  let spec = fres * pow(ndh, 10.0) * 0.12 * saturate(ndl);   // (0.5 frosted whole sprays white against the sun: 19.4)
   let skySpec = fres * 0.15 * ambientFor(reflect(-V, n));
   let direct = (base * diff + sss * trans) / PI + vec3f(spec);
   // Canopy multiple scattering: sunlight transmitted and reflected between leaves fills the crown's
@@ -289,7 +289,9 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
 // (one lookup, no colour written), then fsMesh / fsImp run at equal depth: once per visible sample.
 @fragment fn fsMeshZ(i: MVO) -> FOut {
   let ly = leafLayer(D.variant, i.uv.x, i.rel, i.idx >> 24u, inst[(i.idx & 0xffffffu) * 3u + 1u].w);
-  let a = textureSample(texA, smp, i.uv, ly).a;
+  var a = textureSample(texA, smp, i.uv, ly).a;
+  // a card seen nearly edge-on is a smear of its texture, not leaves: gone below about 5 degrees
+  if (i.uv.x < 0.5) { let ux = dpdx(i.uv); let uy = dpdy(i.uv); a *= smoothstep(0.05, 0.13, abs(ux.x * uy.y * 2.0 - ux.y * uy.x * 2.0) / max(4.0 * (ux.x * ux.x + uy.x * uy.x) + ux.y * ux.y + uy.y * uy.y, 1e-14)); }
   var o: FOut;
   o.c = vec4f(0.0, 0.0, 0.0, select(saturate((a - 0.45) / max(fwidth(a), 1e-4) + 0.5), veil(a * 1.3, i.pos.xy, floor(dot(i.rel, vec3f(1.7, 2.3, 1.1)))), ly != u32(vars[D.variant].info.y)));
   return o;

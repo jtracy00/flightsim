@@ -65,12 +65,14 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @group(0) @binding(1) var smp: sampler;
 @fragment fn fs(i: VO) -> @location(0) vec4f { return textureSampleLevel(src, smp, i.uv, 0.0); }
 // Alpha-tested foliage: keep coverage from shrinking with each mip (max of the 4 texels' alpha, softened).
+// 0.12, was 0.6 (19.4): plain averaging already keeps a branched spray's cover at the 0.45 cut-off to within 5 %; 0.6 closed the
+// gaps between its leaves by a third every two levels, and at 30 m a spray was a solid patch.
 @fragment fn fsAlpha(i: VO) -> @location(0) vec4f {
   let c = textureSampleLevel(src, smp, i.uv, 0.0);
   let d = vec2f(textureDimensions(src));
   let a = max(max(textureSampleLevel(src, smp, i.uv + vec2f(0.25, 0.25) / d, 0.0).a, textureSampleLevel(src, smp, i.uv - vec2f(0.25, 0.25) / d, 0.0).a),
               max(textureSampleLevel(src, smp, i.uv + vec2f(0.25, -0.25) / d, 0.0).a, textureSampleLevel(src, smp, i.uv - vec2f(0.25, -0.25) / d, 0.0).a));
-  return vec4f(c.rgb, mix(c.a, a, 0.6));
+  return vec4f(c.rgb, mix(c.a, a, 0.12));
 }`;
 
 export function generateMips(device: GPUDevice, tex: GPUTexture, alphaCoverage = false, onlyLayer?: number) {

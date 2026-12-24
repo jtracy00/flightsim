@@ -541,6 +541,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     else { H = 13 + 11 * tallness + 4 * nz; R = 4.8 + 1.0 * nz; }
     if (lt) { H = lt.h; R = lt.r; }
     else H *= 0.7 + 0.3 * sstep(0.3, 0.8, d);
+    const R0 = R;                       // (the near and the far copy of a tree must be the same model)
     if (job.far) R *= lt ? 1.4 : 1.7;   // a quarter of the trees: wider crowns keep the canopy closed from afar
     // a crown wide for its height (yards, field trees, gaps) is open-grown: forest models (crown radius ~0.19 x height)
     // squeezed to 2.2 x would draw it a third too narrow (4.2 canopy check), the open forms are 0.35-0.6 x
@@ -556,6 +557,10 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       const best = Math.min(...list.map(dq));
       fit = list.filter((i) => dq(i) < best + 0.1);
     }
+    // of those, the ones built about as wide for their height as this crown is (19.4): stretching stretches the leaves
+    const aspect = (i: number) => { const v = cfg.variants[i]; return Math.abs(Math.log((R0 / (lt ? v.cover_radius_m ?? v.crown_radius_m : v.crown_radius_m)) / (H / v.height_m))); };
+    const ba = Math.min(...fit.map(aspect));
+    fit = fit.filter((i) => aspect(i) < ba + 0.2);
     const vi = fit[Math.floor(hash(gx, gy, 8) * fit.length) % fit.length];
     const V = cfg.variants[vi];
     const sz = Math.max(0.2, H / V.height_m);

@@ -11,7 +11,7 @@
 # only, one card in six scaled up 2.4x to keep the crown's coverage. Written as glTF (Y up, metres) to
 # public/assets/trees/<species>_<form>_<k>_lod{1,2}.glb, listed in trees_blender.json (the sim uses them with
 # ?trees=blender, in place of the old library's variants of the same forms). Review renders: renders/trees/<species>_{side,top,close}.png.
-import bpy, json, math, os, random, struct, sys
+import bpy, fcntl, json, math, os, random, struct, sys
 import numpy as np
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -21,7 +21,7 @@ SP = json.load(open(os.path.join(os.path.dirname(__file__), "species", NAME + ".
 B = os.path.join(ROOT, "cache", "trees_build", NAME)
 SPRAYS = json.load(open(os.path.join(B, "sprays.json")))["sprays"]
 ASSETS = os.path.join(ROOT, "public", "assets", "trees")
-INDIVIDUALS = 2
+INDIVIDUALS = 3          # (2 repeated visibly along a road edge; each is ~4 MB of memory)
 
 
 def norm(v):
@@ -66,10 +66,15 @@ def grow_path(rng, start, d, length, n, curve_up, wobble):
     return pts
 
 
-def grow(form, rng):
+def grow(form, rng, k=0):
     F = SP["forms"][form]
     H = rng.uniform(*F["height_m"])
     R = rng.uniform(*F["radius_m"])
+    # slim, middling and wide individuals, at the widths the lidar's crowns ask for (19.4): one shape for all was drawn squeezed to half
+    # or pulled out to 2.2 x its width, and its leaves with it
+    wide = F["widths"][k % len(F["widths"])] if "widths" in F else 1.0
+    if wide != 1.0:
+        R = sum(F["radius_m"]) / 2 * wide * rng.uniform(0.95, 1.05)
     cb = F["crown_base"] * H
     p_exp = math.log(0.5) / math.log(F["widest_at"])
     env = lambda t: R * max(math.sin(math.pi * min(max(t, 0), 1) ** p_exp), 0) ** F["blunt"]
@@ -142,7 +147,7 @@ def grow(form, rng):
         b1 = Branch(grow_path(rng, p, d, length, 8, L1["curve_up"] * length / R, L1["wobble"]),
                     min(rr * L1["radius_frac"] * (0.6 + 0.6 * length / R), rr * 0.8), 0.012, 1)
         branches.append(b1)
-        n2 = max(1, int(L2["per_m"] * b1.length * rng.uniform(0.8, 1.2)))
+        n2 = max(1, int(L2["per_m"] / max(1.0, wide) ** 0.8 * b1.length * rng.uniform(0.8, 1.2)))
         for j in range(n2):
             t2 = 0.2 + 0.8 * (j + rng.uniform(0, 1)) / n2
             p2, d1, r1 = b1.at(t2)
@@ -382,14 +387,13 @@ def review(trees):
 
 def main():
     meta_path = os.path.join(ASSETS, "trees_blender.json")
-    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
-    meta = {k: v for k, v in meta.items() if v.get("species") != NAME}
+    meta = {}
     trees = []
     for form in SP["forms"]:
-        for k in range(INDIVIDUALS):
+        for k in range(SP.get("individuals", INDIVIDUALS)):
             name = f"{NAME}_{form}_{k}"
             rng = np.random.default_rng(abs(hash((NAME, form, k))) % 2**32 if False else [ord(c) for c in name])
-            t = grow(form, rng)
+            t = grow(form, rng, k)
             t["name"] = name
             lods = [build_lod(t, lod, 1) for lod in (1, 2)]
             t["lod1"] = lods[0]
@@ -413,8 +417,13 @@ def main():
             print(f"{name}: {h:.1f} m, crown r {r:.1f} m, base {t['cb']:.1f} m, {len(t['sprays'])} sprays, "
                   f"tris LOD1 {len(lods[0][3])}, LOD2 {len(lods[1][3])}")
             trees.append(t)
-    json.dump(meta, open(meta_path, "w"), indent=2)
-    review(trees)
+    with open(meta_path + ".lock", "w") as lk:                     # (several species may be built at once)
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        old = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+        meta = {**{k: v for k, v in old.items() if v.get("species") != NAME}, **meta}
+        json.dump(meta, open(meta_path, "w"), indent=2)
+    if "--no-review" not in ARGS:
+        review(trees)
 
 
 main()

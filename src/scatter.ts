@@ -28,7 +28,9 @@ const HERO_TINTS: Record<string, number[]> = { deciduous: [0.336, 0.486, 0.332],
 // per-channel gain measured overhead at 400 m, scatter on vs off over the same forest (match the photo).
 // Blue x 1.22 (was 1.45 alone, 2026-12-18): from straight above, pax's canopy rendered B/G 0.64 against the photo's
 // 0.705 (sRGB, forest only, photo-matched sun) and more saturated (0.43 vs 0.35); raising blue fixes both (4.8).
-export const CANOPY_GAIN = [1.7, 1.05, 1.45 * 1.22];
+// x 1.25 / 1.13 / 1.25 (19.4): the leaves' waxy shine, cut to a quarter because it frosted sprays white close up, had been part of that match;
+// half of what it gave from straight above is put back here (from the side the forest had hardly changed).
+export const CANOPY_GAIN = [1.7 * 1.25, 1.05 * 1.13, 1.45 * 1.22 * 1.25];
 // Evergreens take the deciduous tint, a little less red (4.8, 2026-12-18): from straight above, the pax photo's
 // pine stand is as bright as its hardwoods (linear luma 0.038 vs 0.035) and only slightly bluer (R/G 0.67 vs
 // 0.71). The hero tint made pines 2.5x darker; since the scatter also puts pines where the photo is darkest, that
@@ -61,9 +63,6 @@ export async function treeVariants(): Promise<TreeVariant[]> {
     const forms = new Set(Object.values(b).map((v) => (v as { form: string }).form));
     for (const n of Object.keys(a)) if (forms.has(a[n].form)) a[n] = { ...a[n], form: `replaced_${a[n].form}` };
     Object.assign(a, b);
-    // the cedar is still the old library's model, without the species shading the Blender trees carry: lit through like
-    // a broadleaf, its dense cone drew lime green. Scale-leaf foliage: Douglas fir's dense-needle values
-    if (a.tree_cedar_a) Object.assign(a.tree_cedar_a, { crown_transmittance: b.douglas_fir_forest_0?.crown_transmittance ?? 0.15, canopy_scatter: b.douglas_fir_forest_0?.canopy_scatter ?? 0.3 });
   }
   return Object.keys(a).sort().map((n) => ({
     name: n, kind: a[n].kind, form: a[n].form, height_m: a[n].height_m, crown_radius_m: a[n].crown_radius_m,

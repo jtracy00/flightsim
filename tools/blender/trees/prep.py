@@ -114,7 +114,8 @@ def main() -> None:
     sp = json.loads((Path(__file__).parent / "species" / f"{name}.json").read_text())
     out = ROOT / "cache" / "trees_build" / name / "src"
     out.mkdir(parents=True, exist_ok=True)
-    leaves(sp, out)
+    if sp["leaves"].get("source"):                               # (redcedar has no blades to scan: sprays.py draws its cords)
+        leaves(sp, out)
     bark(sp, out)
 
 

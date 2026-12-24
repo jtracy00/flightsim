@@ -29,7 +29,19 @@
  },
  "spray": {
   "kind": "fir",
-  "length_m": 0.4
+  "length_m": 0.4,
+  "set": "flat",
+  "drawn_m": 0.85,
+  "shoots": 20,
+  "sub_per_m": 11,
+  "bundles_per_m": 420,
+  "needle_deg": [
+   45,
+   80
+  ],
+  "needle_w": 3.0,
+  "wood_mm": 6,
+  "half_width": 0.44
  },
  "forms": {
   "forest": {
@@ -71,7 +83,12 @@
    "l3": null,
    "spray_every_m": 0.2,
    "spray_from": 0.3,
-   "leader_sprays": 26
+   "leader_sprays": 26,
+   "widths": [
+    0.75,
+    1.001,
+    1.3
+   ]
   },
   "open": {
    "sim_forms": [
@@ -112,7 +129,12 @@
    "l3": null,
    "spray_every_m": 0.2,
    "spray_from": 0.3,
-   "leader_sprays": 26
+   "leader_sprays": 26,
+   "widths": [
+    0.7,
+    1.001,
+    1.4
+   ]
   }
  },
  "flare": 0.2,
@@ -120,7 +142,7 @@
   2,
   3
  ],
- "spray_scale": 2.2,
+ "spray_scale": 0.881,
  "cross_cards": true,
  "crown_transmittance": 0.25,
  "canopy_scatter": 0.2

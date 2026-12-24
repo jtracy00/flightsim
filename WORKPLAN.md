@@ -2592,3 +2592,31 @@ timed in the same hour on the same warm Mac.
   masts, hold signs (no taxiway names in the data).
 - **Still wrong**: Boulder's photo still has the flat aircraft under the models; big transport aircraft in Pax's photo stay flat; Hornets carry no unit markings;
   the ramps' positions are a rule, not a record of any day.
+
+### 19.4 Trees
+Against the photos in `reference/trees/photos`, worst first:
+- **Leaves half a metre long.** A spray was one shoot of 20 leaves drawn 1.3 to 1.9 times life size. `sprays.py` now builds a real twig system of
+  the size it is drawn at: a main twig, side shoots (in pairs on maples), leaves of true size on stalks, 80 to 190 a spray, bundles of needles
+  round the shoot ends on pines. The leaves underneath and further in are darker, so a spray no longer goes flat green at 30 m.
+- **Solid patches at middle distance.** The atlas mips swelled each leaf (coverage +33 % every two levels); they now hold it within a few percent.
+- **Stretched foliage.** Lidar crowns are slimmer or wider than the models were, so models were squeezed to half or pulled to 2.2 x width. Each form
+  now has a slim, a middling and a wide individual at the widths the lidar asks for, and the placer takes the closest. Three individuals a form, not two.
+- **Frosting.** The leaves' waxy shine turned sunlit sprays white: cut to a quarter; half of what it gave from straight above went back into the tint.
+- **Edge-on cards** smeared into streaks: gone below about 5 degrees.
+- **Eastern redcedar** is a species of its own (`eastern_redcedar.json`, cords of scale leaves); the last old-library tree is out of the regions.
+- **Bare twigs** follow the new sprays: fine twigs, no orange stars.
+
+Old and new, same Mac, one after the other (busy ms a frame; GPU memory 1.51 to 1.62 GB with vehicles and airfield models):
+
+| view | before | after |
+|---|---|---|
+| forest 150 m | 18.7 | 17.3 |
+| forest edge 60 m | 25.7 | 23.2 |
+| under the trees | 17.6 | 15.8 |
+| forest 1500 m | 17.6 | 17.8 |
+| bare forest 150 m | 23.7 | 21.9 |
+| tree line 20 m | 10.1 | 10.0 |
+
+Colour against the old match: 1500 m within 1 %, straight down at 400 m 6 % darker.
+**Still wrong**: desert plants keep their old sprays; needles don't show singly beyond 15 m; pine crowns are rounder than a loblolly's flat tiers;
+trunks are smooth tubes with a bark picture.

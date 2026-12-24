@@ -25,9 +25,14 @@
  },
  "spray": {
   "kind": "alternate",
-  "length_m": 0.6
+  "length_m": 0.6,
+  "set": "single",
+  "drawn_m": 0.95,
+  "shoots": 9,
+  "sub_per_m": 3.5,
+  "half_width": 0.4
  },
- "spray_scale": 1.35,
+ "spray_scale": 0.933,
  "flare": 0.45,
  "forms": {
   "forest": {
@@ -70,7 +75,12 @@
     "len_frac": 0.45
    },
    "spray_every_m": 0.26,
-   "spray_from": 0.35
+   "spray_from": 0.35,
+   "widths": [
+    0.65,
+    1.0,
+    1.45
+   ]
   },
   "open": {
    "sim_forms": [
@@ -113,7 +123,12 @@
    },
    "spray_every_m": 0.45,
    "spray_from": 0.35,
-   "spray_scale": 1.6
+   "spray_scale": 1.106,
+   "widths": [
+    0.52,
+    0.9,
+    1.6
+   ]
   }
  }
 }
