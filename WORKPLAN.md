@@ -2623,8 +2623,9 @@ trunks are smooth tubes with a bark picture.
 
 ### 19.5 Clouds
 Against `reference/sky/photos`, worst first (all in `clouds.wgsl` and `atmosphere.wgsl`; no new textures, so no Blender volumes were needed):
-- **Flat, dark storm undersides.** More relief at two smaller sizes, light through the thin places twice as strong, grey instead of blue, and
-  half of the haze in front of a near storm is in its shade. `storm_belly` brightness (5th, 50th, 95th percentile) was 32, 49, 104.
+- **Flat, dark storm undersides.** More small relief, light through the thin places twice as strong, grey instead of blue, and
+  half of the haze in front of a near storm is in its shade. `storm_belly` brightness (5th, 50th, 95th percentile) was 32, 49, 104 and is 38, 61, 122;
+  the photo has 52, 84, 159, so it is still darker than that photo.
 - **Four storm shapes in a square.** A slow field over 200 km makes each round of them up to 30 % lower. Slimming them the same way tore the
   flanking towers loose from their storm and was dropped. The four shapes themselves are still four.
 - **Towers cut off square.** Found by looking down from 9 km: the bell under a storm went on up through its top. It now ends 4.5 km up.
