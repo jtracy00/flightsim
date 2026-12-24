@@ -37,6 +37,7 @@ from shapely.geometry import shape
 
 sys.path.insert(0, str(Path(__file__).parent))
 import bldg  # noqa: E402
+import flatwater  # noqa: E402
 import footprint  # noqa: E402
 from webtiles import ROOT, ROOT_DIR, cache_dir, dehaze, haze_at, haze_field, world  # noqa: E402
 from rb import truecolour  # noqa: E402
@@ -503,6 +504,10 @@ def tile(w, lid: Path, naip: Naip, hz, i: int, j: int, hero: list):
             if G is not None and got and no_roof(w["name"], got, G, x0, y1).all():
                 DROPS["no_roof"] = DROPS.get("no_roof", 0) + 1; continue
             recs += got
+    wet = afloat(w["name"], recs, nd, share, rgbn, x0, y1)
+    if wet.any():
+        DROPS["afloat"] = DROPS.get("afloat", 0) + int(wet.sum())
+        recs = [b for b, q in zip(recs, wet) if not q]
     front_dirs(recs, roads, x0, y1, r5)
     return recs
 
@@ -578,6 +583,72 @@ def no_roof(slug: str, recs: list, G, x0: float, y1: float) -> np.ndarray:
     rs = [np.array(b["o"], float).reshape(-1, 2) for b in recs]
     m2 = np.array([shapely.Polygon(r).area for r in rs])
     return np.array([roof_score(r, G, x0, y1) for r in rs]) < roof_floor(slug, np.array([r.mean(0) for r in rs]), m2)      # (NaN: never)
+
+
+# What stands on open water (WORKPLAN 19.7). The lidar sees a moored yacht as a block 3-6 m tall, and in a marina they came
+# out as brick sheds afloat. But most "buildings" on Pax's water are real: boathouses and covered docks. Read off photo
+# sheets of all 165 there; a record on the levelled water goes when it is
+#   gone    the photo shows plain water under it (a ship or barge that lay there when the lidar flew; glint, a sandbar)
+#   a deck  flat and under 3 m: a pier
+#   leaves  returns scattered as in a crown
+#   boats   light and dark side by side, on a surface with little plane in it; or rows of hulls with water between them
+WET_MIN = 0.25                   # least share of a footprint over water to be judged at all
+DECK_H = 3.0
+
+
+def afloat(slug: str, recs: list, nd: np.ndarray, share: np.ndarray | None, rgbn: np.ndarray, x0: float, y1: float) -> np.ndarray:
+    """which records are boats, piers or nothing on open water (grids of 1 m, north-west corner (x0, y1))"""
+    from PIL import Image, ImageDraw
+    out = np.zeros(len(recs), bool)
+    n = nd.shape[0]
+    wat = flatwater.window(slug, x0, y1, n, RES) if recs else None
+    if wat is None or not wat.any():
+        return out
+    rms = None
+    for q, b in enumerate(recs):
+        o = np.array(b["o"], float).reshape(-1, 2)
+        P = np.stack([o[:, 0] - x0, y1 - o[:, 1]], 1)
+        lo, hi = np.maximum(P.min(0).astype(int) - 14, 0), np.minimum(P.max(0).astype(int) + 15, n)
+        if (hi - lo < 3).any():
+            continue
+        s = (slice(lo[1], hi[1]), slice(lo[0], hi[0]))
+        if not wat[s].any():
+            continue
+        im = Image.new("1", tuple(int(v) for v in hi - lo))
+        ImageDraw.Draw(im).polygon([tuple(v) for v in P - lo], fill=1)
+        m = np.asarray(im)
+        on = wat[s][m].mean() if m.any() else 0.0
+        if on < WET_MIN:
+            continue
+        if b["r"] < DECK_H:
+            out[q] = True
+            continue
+        if rms is None:
+            a = ndimage.grey_closing(np.nan_to_num(nd), size=3)
+            rms = plane_rms(a, 3)
+        e = ndimage.binary_erosion(m)
+        e = e if e.sum() >= 8 else m
+        g = rgbn[s].astype(np.float32)
+        far = ndimage.binary_dilation(m, iterations=10)
+        ring = far & ~ndimage.binary_dilation(m, iterations=3) & wat[s]      # the water round it
+        if ring.sum() < 20:
+            continue
+        Y = g[..., :3].mean(-1)
+        if (np.abs(g - np.percentile(g[ring], 30, axis=0)).max(-1)[m] < 14).mean() >= 0.4:
+            out[q] = True
+            continue
+        if on < 0.6:
+            continue                        # half ashore: a house on the quay
+        sd = float(Y[e].std())
+        lab, k = ndimage.label(m & (rms[s] < 0.15) & (a[s] >= 2.2))
+        big = np.bincount(lab.ravel())[1:].max() / m.sum() if k else 0.0
+        sh = float(np.nan_to_num(share[s])[e].mean()) if share is not None else 1.0
+        tex = float(np.median(np.abs(Y - ndimage.median_filter(Y, 5))[e]))
+        dark = float((Y[e] < np.percentile(Y[ring], 30) + 14).mean())
+        boat = sd >= 24 and tex >= 6.5 and sh + big < 1.0 and m.sum() < 210
+        rows = sd >= 35 and tex > 8.5 and dark > 0.1 and m.sum() > 500
+        out[q] = sh < 0.2 or boat or rows
+    return out
 
 
 FRONT_M = 60.0      # a road farther than this from the footprint's centre gives the building no front
@@ -862,6 +933,7 @@ def main():
     idx = {"level": L, "tiles": dict(m.get("layers", {}).get("buildings", {}).get("tiles", {}))}
     save_idx = lambda: region.update_layer(w["name"], "buildings", level=L, tiles=idx["tiles"], format=2, dense_urban=dense) if not a.out else None
     t0 = time.time()
+    flatwater.mask(w["name"])                    # once here, so the workers find it on disk
     with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(w["name"], dense)) as ex:
         for n, (k, recs) in enumerate(ex.map(_one, keys)):
             if recs is None:

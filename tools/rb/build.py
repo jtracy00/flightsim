@@ -461,8 +461,8 @@ CODE = {"plan": ["rb/discover.py"], "fetch_elevation": ["rb/surround.py", "rb/el
         "bake_surroundings": ["webtiles.py", "rb/surround.py", "rb/truecolour.py"],
         "bake_terrain": ["webtiles.py", "rb/elevation.py"], "roads": ["rb/roads.py"], "airfields": ["airfields.py"],
         "bake_imagery": ["rb/imagery.py", "webtiles.py", "bldg.py", "rb/truecolour.py"], "lidar": ["lidar_tiles.py"], "veg": ["veg_tiles.py"],
-        "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py"], "forest_type": ["rb/forest_type.py"],
-        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py"], "water": ["rb/water.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/shade.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "paved": ["rb/paved.py"], "night": ["rb/night.py", "rb/ramps.py"], "season": ["rb/season.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
+        "buildings": ["buildings_tiles.py", "bldg.py", "footprint.py", "lean.py", "flatwater.py"], "forest_type": ["rb/forest_type.py"],
+        "trees": ["tree_detect.py", "chm.py", "tree_exclude.py", "bldg.py", "flatwater.py"], "water": ["rb/water.py"], "features": ["rb/features.py", "rb/streets.py", "rb/boats.py", "rb/shade.py", "rb/vehicles.py"], "obstacles": ["rb/obstacles.py"], "bridges": ["rb/bridges.py"], "fields": ["rb/fields.py"], "floor": ["rb/floor.py"], "paved": ["rb/paved.py"], "night": ["rb/night.py", "rb/ramps.py"], "season": ["rb/season.py"], "pack": ["pack.py", "pack_codec.ts", "../src/codec.ts"], "finalize": ["region.py", "shape_check.py"]}
 # Stages whose outputs a stage reads: when one of them ran after it, it is stale too.
 DEPS = {"bake_terrain": ["fetch_elevation", "fetch_surroundings"],
         "bake_surroundings": ["fetch_surroundings", "fetch_far", "bake_terrain", "bake_imagery"],
@@ -686,7 +686,10 @@ def build(r: Region, only: list[str], force: list[str], area: tuple | None = Non
     bg_pool.shutdown()
     if area:                                   # look-dev: flyable straight away
         import region as reg
-        reg.seal(r.slug)
+        if (reg.region_dir(r.slug) / "pack.bin").exists() and not reg.load(r.slug).get("pack"):
+            print("the tiles are newer than pack.bin: the sim reads the tiles; run --force pack,finalize to ship", flush=True)
+        else:
+            reg.seal(r.slug)
     print(f"build {r.slug}: finished in {(time.time() - t0) / 60:.1f} min", flush=True)
     print(report(r), flush=True)
 

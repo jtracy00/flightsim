@@ -1,0 +1,7 @@
+{"version": 1, "set": "marina", "size": [1280, 800], "time": 40, "sun": {"az": 205, "el": 34}, "clouds": 0, "exposure": {"ground": 10, "air": 6, "split_m": 20}, "world": "pax",
+ "shots": {
+  "boats_60m": {"at": [-4120, 5100, 60], "look": [-4200, 5300, 0], "fov": 60},
+  "marina_top": {"at": [-4200, 5090, 260], "look": [-4200, 5262, 0], "fov": 60},
+  "marina_25m": {"at": [-4090, 5140, 25], "look": [-4230, 5230, 0], "fov": 60},
+  "boathouses": {"at": [-3760, 4990, 45], "look": [-3830, 5120, 0], "fov": 60}
+ }}

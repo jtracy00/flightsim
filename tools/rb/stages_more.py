@@ -56,6 +56,9 @@ def detail_tiles(r: Region) -> list[tuple[int, int]]:
     reach = detail_m(r)
     S = ROOT / 2 ** 9
     lid = _fsp.CACHE / r.slug / "lidar"
+    named = r.extra.get("tiles")               # --tiles: just these (19.7)
+    if named:
+        return [t for t in r.tiles(9) if f"{t[0]}_{t[1]}" in named]
     out = []
     for i, j in r.area_tiles(9):
         x0, y0 = -ROOT / 2 + i * S, -ROOT / 2 + j * S

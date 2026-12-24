@@ -2672,7 +2672,7 @@ show, the mirrored ray stops at 600 m, and a storm draws one shadow map a frame 
 60 frames a second holds in the median of most still views, not of the forest edge, nor in the chase view.
 
 **Still wrong, ranked**
-1. Marina at pax: brick and stone sheds standing in the water, a few trees among the boats (building and tree rules, not the models).
+1. ~~Marina at pax: sheds and trees standing in the water~~ (fixed, 19.7). What is left there: docks and piers are hardly visible under the drawn water.
 2. Smudges in the ground photo where cars were taken out; a dark patch shows beside parked cars at eye level.
 3. The shelf cloud is too bright and blue, and a band instead of a wedge; storm shapes repeat, only their height differs.
 4. Pine crowns are rounder than loblolly's flat tiers; trunks are smooth tubes; desert plants still have the old sprays.
@@ -2685,3 +2685,31 @@ Blender-baked cloud volumes (not tried: the worst cloud faults were in light and
 
 **Superseded, for a decision** (nothing deleted): the old procedural trees `public/assets/trees/trees.json`, `tree_{cedar,hardwood,pine}*`, `leaf5_*`, 23 MB; only the small look-dev areas and
 `?trees=old` still use them. `renders/b8_nyc`, `renders/b8_pax`, 46 MB, are comparison folders from an earlier phase.
+
+### 19.7 Marina: nothing on the water that isn't there (2026-12-24)
+**Cause**: the lidar sees a moored yacht as a block 3 to 6 m tall and its mast as a small crown, so they became sheds and trees. The two water maps
+could not veto them: the national survey is up to 20 m off along the quay, and the photo's water test stops at every boat.
+
+**New water map** (`tools/flatwater.py`): the government height model is levelled exactly flat over open water, with boats and docks taken out. Cells that
+differ by under 3 mm from their neighbours, in sheets over 2000 m2 that the survey or photo partly confirms, are water. It follows the quay to about 2 m.
+
+**Buildings**: being on water is no reason to go. All 165 building records on Pax's water were read off photo sheets, and 107 are real boathouses and covered
+docks. A record goes when the photo shows plain water there, when it is a flat deck under 3 m (a pier), or when it is rough, scattered and light beside dark
+(boats). Against those hand labels: 49 of 53 false ones caught; two debatable real ones lost (a houseboat, one small boathouse). Still there: a few boats and a sandbar.
+
+**Trees**: a crown over water moves its trunk to the bank if that is within 4 m, stays if the photo is green there (reeds, islets), and goes otherwise.
+The first version took 360 real reed-bed shrubs off a pond in pax_dev; the greenness test came from that.
+
+**Run**: pax_dev counted first (nothing lost, 22 trunks moved ashore), then the four marina tiles, looked at in the sim, then the rest of pax. 49 building records,
+282 trees and 18 shrubs taken out, 950 trunks moved ashore. The rules were applied to the existing records (`tools/flatwater.py pax`), so nothing else in them changed;
+`features` ran again on the 19 affected tiles (`region.py build --tiles`), so boats could be found where the sheds had been, then `night` and `pack`.
+Future builds use the same rules inside the building and tree stages.
+
+**Not run**: nyc. The same rules would take out 138 of 213 records there (ships and barges of 2013 standing as blocks in the rivers), checked on a photo sheet only.
+Boulder has two islands with a "building" on them.
+
+**Result**: 3D boats 669 to 679, `region.py verify` and `shape_check` OK. Marina from 60 m, old packed region against new: 20.3 to 20.9 ms of work a frame (boats stand close where
+the sheds were); ramp view 13.4 to 13.6. (The display was pacing both at 30 frames a second that day, so only the work is comparable.)
+
+**Next here**: a strip of the quay and car park is still drawn as water, because the drawn shoreline adds the national survey. The new water map could replace it. Docks as models
+would go with that. Covered docks still wear shop or warehouse walls down to the water.

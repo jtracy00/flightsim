@@ -35,6 +35,7 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chm as chmlib  # noqa: E402
+import flatwater  # noqa: E402
 import tree_exclude as exclude  # noqa: E402
 import bldg  # noqa: E402
 
@@ -617,6 +618,7 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
         rec = np.concatenate([rec, g])
     roof = roof_heights(slug, i, j, B, n)
     rec = clear_walls(rec, roof, ex["water"] | ex["runway"] | ex["building"] | ex["road"], B, n)
+    rec = flatwater.trees_ashore(slug, key, rec)
     out = out_dir(slug, variant)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / f"{key}.bin", "wb") as f:
@@ -633,7 +635,7 @@ def run_tile(slug: str, key: str, variant: str = DEFAULT) -> tuple[str, int, flo
             sh = np.concatenate([shrubs(big0, B, n, bad | dbig, veg, key, pv), dry_shrubs(big0, B, n, bad, dry, key, pv)])
         else:
             sh = shrubs(big0, B, n, bad, veg, key, pv)
-        sh = clear_walls(sh, roof, bad, B, n)
+        sh = flatwater.trees_ashore(slug, key, clear_walls(sh, roof, bad, B, n))
         u = _fsp.REGIONS / slug / "u"
         u.mkdir(exist_ok=True)
         if len(sh):
@@ -713,6 +715,7 @@ def main() -> None:
     lid = _fsp.CACHE / a.slug / "lidar"
     keys = [k for k in a.only.split(",") if k != "none"] if a.only else sorted(f.name[:-8] for f in lid.glob("*_chm.tif"))
     t0, total = time.time(), 0
+    flatwater.mask(a.slug)                              # once here, so the workers find it on disk
     counts = {}
     with ProcessPoolExecutor(a.jobs) as ex:
         for k, n, dt in ex.map(run_tile, [a.slug] * len(keys), keys, [a.variant] * len(keys)):
