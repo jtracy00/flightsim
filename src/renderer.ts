@@ -373,7 +373,7 @@ export class Renderer {
       }
     }
     this.lastSplits = splits;
-    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > 300 || set.sunDir[2] < 0 || (!!wt && wt.sheet > 0.9 && wt.cover > 1.1));   // (nor does a shadow show under a closed deck)
+    const { vp: svp, texel, update } = this.cascades(cam, s.sunDir, splits, near0, agl > (wt && wt.storm > 0.5 ? 60 : 300) || set.sunDir[2] < 0 || (!!wt && wt.sheet > 0.9 && wt.cover > 1.1));   // (nor does a shadow show under a closed deck)
 
     const fl = this.flash = lightning(wt, this.time, cam.pos);
     if (this.lastCam && dt > 1e-4) {

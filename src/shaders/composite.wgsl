@@ -223,6 +223,8 @@ fn toPx(ndc: vec2f) -> vec2i { return vec2i(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y
 fn wetGround(c: vec3f, film: f32, rel: vec3f, frag: vec2f) -> vec3f {
   let dist = length(rel); let V = -rel / dist; let w = rel.xy + F.camPos.xy;
   let px = dist * 2.0 * F.tanHalfFovY / F.viewport.y; let foot = px / max(V.z, 0.04);
+  // looked down on from afar it mirrors next to nothing
+  if (dist > 250.0 && (0.02 + 0.98 * pow(1.0 - V.z, 5.0)) * film < 0.03) { return c; }
   let pool = smoothstep(0.80, 0.97, film);
   // the stones of the paving break a thin film up; standing water lies flat until a drop strikes it
   var g = vec2f(0.0);
@@ -239,10 +241,10 @@ fn wetGround(c: vec3f, film: f32, rel: vec3f, frag: vec2f) -> vec3f {
   }
   let N = normalize(vec3f(-g, 1.0));
   let fr = (0.02 + 0.98 * pow(1.0 - saturate(dot(N, V)), 5.0)) * film;
-  if (fr < 0.012) { return c; }
+  if (fr < 0.016) { return c; }
   var R = reflect(-V, N); R.z = max(R.z, 0.008); R = normalize(R);
   let sky = mirrorSky(R);
-  if (dist > 1500.0) { return c * (1.0 - fr) + sky * fr; }
+  if (dist > 600.0) { return c * (1.0 - fr) + sky * fr; }
   // walk the mirrored ray over the screen
   let a = F.viewProj * vec4f(rel, 1.0); let bd = F.viewProj * vec4f(R, 0.0);
   var L = 600.0; if (bd.w < 0.0) { L = min(L, (a.w - 0.2) / -bd.w); }
@@ -275,7 +277,7 @@ fn wetGround(c: vec3f, film: f32, rel: vec3f, frag: vec2f) -> vec3f {
     let em = textureLoad(emisTex, i, 0); v += em.rgb * (1.0 - em.a);
     sum += v;
   }
-  let edge = smoothstep(1.0, 0.85, abs(pr.x)) * smoothstep(1.0, 0.9, pr.y);
+  let edge = smoothstep(1.0, 0.85, abs(pr.x)) * smoothstep(1.0, 0.9, pr.y) * smoothstep(600.0, 400.0, dist);
   return c * (1.0 - fr) + mix(sky, sum / 4.0, edge) * fr;
 }
 

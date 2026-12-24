@@ -161,10 +161,11 @@ fn stormAt(q: vec3f, y: f32) -> vec4f {
   let v = stormAt(vec3f(p.xy * PER, y), y);
   textureStore(outN, id, vec4f(v.x / 1000.0, v.y, v.z / 1000.0, v.w / 1000.0));
 }
-var<private> squat: f32 = 1.0;     // how many times lower than its shape the last storm looked up stands
+var<private> squat: f32 = 1.0;     // how many times lower than its shape the storms round the sample stand (squatAt, once a step)
+// the four shapes come round every PER; a slow field over four of those makes each round of them taller or lower
+fn squatAt(xy: vec2f) { if (F.wx[1].x > 0.0) { squat = 1.0 + 0.42 * smoothstep(0.42, 0.62, n3(vec3f((xy - drift()) / (PER * 4.0), 0.87)).g); } }
 fn stormVol(xy: vec2f, y0: f32) -> vec4f {
-  // the four shapes come round every PER; a slow field over four of those makes each round of them taller or lower
-  let v = n3(vec3f(xy / (PER * 4.0), 0.87)).g; squat = 1.0 + 0.42 * smoothstep(0.42, 0.62, v); let y = y0 * mix(1.0, squat, step(0.0, y0));
+  let y = y0 * mix(1.0, squat, step(0.0, y0));
   let n = f32(textureDimensions(stormT).z); let k = clamp((y - SLOW) / (SHIGH - SLOW), 0.5 / n, 1.0 - 0.5 / n);
   return textureSampleLevel(stormT, rep, vec3f(xy / PER, k), 0.0) * vec4f(1000.0, 1.0, 1000.0, 1000.0);
 }
@@ -485,6 +486,7 @@ fn trace(id: vec2u, carried: bool) {
       foot = t * F.tanHalfFovY * 5.0 / f32(dim.y);
       var st = max(s0, t * 0.0085) * (1.0 + 0.03 * run);
       var p = F.camPos + dir * t; var zz = hgt(t, z0, dir.z);
+      squatAt(p.xy);
       if (skip) {
         // clear air: as far as the nearest hull allows
         let away = -dens(p.xy, zz, 3, 0.0);
@@ -655,6 +657,7 @@ fn terr(p: vec2f) -> f32 { return 0.0; }
   let S = F.sunDir; let D = cTop() - cBase();
   let sz = max(S.z, 0.1);
   let len = D * 0.98 / sz;
+  squatAt(xy);
   var tau = 0.0;
   for (var k = 0; k < 18; k++) {
     let f = (f32(k) + 0.5) / 18.0;

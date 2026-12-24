@@ -40,11 +40,14 @@ against photos like the trees.
 16. Weather, sky and light (built 2026-12-23)
 17. Night: ground lights (built)
 18. Seasons (built 2026-12-23)
+19. Realism pass: rain, vehicles, airfield models, trees, clouds (built 2026-12-24)
 
 ---
 
 ## Open threads (read this first in a new session)
 
+- **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
+  trees with true-size leaves, storm undersides and dusk. Results per step in 19.1-19.6; what is left is ranked in 19.6.
 - **Phase 18 (seasons) is built** (2026-12-23). Left over: snow on cars and masts, winter frame time (18.1: the ground seen through bare trees is what is left), an eye-level spring photo.
 Loose ends, so none gets lost between sessions. Each says where it lives now. Strike items when done.
 
@@ -75,9 +78,10 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
   its targets aren't met on this M1, and the gap is measured (see 11's Results). Build small areas first (`pax_dev`, 2 sq mi, cold in
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
-- Snapshot gallery: `renders/snapshots/` (27 pictures: pax, boulder, nyc; terrain, night, jet orbits, wingtip vapour,
+- Snapshot gallery: `renders/snapshots/` (49 pictures: pax, boulder, nyc; terrain, weather, vehicles, ramp, night, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
-  and again with `&fly=approach` (pax and nyc once more with `&shots=night`), all with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
+  and again with `&fly=approach` (pax and nyc once more with `&shots=night`; on pax with `&shots=p19` also `sim.snapshots([...])` for the
+  rain, vehicle, ramp, tree and storm pictures by name), all with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
   (rest of `renders/` ignored). Captures now hold the jet still and wait until everything has loaded.
 - Imagery cache: when a view wants more colour pages than the cache holds, the detail distance shrinks to what fits (`World.fitCache`,
   `stats.detailFit`; 1 = full). The spare pages hold what lies ahead (`World.ring`).
@@ -2639,3 +2643,45 @@ clear dusk 12.5 to 11.6. The cloud pass alone is 0.1 to 0.4 ms dearer in storms.
 
 Still wrong: the shelf stays brighter and bluer than its photo; seen side on it is a band, not a wedge; cumulus bases far off run together in
 stripes; storm shapes repeat, only their height differs.
+
+### 19.6 Checks, timings and what is left
+**Checked**: default summer, spring, autumn, winter and snow, every weather, dusk and night at pax; seasons, storm and night at Boulder; rain, storm, dusk
+and night at nyc (not nyc in snow). No console errors from the sim. `region.py verify` OK for pax, boulder, nyc, knhk, pax_dev and luke_dev: the shared asset
+list had gone stale when the tree library was rebuilt, and nyc had not been sealed since Phase 18.
+
+**Timings**, old code against new, same warm Mac, 1280x800 (`baselines/2026-12-23_p19/after.json`):
+
+| view | busy ms old | new | p95 old | new |
+|---|---|---|---|---|
+| region 1500 m | 18.8 | 19.3 | 33.4 | 33.4 |
+| runway final | 16.6 | 15.7 | 18.6 | 18.6 |
+| suburb 150 m | 17.7 | 17.4 | 33.3 | 33.2 |
+| water 300 m | 21.2 | 21.5 | 35.1 | 35.3 |
+| forest 150 m | 21.9 | 20.5 | 35.3 | 34.4 |
+| bare forest 150 m | 24.2 | 22.4 | 35.3 | 35.2 |
+| forest edge 60 m | 26.2 | 24.5 | 35.2 | 35.3 |
+| rain, eye level | 16.7 | 17.1 | 18.5 | 31.8 |
+| rain 300 m | 19.7 | 19.3 | 34.1 | 33.4 |
+| ramp 30 m | 13.7 | 13.7 | 18.6 | 17.9 |
+| car park 30 m | 17.0 | 16.6 | 31.9 | 32.4 |
+| snow, eye level | 18.1 | 17.7 | 33.4 | 33.3 |
+
+Rain at eye level is the one view whose slow frames got worse. In flight, mean frame, cockpit / chase: fair 22.1 / 26.7 old, 22.5 / 27.7 new; rain 22.5 / 27.9, 22.7 / 27.8;
+storm 28.2 / 32.9, 25.8 / 31.5. The last pair came after a speed-up: storms had been 1.5 to 2 ms slower in flight, so puddles are no longer worked out where none can
+show, the mirrored ray stops at 600 m, and a storm draws one shadow map a frame above 60 m. GPU memory: +113 MB (1.51 to 1.62 GB).
+60 frames a second holds in the median of most still views, not of the forest edge, nor in the chase view.
+
+**Still wrong, ranked**
+1. Marina at pax: brick and stone sheds standing in the water, a few trees among the boats (building and tree rules, not the models).
+2. Smudges in the ground photo where cars were taken out; a dark patch shows beside parked cars at eye level.
+3. The shelf cloud is too bright and blue, and a band instead of a wedge; storm shapes repeat, only their height differs.
+4. Pine crowns are rounder than loblolly's flat tiers; trunks are smooth tubes; desert plants still have the old sprays.
+5. Car lamps have ragged edges closer than about 2 m; moving traffic is still lights only.
+6. A mirror in a puddle loses what the top of the screen cuts off; roofs do not look wet.
+7. Snow ground in the ramp view has greenish patches; a cedar under a lamp at night is too green.
+
+**Dropped**: slimmer storms (their side towers came loose); traffic signals, dock pieces, approach-light masts, hold signs and a larger ship (no reliable data to place them, or not reached);
+Blender-baked cloud volumes (not tried: the worst cloud faults were in light and shape, not in the noise).
+
+**Superseded, for a decision** (nothing deleted): the old procedural trees `public/assets/trees/trees.json`, `tree_{cedar,hardwood,pine}*`, `leaf5_*`, 23 MB; only the small look-dev areas and
+`?trees=old` still use them. `renders/b8_nyc`, `renders/b8_pax`, 46 MB, are comparison folders from an earlier phase.

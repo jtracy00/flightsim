@@ -882,11 +882,15 @@ fn fs(i: VOut) -> FOut {
   alb *= mix(1.0, mix(0.66, 0.58, paved), rainW);
   rough = mix(rough, 0.38, rainW * paved);
   var pool = 0.0;
-  if (rainW > 0.0) {
+  // (not worked out where none can show: on slopes, under woods, and past a pixel of 3 m, where only its share is left)
+  let bare = 1.0 - saturate(mw.a * i.hasMat);
+  if (rainW > 0.0 && pfw >= 3.0) { pool = 0.12 * rainW * paved; }
+  if (rainW > 0.0 && pfw < 3.0 && ng.z > 0.985 && max(paved, bare) > 0.05) {
     // water stands where paving has sunk: a metre to a few across, with a clean edge, more of them in some places than others
     let q = i.world.xy + 1.3 * vec2f(vn(i.world.xy * 0.7), vn(i.world.xy * 0.7 + 31.0));
     let hol = vn(q * 0.24) * 0.62 + vn(q * 0.83 + 9.0) * 0.38 + (vn(i.world.xy * 0.03) - 0.5) * 0.42;
-    pool = smoothstep(0.66 - 0.04 * paved, 0.70 - 0.04 * paved, hol) * rainW * smoothstep(0.985, 0.998, ng.z) * mix(0.6 * smoothstep(0.60, 0.72, vn(i.world.xy * 0.021 + 5.0)) * (1.0 - saturate(mw.a * i.hasMat)), 1.0, paved);
+    pool = smoothstep(0.66 - 0.04 * paved, 0.70 - 0.04 * paved, hol) * rainW * smoothstep(0.985, 0.998, ng.z) * mix(0.6 * smoothstep(0.60, 0.72, vn(i.world.xy * 0.021 + 5.0)) * bare, 1.0, paved);
+    pool = mix(pool, 0.12 * rainW * paved, smoothstep(1.5, 3.0, pfw));
   }
   // forest floor where the shadow map is too coarse for single crowns: the ground seen between crowns lies mostly
   // in their shade, which texels of metres smear to grey (Boulder and pax from 1500 m: 6 points too few dark pixels
