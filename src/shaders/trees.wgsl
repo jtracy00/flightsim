@@ -23,6 +23,16 @@ const IMP_SHADE_FLOOR: f32 = 0.3;   // impostor sunlight never below this share 
 // interiors (0.38 before) and less light scattered through the crown (0.18)
 const CROWN_DARK: f32 = 0.22;
 const CROWN_SCATTER: f32 = 0.10;
+// Phase 20.4: a crown is a heap of leaf clumps, each lit on top and dark where it meets the next: light and dark over 2-3 m, in
+// mesh space, so mesh and baked impostor carry the same clumps
+fn clump(p: vec3f) -> f32 {
+  let q = p + 0.7 * sin(p.yzx * 0.9 + vec3f(1.3, 4.1, 2.2));
+  let s = sin(q * vec3f(2.05, 1.85, 2.6));
+  return mix(0.62, 1.14, smoothstep(-0.55, 0.45, s.x * s.y + s.y * s.z * 0.6 + s.z * s.x * 0.6));
+}
+// needles in sun are olive, not the blue-green a broadleaf canopy takes from the sky (Green Mountain's ponderosas: 110 115 70)
+const NEEDLE = vec3f(1.16, 1.24, 0.90);
+fn needle(cls: f32) -> vec3f { return select(vec3f(1.0), NEEDLE, cls < 0.5); }
 const LEAF_GAIN: f32 = 1.6;   // in-engine canopy shading compensation (render-from-above vs ortho canopy)
 
 fn rotZ(p: vec3f, a: f32) -> vec3f {
@@ -33,7 +43,7 @@ fn rotZ(p: vec3f, a: f32) -> vec3f {
 // leaf colour: per-tree tint (species x form x NAIP brightness), per-tree hue variation, crown depth
 fn crownAO(local: vec3f, vi: VarInfo) -> f32 {
   let d = saturate(length((local - vi.crown.xyz) / vi.radii.xyz));
-  return mix(CROWN_DARK, 1.0, pow(d, 1.6));
+  return mix(CROWN_DARK, 1.0, pow(d, 1.6)) * clump(local);
 }
 // horizontal stretch of a lidar crown (4.8: the ellipse of its N/E/S/W extents), world x and y; 0 = round
 fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f(ax, 1.0 / ax); }
@@ -62,7 +72,11 @@ const IMP_SKY_OCC: f32 = 1.0;
 fn leafColour(tc: vec3f) -> vec3f { return mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))) * LEAF_HUE, tc, 0.3); }
 // per-tree variation, mostly brightness: from straight above the photo's crowns differ in R/G by only 0.02 (SD
 // over 3 m, pax); the wider swing this had (R/G +-5 %) read as olive and yellow crowns in a green canopy (4.8)
-fn hueVar(rnd: f32) -> vec3f { return mix(vec3f(0.9, 0.93, 0.83), vec3f(1.04, 1.06, 0.9), rnd); }
+// (20.4: seen from the side trees differ more, in brightness first; a second number of the tree's own leans it to yellow or blue)
+fn hueVar(rnd: f32) -> vec3f {
+  let k = fract(rnd * 17.31) - 0.5;
+  return mix(vec3f(0.80, 0.83, 0.73), vec3f(1.12, 1.14, 0.98), rnd) * vec3f(1.0 + 0.09 * k, 1.0 + 0.02 * k, 1.0 - 0.22 * k);
+}
 
 // ---- the time of year (WORKPLAN Phase 18). Each tree has its own days: species first, then its random number.
 // the crowns' colour between the satellite's mean for the same woods and weeks and the Shenandoah photos (reference/seasons)
@@ -215,7 +229,7 @@ fn leafAt(i: MVO) -> Leaf {
   let r = i.rel.xy / an;
   let p = vec3f(vec2f(cs.x * r.x + cs.y * r.y, cs.x * r.y - cs.y * r.x) / b.x, i.rel.z / b.y);   // mesh space
   let e = (p - crown) / radii;
-  o.ao = mix(CROWN_DARK, 1.0, pow(saturate(length(e)), 1.6));                                          // crownAO
+  o.ao = mix(CROWN_DARK, 1.0, pow(saturate(length(e)), 1.6)) * clump(p);                                          // crownAO
   // outward normal of the crown's ellipsoid at this point (world): the crown as a volume facing the sun
   let q = e / radii;
   o.cn = vec3f(vec2f(cs.x * q.x - cs.y * q.y, cs.y * q.x + cs.x * q.y) / an, q.z);
@@ -227,7 +241,7 @@ fn leafAt(i: MVO) -> Leaf {
     let down = saturate(-dv.z / max(length(dv), 1.0));
     gain += 0.14 - 0.24 * smoothstep(0.35, 0.95, down);
   }
-  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * gain;
+  o.tint = c.rgb * hueVar(b.w) * needle(vars[D.variant].sea.x) * LEAF_GAIN * gain;
   o.rnd = b.w;
   return o;
 }
@@ -273,7 +287,8 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   // right half of the atlas is bark: it keeps its own colour (the leaf tint/gain is for foliage only)
   let bark = i.uv.x > 0.5;
   var tc = t.rgb;
-  if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85; }   // bark: greyer, real trunks are muted
+  if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85;   // bark: greyer, real trunks are muted; plates and the dark between them
+    let bl = dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)); tc *= clamp(pow(bl / 0.09, 0.9), 0.62, 2.0) * select(vec3f(1.0), vec3f(1.12, 1.0, 0.86), vars[D.variant].sea.x < 0.5); }
   else { tc = leafColour(tc); }
   var base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
   let cls = vars[D.variant].sea.x;
@@ -382,7 +397,7 @@ struct IVO {
   o.crownC = vec3f(a.xy + rotZ(vec3f(vi.crown.xy * b.x * aniso(c), 0.0), a.w).xy, a.z + vi.crown.z * b.y);
   o.crownR = max(vi.radii.xyz, vec3f(0.1)) * vec3f(b.x * aniso(c), b.y);
   o.quv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-  o.tint = c.rgb * hueVar(b.w) * LEAF_GAIN * D.gain;
+  o.tint = c.rgb * hueVar(b.w) * needle(vi.sea.x) * LEAF_GAIN * D.gain;
   o.frames = vec4u(base, base + 1u, base + u32(IMP_N), base + u32(IMP_N) + 1u);
   o.fw = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
   o.yaw_var = vec2f(a.w, b.w);
@@ -550,6 +565,6 @@ struct BOut { @location(0) alb: vec4f, @location(1) nrm: vec4f };
   else { tc = leafColour(tc); }
   o.alb = vec4f(tc * i.ao, 1.0);
   // a: bark 0; foliage 0.5 + 0.5 * crown depth term (1 = outer shell, lower = deep inside the crown)
-  o.nrm = vec4f(n * 0.5 + 0.5, select(0.5 + 0.5 * saturate((i.ao - 0.38) / 0.62), 0.0, i.uv.x > 0.5));
+  o.nrm = vec4f(n * 0.5 + 0.5, select(0.5 + 0.5 * saturate((i.ao - CROWN_DARK) / (1.0 - CROWN_DARK)), 0.0, i.uv.x > 0.5));
   return o;
 }

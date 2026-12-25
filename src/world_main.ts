@@ -15,6 +15,8 @@ import { Water } from "./water";
 import { Trees } from "./trees";
 import { Scatter, regionVariants, treeVariants } from "./scatter";
 import { Cars } from "./cars";
+import { Traffic } from "./traffic";
+import { Boating } from "./boating";
 import { Docks } from "./docks";
 import { Landmarks } from "./landmarks";
 import { Props } from "./props";
@@ -185,14 +187,21 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     } catch (e) { console.warn("building tiles", e); }
   }
 
-  // parked vehicles found in the photo (tools/rb/features.py, WORKPLAN 6.5)
+  // lamps after dark (made here: the traffic and the lamp posts ask it about the roads)
+  const night = params.get("night") === "0" ? undefined : new NightLights(gpu.device, world, world.base, renderer.frameLayout, renderer.lampMap, renderer.frameBuf);
+  if (night) renderer.setNight(night);
+
+  // parked vehicles found in the photo (tools/rb/features.py, WORKPLAN 6.5), and the ones that drive (20.5)
   let cars: Cars | undefined;
   if (params.get("cars") !== "0") {
     try {
-      const c = new Cars(gpu.device, world);
+      const t = params.get("traffic") === "0" ? undefined : new Traffic(world, night);
+      await t?.load();
+      const c = new Cars(gpu.device, world, t);
       await c.load(renderer.frameLayout);
       renderer.drawables.push(c);
       cars = c;
+      if (night) night.traffic = t;
     } catch (e) { console.warn("cars", e); }
   }
 
@@ -249,6 +258,14 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   renderer.drawables.splice(renderer.drawables.indexOf(world), 1);
   renderer.drawables.push(world);
   if (cars) renderer.drawables.push(cars.under);
+  if (cars?.traffic) {
+    try {
+      const b = new Boating(gpu.device, world);
+      await b.load(renderer.frameLayout);
+      renderer.drawables.push(b);
+      cars.boating = b;
+    } catch (e) { console.warn("boats", e); }
+  }
   // grass at the camera's feet, after the terrain (it reads the terrain's tiles of this frame)
   const grass = new Grass(gpu.device, world, renderer.frameLayout);
   renderer.drawables.push(grass);
@@ -266,8 +283,6 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     season.state = { on: true, doy: dayOf(params.get("date")!), snow: Number(params.get("snow") ?? 0) };
     if (params.get("sunel") == null) settings.sunDir = season.sun(Number(params.get("time") ?? 12));
   }
-  const night = params.get("night") === "0" ? undefined : new NightLights(gpu.device, world, world.base, renderer.frameLayout, renderer.lampMap, renderer.frameBuf);
-  if (night) renderer.setNight(night);
 
   // parked aircraft, lamps, signs and lights on their posts (WORKPLAN 19.3): with the other solid things, before the ground
   let props: Props | undefined;

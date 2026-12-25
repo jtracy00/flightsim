@@ -8,6 +8,7 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
+import type { Traffic } from "./traffic";
 import frameWGSL from "./shaders/frame.wgsl?raw";
 import wgsl from "./shaders/night.wgsl?raw";
 
@@ -17,6 +18,7 @@ const HPS: C3 = [1, 0.46, 0.11], LED: C3 = [1, 0.95, 0.76], WARM: C3 = [1, 0.70,
 const RED: C3 = [1, 0.03, 0.01], GREEN: C3 = [0.04, 1, 0.28], BLUE: C3 = [0.03, 0.14, 1], AMBER: C3 = [1, 0.42, 0.02], OFF: C3 = [0, 0, 0];
 
 const STRIDE = 40;                 // bytes a lamp (night.wgsl L)
+const NEAR_MAX = 3000;
 const JET_MAX = 16;                // the last places in the lamp buffer are the jet's
 const SPRITES = 1 << 18, BEAMS = 1 << 13;      // most lights and headlight pools drawn at once
 /** maps of the light on the ground: metres per texel; each MAP texels square */
@@ -107,7 +109,7 @@ export class NightLights implements Drawable {
   }
 
   /** share of light the satellite saw at a point, 0-1 (1 everywhere in a region without its picture) */
-  private lit(x: number, y: number): number {
+  lit(x: number, y: number): number {
     const s = this.sat;
     if (!s) return 0.5;
     const i = Math.floor((x + s.half) / (2 * s.half) * s.n), j = Math.floor((s.half - y) / (2 * s.half) * s.n);
@@ -232,7 +234,7 @@ export class NightLights implements Drawable {
     return { list, poles };
   }
   /** the parts of a road that do not run through a tunnel under water (night.json, tools/rb/night.py) */
-  private above(p: number[]): number[][] {
+  above(p: number[]): number[][] {
     if (!this.tunnel.size) return [p];
     const out: number[][] = [];
     let run: number[] = [];
@@ -422,7 +424,7 @@ export class NightLights implements Drawable {
     const d = this.device;
     this.lamps = d.createBuffer({ size: this.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: "lamps" });
     d.queue.writeBuffer(this.lamps, 0, this.data);
-    this.cars = d.createBuffer({ size: ca.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: "traffic" });
+    this.cars = d.createBuffer({ size: ca.byteLength + NEAR_MAX * 48 + 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: "traffic" });
     d.queue.writeBuffer(this.cars, 0, ca);
     this.cullG = d.createBindGroup({ layout: this.cullLayout, entries: [this.frame, this.lamps, this.cars, ...this.out, this.args].map((buffer, binding) => ({ binding, resource: { buffer } })) });
     this.version++;
@@ -430,6 +432,10 @@ export class NightLights implements Drawable {
     console.log(`night lights: ${N} lamps, ${cn} car places, ${Math.round(performance.now() - t0)} ms`);
   }
   private carData!: Float32Array;
+  /** the cars that drive near by have bodies (src/traffic.ts): their lamps are theirs, and the ones placed by the clock begin beyond */
+  traffic?: Traffic;
+  private nearWas = 0;
+  private near = new Float32Array(NEAR_MAX * 12);
   /** the renderer rebinds the glow picture when it arrives */
   onGlow?: () => void;
 
@@ -538,10 +544,16 @@ export class NightLights implements Drawable {
       if (q && Math.hypot(q.x - cam[0], q.y - cam[1]) < 6000 + q.r && this.carHeights(q)) this.device.queue.writeBuffer(this.cars!, q.first * 48, this.carData, q.first * 12, q.n * 12);
     }
     this.device.queue.writeBuffer(this.lamps, this.stats.lamps * STRIDE, this.jet);
+    // record: place, how much of it is there, | its way (sin, cos), slope, -1 | seed, range of the bodies, 0, 0
+    let near = 0; const nb = this.near, tr = this.traffic, R = tr?.on ? tr.range : 0;
+    nb.fill(0);
+    tr?.each(cam, (x, y, z, h, slope, fade, a) => { if (near >= NEAR_MAX) return; nb.set([x, y, z, fade, Math.sin(h), Math.cos(h), slope, -1, a.seed, a.len / 2, 0, 0], near++ * 12); });
+    this.device.queue.writeBuffer(this.cars!, this.stats.cars * 48, nb, 0, Math.max(near, this.nearWas) * 12); this.nearWas = near;
+    this.device.queue.writeBuffer(this.cars!, (this.stats.cars + NEAR_MAX) * 48, new Float32Array([R, 0, 0, 0]));
     this.device.queue.writeBuffer(this.args, 0, new Uint32Array([0, 1, 0, 0, 0, 1, 0, 0]));
     const cp = enc.beginComputePass({ label: "lamps in view", timestampWrites: ctx.ts?.("lamps") as GPUComputePassTimestampWrites | undefined });
     cp.setBindGroup(0, this.cullG!);
-    [this.stats.lamps + JET_MAX, this.stats.cars].forEach((n, k) => { cp.setPipeline(this.cull[k]); cp.dispatchWorkgroups(Math.ceil(n / 64)); });
+    [this.stats.lamps + JET_MAX, this.stats.cars + near].forEach((n, k) => { cp.setPipeline(this.cull[k]); cp.dispatchWorkgroups(Math.ceil(n / 64)); });
     cp.end();
     // the light maps follow the camera; one is redrawn a frame, the finest first
     for (let k = 0; k < TEXELS.length; k++) {

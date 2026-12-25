@@ -28,6 +28,8 @@ export class GroundLines {
   private haveHydro = new Set<string>();
   private haveFeat = new Set<string>();
   private haveRoads = new Set<string>();
+  /** the region has fitted city streets */
+  get streets() { return this.haveRoads.size > 0; }
   private centre: [number, number] | null = null;
   private dirty = false;
   count = 0;

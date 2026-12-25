@@ -141,10 +141,15 @@ export class Trees implements Drawable {
     let vo = 0, io = 0;
     geoms.forEach((g, gi) => {
       const n = g.positions.length / 3, k = 1 / posScale(bound[gi >> 1], vars[gi >> 1].height_m / 2);
+      // a loblolly carries its needles in flat tiers with sky between them: the sprays are drawn together toward every
+      // second metre of height, each side of the crown at its own (WORKPLAN 20.4)
+      const tiers = /^loblolly/.test(vars[gi >> 1].name);
       for (let i = 0; i < n; i++) {
         const o = vo + i;
+        const [px, py, pz] = [g.positions[i * 3], g.positions[i * 3 + 1], g.positions[i * 3 + 2]];
+        const lift = tiers && g.uvs[i * 2] < 0.5 ? 0.30 * Math.sin((pz * 2 * Math.PI) / 2.3 + 1.6 * Math.sin(Math.atan2(py, px) * 2) - 0.35 * Math.hypot(px, py)) : 0;
         for (let c = 0; c < 3; c++) {
-          V16[o * 8 + c] = sn(g.positions[i * 3 + c] * k, 32767);
+          V16[o * 8 + c] = sn((g.positions[i * 3 + c] + (c === 2 ? lift : 0)) * k, 32767);
           V8[o * 16 + 8 + c] = sn(g.normals[i * 3 + c], 127);
         }
         V16[o * 8 + 3] = sn(g.uvs[i * 2], 32767);

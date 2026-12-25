@@ -6,12 +6,17 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
+import type { Traffic } from "./traffic";
+import type { Boating } from "./boating";
 import carsWGSL from "./shaders/cars.wgsl?raw";
 
 const L = 9;
 const RANGE_M = 900;            // the photo's levels 13 and 12 (cars removed) are used about this far at 1280 px
 const MAX_AGL = 1500;
 const MAX_CARS = 40000;
+const MAX_MOVING = 3000;
+const HULLS = [[0.90, 0.90, 0.88], [0.90, 0.90, 0.88], [0.86, 0.87, 0.88], [0.90, 0.90, 0.88], [0.12, 0.18, 0.32]];
+const KERB_M = 480;             // cars parked by rule along city streets (Traffic.kerbs) are drawn this far
 const FLOATS = 16;              // x y z heading | scale along, across, up, kind | r g b seed | slope along, across, boat, 0
 const NAMES = ["sedan", "hatch", "suv", "pickup", "van", "boxtruck", "semi", "bus", "open", "cabin", "sail", "work"];
 const LODS = 3;
@@ -73,10 +78,14 @@ export class Cars implements Drawable {
   lodAt = [32, 90];
   stats = { tiles: 0, cars: 0, pending: 0, tris: 0 };
   private dirty = false;
+  /** the cars that drive (src/traffic.ts), sorted anew every frame */
+  private mov?: { buf: GPUBuffer; data: Float32Array<ArrayBuffer>; counts: number[]; offsets: number[]; seen: number[]; bins: number[][]; out: number[][]; all: Float32Array };
+  /** boats under way (src/boating.ts), drawn with them */
+  boating?: Boating;
   /** places taken by something else (parked aircraft, src/props.ts) */
   taken?: (x: number, y: number) => boolean;
 
-  constructor(private device: GPUDevice, private world: World) {}
+  constructor(private device: GPUDevice, private world: World, readonly traffic?: Traffic) {}
 
   async load(frameLayout: GPUBindGroupLayout) {
     const lay = this.world.meta.layers as unknown as Record<string, { tiles?: Record<string, number> } | undefined>;
@@ -99,6 +108,11 @@ export class Cars implements Drawable {
       { binding: 0, resource: tex.createView({ dimension: "2d-array" }) },
       { binding: 1, resource: d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4 }) }] });
     this.inst = d.createBuffer({ size: MAX_CARS * FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: "cars" });
+    if (this.traffic) {
+      const n = NAMES.length * LODS;
+      this.mov = { buf: d.createBuffer({ size: MAX_MOVING * FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: "moving cars" }), data: new Float32Array(MAX_MOVING * FLOATS), all: new Float32Array(MAX_MOVING * FLOATS),
+        counts: new Array(n).fill(0), offsets: new Array(n).fill(0), seen: new Array(n).fill(0), bins: Array.from({ length: n }, () => []), out: Array.from({ length: n }, () => []) };
+    }
     const mod = shader(d, SCENE_PRELUDE + carsWGSL, "cars.wgsl");
     const layout = d.createPipelineLayout({ bindGroupLayouts: [frameLayout, bgl] });
     const vbufs: GPUVertexBufferLayout[] = [
@@ -161,7 +175,8 @@ export class Cars implements Drawable {
         const sh = boat ? Math.sqrt(sl * sw) : Math.min(1.06, Math.max(0.95, 1 + (sl - 1) * 0.35));
         // (a hull is white or pale far more often than the average of its deck and seats says)
         const col = boat ? (seed < 0.8 ? [0.90, 0.90, 0.88] : paint(c[5], c[6], c[7], seed)) : paint(c[5], c[6], c[7], seed);
-        o.set([x, y, 0, deg, sl, sw, sh, kind, col[0], col[1], col[2], seed, 0, 0, boat ? 1 : 0, 0], k);
+        const own = c[9] ? [c[5] / 255, c[6] / 255, c[7] / 255] : col;
+        o.set([x, y, 0, deg, sl, sw, sh, kind, own[0], own[1], own[2], seed, 0, 0, boat ? 1 : 0, c[9] ? 1 : 0], k);
       }
       if (boat) { o[k + 2] = hgt(x, y); return; }
       const h = (deg * Math.PI) / 180, fx = Math.sin(h), fy = Math.cos(h), a = len * 0.3, b = wid * 0.42;
@@ -185,9 +200,10 @@ export class Cars implements Drawable {
     }
     for (const k of want) if (!this.tiles.has(k) && !this.pending.has(k)) {
       this.pending.add(k);
-      this.world.files.json(`f/${k}.json`).catch(() => null).then((j) => {
+      Promise.all([this.world.files.json(`f/${k}.json`).catch(() => null), this.traffic?.ready(k)]).then(([j]) => {
         this.pending.delete(k);
-        this.tiles.set(k, { key: k, cars: [...((j?.cars ?? []) as number[][]).filter((c) => !this.taken?.(c[0], c[1])), ...((j?.boats ?? []) as number[][]).map((b) => [...b, 1])], at: -1 });
+        const found = ((j?.cars ?? []) as number[][]), kerb = (this.traffic?.on ? this.traffic.kerbs(k) : []).filter((c) => !found.some((f) => (f[0] - c[0]) ** 2 + (f[1] - c[1]) ** 2 < 25));
+        this.tiles.set(k, { key: k, cars: [...kerb, ...((j?.cars ?? []) as number[][]).filter((c) => !this.taken?.(c[0], c[1]) && !(this.traffic?.on && this.traffic.onLane(c[0], c[1]))), ...((j?.boats ?? []) as number[][]).map((b) => [...b, 1])], at: -1 });
         this.dirty = true;
       });
     }
@@ -206,7 +222,7 @@ export class Cars implements Drawable {
     let n = 0;
     for (const t of this.tiles.values()) for (let i = 0; i < t.cars.length; i++) {
       const v = t.inst!, k = i * FLOATS, dx = v[k] - cam[0], dy = v[k + 1] - cam[1], dz = v[k + 2] - cam[2], d2 = dx * dx + dy * dy;
-      if (d2 > RANGE_M * RANGE_M || n >= MAX_CARS) continue;
+      if (d2 > (v[k + 15] ? KERB_M * KERB_M : RANGE_M * RANGE_M) || n >= MAX_CARS) continue;
       const kind = v[k + 7], big = Math.max(1, this.kinds[kind].length / 5), d0 = Math.sqrt(d2 + dz * dz), d = d0 / big;
       const along = dx * fwd[0] + dy * fwd[1] + dz * fwd[2], off = Math.sqrt(Math.max(0, d0 * d0 - along * along)), inView = off * ca - along * sa < this.kinds[kind].length;
       if (!inView && d0 > 420) continue;          // (nor does its shadow reach the picture)
@@ -217,35 +233,80 @@ export class Cars implements Drawable {
     let o = 0, tris = 0;
     per.forEach((p, q) => {
       this.offsets[q] = o; this.seen[q] = p.length; this.counts[q] = p.length + out[q].length; tris += p.length * this.kinds[Math.floor(q / LODS)].lods[q % LODS][1] / 3;
-      for (const l of [p, out[q]]) for (const [v, k] of l) all.set(v.subarray(k, k + FLOATS), o++ * FLOATS);
+      for (const l of [p, out[q]]) for (const [v, k] of l) {
+        all.set(v.subarray(k, k + FLOATS), o * FLOATS);
+        if (v[k + 15]) { const f = Math.min(1, (KERB_M - Math.hypot(v[k] - cam[0], v[k + 1] - cam[1])) / 70); if (f < 1) for (let c = 4; c < 7; c++) all[o * FLOATS + c] *= Math.max(f, 0.01); }
+        o++;
+      }
     });
     if (n) this.device.queue.writeBuffer(this.inst, 0, all);
     this.stats = { tiles: this.tiles.size, cars: n, pending: this.pending.size, tris };
   }
 
+  /** the driving ones where they are now */
+  private drive(cam: ArrayLike<number>, fwd: ArrayLike<number>, halfAngle: number, time: number) {
+    const m = this.mov!, ca = Math.cos(Math.min(3.1, halfAngle)), sa = Math.sin(Math.min(3.1, halfAngle)); let n = 0;
+    for (const b of m.bins) b.length = 0; for (const b of m.out) b.length = 0;
+    const put = (x: number, y: number, z: number, h: number, slope: number, fade: number, a: { kind: number; scale: number; col: number[]; seed: number }, boat: number) => {
+      if (n >= MAX_MOVING || fade <= 0.02) return;
+      const dx = x - cam[0], dy = y - cam[1], dz = z - cam[2], d0 = Math.hypot(dx, dy, dz), big = Math.max(1, this.kinds[a.kind].length / 5), d = d0 / big;
+      const along = dx * fwd[0] + dy * fwd[1] + dz * fwd[2], off = Math.sqrt(Math.max(0, d0 * d0 - along * along)), inView = off * ca - along * sa < this.kinds[a.kind].length;
+      if (!inView && d0 > 160) return;
+      const k = n * FLOATS, o = m.all, s = a.scale * fade;
+      o[k] = x; o[k + 1] = y; o[k + 2] = z; o[k + 3] = (h * 180) / Math.PI; o[k + 4] = s; o[k + 5] = boat ? s : fade; o[k + 6] = boat ? s : fade; o[k + 7] = a.kind;
+      o[k + 8] = a.col[0]; o[k + 9] = a.col[1]; o[k + 10] = a.col[2]; o[k + 11] = a.seed; o[k + 12] = slope; o[k + 13] = 0; o[k + 14] = boat; o[k + 15] = 0;
+      (inView ? m.bins : m.out)[a.kind * LODS + (d < this.lodAt[0] ? 0 : d < this.lodAt[1] ? 1 : 2)].push(k); n++;
+    };
+    this.traffic!.each(cam, (x, y, z, h, slope, fade, a) => put(x, y, z, h, slope, fade, a, 0));
+    this.boating?.each(time, cam, (x, y, z, h, fade, b) => put(x, y, z, h, 0, fade, { kind: 8 + b.kind, scale: b.scale, col: HULLS[Math.floor(b.seed * (b.kind === 3 ? 4 : HULLS.length))], seed: b.seed }, 1));
+    let o = 0;
+    m.bins.forEach((b, q) => {
+      m.offsets[q] = o; m.seen[q] = b.length; m.counts[q] = b.length + m.out[q].length;
+      for (const l of [b, m.out[q]]) for (const k of l) { m.data.set(m.all.subarray(k, k + FLOATS), o * FLOATS); o++; }
+    });
+    if (n) this.device.queue.writeBuffer(m.buf, 0, m.data, 0, n * FLOATS);
+  }
+
   prepare(_enc: GPUCommandEncoder, ctx: FrameContext) {
     this.frame++;
+    if (this.mov && this.kinds.length) {
+      const p = ctx.cam.pos;
+      this.traffic!.step(ctx.time, p, p[2] - this.world.heightAt(p[0], p[1]));
+      if (this.visible) this.drive(p, ctx.cam.forward, Math.atan(Math.tan(ctx.cam.fovY / 2) * Math.hypot(1, ctx.cam.aspect)), ctx.time);
+    }
     if (this.visible) this.update(ctx.cam.pos, ctx.cam.forward, Math.atan(Math.tan(ctx.cam.fovY / 2) * Math.hypot(1, ctx.cam.aspect)));
+  }
+
+  /** the parked ones and the driving ones: the same twelve models from two lists */
+  private sets() {
+    const m = this.mov, a = [{ buf: this.inst, counts: this.counts, offsets: this.offsets, seen: this.seen }];
+    return m ? [...a, m] : a;
   }
 
   /** the dark on the ground under them: drawn once the ground is there */
   readonly under: Drawable = { draw: (pass, g, mode) => {
-    if (mode !== "main" || !this.visible || !this.stats.cars) return;
-    pass.setPipeline(this.underPipe); pass.setBindGroup(0, g); pass.setBindGroup(1, this.group); pass.setVertexBuffer(1, this.inst);
-    for (let q = 0; q < 8 * LODS; q++) if (this.seen[q] && (q % LODS < 2 || q >= 5 * LODS)) pass.draw(6, this.seen[q], 0, this.offsets[q]);
+    if (mode !== "main" || !this.visible || !this.kinds.length) return;
+    pass.setPipeline(this.underPipe); pass.setBindGroup(0, g); pass.setBindGroup(1, this.group);
+    for (const s of this.sets()) {
+      pass.setVertexBuffer(1, s.buf);
+      for (let q = 0; q < 8 * LODS; q++) if (s.seen[q] && (q % LODS < 2 || q >= 5 * LODS)) pass.draw(6, s.seen[q], 0, s.offsets[q]);
+    }
   } };
 
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade = 0) {
-    if (!this.visible || !this.kinds.length || !this.stats.cars || (mode === "shadow" && cascade > 1)) return;
+    if (!this.visible || !this.kinds.length || (mode === "shadow" && cascade > 1)) return;
     pass.setPipeline(mode === "main" ? this.pipe : this.shadowPipe);
     pass.setBindGroup(0, g); pass.setBindGroup(1, this.group);
-    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, "uint16");
-    for (let q = 0; q < this.counts.length; q++) {
-      const count0 = (mode === "main" ? this.seen : this.counts)[q];
-      if (!count0) continue;
-      const lod = q % LODS;
-      const [first, count, base] = this.kinds[(q - lod) / LODS].lods[mode === "shadow" ? cascade === 0 && lod === 0 ? 1 : 2 : lod];
-      pass.drawIndexed(count, count0, first, base, this.offsets[q]);
+    pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, "uint16");
+    for (const s of this.sets()) {
+      pass.setVertexBuffer(1, s.buf);
+      for (let q = 0; q < s.counts.length; q++) {
+        const count0 = (mode === "main" ? s.seen : s.counts)[q];
+        if (!count0) continue;
+        const lod = q % LODS;
+        const [first, count, base] = this.kinds[(q - lod) / LODS].lods[mode === "shadow" ? cascade === 0 && lod === 0 ? 1 : 2 : lod];
+        pass.drawIndexed(count, count0, first, base, s.offsets[q]);
+      }
     }
   }
 }

@@ -342,7 +342,7 @@ fn groundLines(p: vec2f, fw: f32) -> LineHit {
     let dist = length(d);
     let hw = s.k.y;
     let kind0 = i32(s.k.x);
-    if (kind0 == 20 || kind0 > 24) {
+    if (STREETS && (kind0 == 20 || kind0 > 24)) {
       let along = dot(p - a, ab) / L2;
       if (((kind0 == 25 || kind0 == 35) && along < 0.0) || (kind0 >= 30 && along > 1.0)) { continue; }
       let sd = dist - hw;
@@ -354,7 +354,7 @@ fn groundLines(p: vec2f, fw: f32) -> LineHit {
       } else if (sd < 3.0) { let q = max(3.0 - (sd - h.st.x), 0.0) / 3.0; h.st.x -= q * q * 0.75 * step(sd, 2.99); }
       continue;
     }
-    if (kind0 == 21) {
+    if (STREETS && kind0 == 21) {
       let L = sqrt(L2); let td = ab / L; let r = p - a; let u = dot(r, td); let v = td.x * r.y - td.y * r.x;
       if (abs(v) > hw - 0.4 + fw || u < -fw || u > L + fw) { continue; }
       let W = 2.0 * hw - 0.8; let n = max(2.0, floor(W / 1.25)); let q = fract((v + 0.5 * W) / W * n) - 0.5;
@@ -439,6 +439,8 @@ fn deshadow(o: vec3f, keep: f32) -> vec3f {
 
 // false in the pipeline for patches outside the lines' window (world.ts), true near the camera
 const LINES = true;
+// false where the region has no fitted city streets
+const STREETS = true;
 struct Ground { alb: vec3f, rough: f32, s: vec2f };
 // A city street from its fitted section (Phase 20): asphalt laid and dug up again in strips and squares along the street, tar in
 // the joints, darker where wheels and oil go, iron covers, a kerb of granite with its gutter, flagged sidewalks. The photo there
@@ -886,9 +888,9 @@ fn fs(i: VOut) -> FOut {
     alb = mix(alb, oLow * inSeason, mag);
     }
     var g: Ground;
-    let stK = select(0.0, saturate((0.6 - pfw) / 0.25), LINES && lh.st.x < lh.st.y + 5.0);       // on a fitted city street
+    let stK = select(0.0, saturate((0.6 - pfw) / 0.25), LINES && STREETS && lh.st.x < lh.st.y + 5.0);       // on a fitted city street
     if (stK < 1.0 || lh.st.x > lh.st.y - 0.4) { g = ground(alb, mwr, slab, i.world.xy, pfw, sdx, sdy); }
-    if (LINES && stK > 0.0) { let c0 = g; g = cityStreet(g, lh, i.world.xy, pfw, sdx, sdy, 1.0 - smoothstep(1.02, 1.10, alb.g / max(max(alb.r, alb.b), 1e-3)) * smoothstep(0.025, 0.05, alb.g)); if (stK < 1.0) { g.alb = mix(c0.alb, g.alb, stK); g.rough = mix(c0.rough, g.rough, stK); g.s = mix(c0.s, g.s, stK); } }
+    if (LINES && STREETS && stK > 0.0) { let c0 = g; g = cityStreet(g, lh, i.world.xy, pfw, sdx, sdy, 1.0 - smoothstep(1.02, 1.10, alb.g / max(max(alb.r, alb.b), 1e-3)) * smoothstep(0.025, 0.05, alb.g)); if (stK < 1.0) { g.alb = mix(c0.alb, g.alb, stK); g.rough = mix(c0.rough, g.rough, stK); g.s = mix(c0.s, g.s, stK); } }
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));
     // crown relief: ~3 m of height across the canopy's luminance range, only where texels resolve crowns
     let crown = mwr.a * P.dbg.w * saturate((3.0 - dm) / 2.0);

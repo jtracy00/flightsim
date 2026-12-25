@@ -82,8 +82,12 @@ fn blink(kind: f32, seed: f32) -> f32 {
 // are on it now, so a car passes from one stretch to the next without a break)
 @compute @workgroup_size(64) fn cars(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x * 3u;
-  if (i + 2u >= arrayLength(&C)) { return; }
+  if (i + 3u >= arrayLength(&C)) { return; }
   let a = C[i]; let b = C[i + 1u]; let k = C[i + 2u];
+  if (b.w == -1.0) {                       // one with a body (src/traffic.ts), where it is
+    if (a.w > 0.0) { carLamps(a.xyz, b.xy, b.z, k.y, step(0.45, k.x), a.w); }
+    return;
+  }
   if (b.w <= 0.0 || distance(a.xyz, F.camPos) > 9000.0) { return; }
   let run = F.time * k.x + k.z * 137.0;
   let slot = floor(k.w); let lane = fract(k.w) * 100.0;
@@ -93,23 +97,30 @@ fn blink(kind: f32, seed: f32) -> f32 {
   let g = b.xyz - a.xyz;
   let dir = normalize(g.xy); let right = vec2f(dir.y, -dir.x);
   let p = a.xyz + g * (u / b.w) + vec3f(right, 0.0) * lane;
+  let bodies = C[arrayLength(&C) - 1u].x;                    // nearer than this they have bodies
+  if (distance(p.xy, F.camPos.xy) < bodies * (0.86 + 0.14 * h21(vec2f(n, k.z + 11.0)))) { return; }
+  carLamps(p, dir, g.z / length(g.xy), 2.1, step(0.45, h21(vec2f(n, k.z + 3.0))), 1.0);
+}
+// headlights, tail lamps and the light on the road ahead of one car; half: from its middle to its lamps
+fn carLamps(p: vec3f, dir: vec2f, slope: f32, half: f32, cool: f32, on: f32) {
+  let right = vec2f(dir.y, -dir.x);
   let to = F.camPos - p;
   let d = length(to);
   let f = dot(normalize(to.xy), dir);
   let front = f > 0.0;
   let low = smoothstep(0.75, 0.15, to.z / d);                  // the beams lie flat: little of them goes up
-  let white = mix(vec3f(1.0, 0.80, 0.50), vec3f(0.86, 0.95, 1.0), step(0.45, h21(vec2f(n, k.z + 3.0))));
+  let white = mix(vec3f(1.0, 0.80, 0.50), vec3f(0.86, 0.95, 1.0), cool);
   var c = white * (14.0 + 420.0 * pow(max(f, 0.0), 6.0) * low);
   if (!front) { c = vec3f(1.0, 0.04, 0.015) * (7.0 + 9.0 * abs(f)); }
-  c *= F.wx[4].w;
-  let q = p + vec3f(dir * select(-2.1, 2.1, front), 0.72);
+  c *= F.wx[4].w * on;
+  let q = p + vec3f(dir * select(-half, half, front), 0.72 + select(-half, half, front) * slope);
   if (d > 1500.0) { emit(q, c * 2.0, 0.08); return; }
   emit(q + vec3f(right * 0.68, 0.0), c, 0.08);
   emit(q - vec3f(right * 0.68, 0.0), c, 0.08);
   let clip = F.viewProj * vec4f(p - F.camPos, 1.0);
   if (abs(clip.x) > clip.w + 60.0 || abs(clip.y) > clip.w + 60.0) { return; }
   let j = atomicAdd(&A.nb, 6u) / 6u;
-  if (j < arrayLength(&B)) { B[j] = Beam(p - F.camPos, g.z / length(g.xy), white * 0.03 * F.wx[4].w * smoothstep(1500.0, 900.0, d), atan2(dir.y, dir.x)); }
+  if (j < arrayLength(&B)) { B[j] = Beam(p - F.camPos, slope, white * 0.03 * F.wx[4].w * on * smoothstep(1500.0, 900.0, d), atan2(dir.y, dir.x)); }
 }
 //DRAW
 struct Sprite { p: vec3f, r: f32, c: vec3f, k: f32 };

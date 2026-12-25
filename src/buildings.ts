@@ -35,6 +35,8 @@ export class BuildingTiles implements Drawable {
   private nextId = 1;
   private pipe!: GPURenderPipeline;
   private farPipe!: GPURenderPipeline;
+  /** a pipeline from an edited copy of the shader: what one term costs (sim.ablate) */
+  variantPipe!: (edit: (s: string) => string) => GPURenderPipeline;
   private shadowPipe!: GPURenderPipeline;
   private group!: GPUBindGroup;
   private drapeTex!: GPUTexture;
@@ -114,6 +116,7 @@ export class BuildingTiles implements Drawable {
       multisample: { count: MSAA },
     });
     this.pipe = main(mod);
+    this.variantPipe = (edit) => main(shader(d, SCENE_PRELUDE + edit(meshWGSL), "meshes.wgsl variant"));
     this.farPipe = main(shader(d, SCENE_PRELUDE + meshWGSL.replace("const FAR = false;", "const FAR = true;"), "meshes.wgsl far"));
     this.shadowPipe = d.createRenderPipeline({
       layout, label: "building tiles shadow",

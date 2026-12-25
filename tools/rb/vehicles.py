@@ -217,14 +217,58 @@ def find(slug: str, cm, mm, roof: np.ndarray, roads: list, blocks: list, place, 
     stats["cars"] = stats.get("cars", 0) + len(out)
     if not keep.any():
         return out, None, None
-    # glass, trim and the shadow go with it
-    grow = dilate(keep, 6)
-    keep = dilate(keep, 2) | (grow & (dL < -20) & ~green)
-    keep = erode(dilate(keep, 2), 2) | keep
-    fillc = bg.copy()
-    # the ground right around it, not the 11 m median, where there is enough of it
-    w1 = (base & ~roof & (np.abs(dL) < 16) & (dC < 14) & ~keep).astype(np.float32)
-    d1 = wide_blur(w1, 10)
-    t = np.clip(d1 / 0.15, 0, 1)[..., None]
-    fillc = np.stack([wide_blur(rgb[..., c] * w1, 10) / np.maximum(d1, 1e-4) for c in range(3)], -1) * t + bg * (1 - t)
-    return out, keep, fillc
+    return out, *cover(rgb, L_, keep, bg, dL, dC, base & ok, green, asph_near & ~roof, px)
+
+
+def cover(rgb, L_, cars, bg, dL, dC, base, green, paved, px):
+    """(mask, colour): the ground where vehicles stood. Glass, trim, doors and shadow go with each one, and so do the
+    leavings between them on pavement: cars the search was not sure of, which otherwise stay as white and dark smears.
+    What takes their place is the open ground nearest by, with the grain that ground has."""
+    from scipy import ndimage as ndi
+    from .features import lum, wide_blur
+    m1 = lambda m: max(1, round(m / px))
+    near = ndi.distance_transform_edt(~cars) * px
+    # pavement as it is between the cars: the median about a car park is part car, so again without them
+    solid = near < 1.0
+    odd = (np.maximum(np.abs(dL), 1.4 * dC) > 15) & ~green
+    clean = base & ~solid & ~ndi.binary_dilation(ndi.binary_opening(odd, iterations=1), iterations=m1(0.6))
+    def around(sig, w):
+        d = wide_blur(w, sig / px)
+        return np.stack([wide_blur(rgb[..., c] * w, sig / px) for c in range(3)], -1) / np.maximum(d, 1e-4)[..., None], d
+    w = clean.astype(np.float32)
+    g2, d2 = around(2.5, w)
+    g10, d10 = around(12.0, w)
+    t10 = np.clip(d10 / 0.08, 0, 1)[..., None]
+    ground = g10 * t10 + bg * (1 - t10)
+    t2 = np.clip((d2 - 0.05) / 0.25, 0, 1)[..., None]
+    ground = g2 * t2 + ground * (1 - t2)
+    off = L_ - lum(ground)
+    # its shadow and rim: dark or light pixels that touch it
+    big = np.zeros(cars.shape, bool)
+    lab, n = ndi.label(ndi.binary_opening((np.abs(off) > 20) & ~solid, iterations=m1(0.9)))
+    if n:
+        a = np.bincount(lab.ravel()) * px * px
+        a[0] = 0
+        big = ndi.binary_dilation((a > 45)[lab], iterations=m1(0.9))     # a wall, a roof, a bed: not the car's
+    rim = ((near < 2.8) & (off < -12) | (near < 1.3) & (np.abs(off) > 10)) & ~big
+    # leavings on the pavement around: lumps, not lines (paint is under half a metre wide and is drawn anew from its records)
+    lump = ndi.binary_opening((np.abs(off) > 14) & ~green, iterations=m1(0.45))
+    lab, n = ndi.label(lump)
+    if n:
+        a = np.bincount(lab.ravel()) * px * px
+        a[0] = 1e9
+        # more than that is another pavement, a roof or its shade; so is what stands on other ground
+        on = np.bincount(lab.ravel(), (paved & (near < 14)).ravel()) * px * px
+        lump = ((a < 45) & (on > 0.8 * a))[lab]
+    keep = solid & ~(green & (near > 0.3)) | (rim | lump) & ~green
+    keep = ndi.binary_closing(ndi.binary_dilation(keep, iterations=1), iterations=m1(0.5)) & ~big | solid & ~(green & (near > 0.3))
+    # the grain of clean ground, scattered: fine noise as strong as what is there
+    hp = L_ - ndi.gaussian_filter(L_, 0.8 / px)
+    sd = np.sqrt(wide_blur(np.minimum(hp * hp, 16) * w, 6 / px) / np.maximum(wide_blur(w, 6 / px), 1e-3))
+    rng = np.random.default_rng(int(cars.sum()) % 65536)
+    z = ndi.gaussian_filter(rng.standard_normal(L_.shape).astype(np.float32), 0.7)
+    fill = ground + (z / max(float(z.std()), 1e-6) * np.clip(0.7 * sd, 0.6, 2.2))[..., None]
+    # over half a metre into the photo
+    a = np.clip(1 - ndi.distance_transform_edt(~keep) * px / 0.6, 0, 1).astype(np.float32)
+    a = np.where(green & ~keep, 0, a)
+    return a > 0, fill * a[..., None] + rgb * (1 - a[..., None])

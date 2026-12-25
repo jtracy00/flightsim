@@ -373,6 +373,32 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   // lidar trees (4.1): every tree stands on a crown found in the lidar, with its measured height and crown;
   // otherwise (no lidar, 4.6) a jittered grid thinned by the forest mask
   let found2 = found.filter((t) => t.x >= x0 && t.x < x0 + S && t.y > y1 - S && t.y <= y1);
+  // a wood in the lidar where the photo shows no tree at all: felled and built on since (pax's shopping centre stood
+  // in its own cleared forest). Closed canopy over 40 m and next to no forest in the photo there; lone street and
+  // car park trees are no wood and stay. Conifer stands stay too: the photo's mask loses them in their own shade.
+  // (and only within 100 m of a road or a building: on Boulder's slopes a wood the photo mask misses is still a wood)
+  const builtNear = (x: number, y: number) => {
+    for (let b = -100; b <= 100; b += 7) for (let a = -100; a <= 100; a += 7) if (paved(rds, x + a, y + b) || onRoof(x + a, y + b)) return true;
+    return false;
+  };
+  if (occ) {
+    const c40 = 20, M = Math.ceil(S / 10), cut = new Uint8Array(M * M);
+    let any = false;
+    for (let r = 0; r < M; r++) for (let c = 0; c < M; c++) {
+      const x = x0 + c * 10 + 5, y = y1 - r * 10 - 5;
+      let o = 0, f = 0;
+      for (let b = -c40 + 4; b < c40; b += 8) for (let a = -c40 + 4; a < c40; a += 8) {
+        o += canopyAt(x + a, y + b) ? 1 : 0;
+        f += dens(Math.min(x0 + S - 1, Math.max(x0 + 1, x + a)), Math.min(y1 - 1, Math.max(y1 - S + 1, y + b)));
+      }
+      if (o > 12 && f < 0.08 * 25 && forestType(x, y) !== 1 && builtNear(x, y)) { cut[r * M + c] = 1; any = true; }
+    }
+    if (any) found2 = found2.filter((t) => {
+      const c = Math.floor((t.x - x0) / 10), r = Math.floor((y1 - t.y) / 10);
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (cut[Math.min(M - 1, Math.max(0, r + b)) * M + Math.min(M - 1, Math.max(0, c + a))]) return false;
+      return true;
+    });
+  }
   // western conifer stands (6B.0): a watershed segment of the CHM covers the whole flank region between tops, and in
   // a dense stand of narrow cones one segment often holds several trees whose tops the detector merged (Boulder:
   // segment radius median 3.0 m, a quarter over 5.8 m, for 14 m ponderosa with ~2.3 m crowns; the photo's crowns

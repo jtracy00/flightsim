@@ -2856,3 +2856,27 @@ Speed: made everywhere, the new geometry cost 490 MB and 5 ms. Now cornices, sto
 Tried and dropped: sealed cracks as long curves (cartoonish), blinds in 60 % of windows (white facades).
 
 Still wrong: some front doors stand a little low on sloping streets; side streets no fitted block covers keep the blurred photo; shop signs are strokes, not words; stone rows show blocks too large.
+
+### 20.3 The photo's own shadows and cars (tools/rb/shade.py, vehicles.py)
+- Boulder tile 255_256 rechecked first: road and lawn shadows gone, no pale blotches. Faint soft dark patches stay under trees and one tennis court is slightly smudged.
+- A shadow the heights predict but the photo does not show (less than 0.28 log darker than its surroundings) is left alone: old lidar against a newer photo.
+- **Felled woods.** pax's shopping centre stands where the lidar still has forest. Lidar canopy over half of 40 m with no forest in the photo is taken as felled: no shadow is removed there (shade.py), and near
+  roads or buildings no trees are planted (scatter_worker.ts). That took a phantom wood out of the pax car park.
+- Cars: the whole patch goes (car, rim, shadow, what is left over), filled from the nearest clean ground with matching grain and a soft edge; walls, roofs and beds are kept out of it.
+- Known gaps: a slanted row of cars parked bumper to bumper is not found and stays flat in the photo; buildings' shadows on asphalt stay in part.
+
+Proved on pax_dev and luke_dev (both `verify` OK). luke_dev's photo has too few shadows to work with (score 0.07), so the step skips itself there.
+
+### 20.4 Trees from 10 to 150 m (trees.wgsl, trees.ts)
+- `clump()`: light and dark over 2-3 m inside a crown, the same in the mesh and in the far picture of it. This made the largest difference of all the tree work.
+- Trees differ more in brightness and lean to yellow or blue; needles have their own olive (Boulder's pines were blue-grey).
+- The far pictures of trees still used the old crown depth (0.38); far forest was too dark for it. Loblolly foliage is drawn into tiers. Bark has plates and dark between them.
+
+Tried and dropped: needles without the green (Boulder's forest went brown), bark at full contrast (pine trunks black), the felled-wood rule everywhere (it bared a Boulder hillside).
+
+### 20.5 Movement (src/traffic.ts, src/boating.ts, wake.wgsl)
+- **Cars** drive the traced roads and fitted streets: right side, lanes, signals, giving way, following, one-way streets, bridge decks, none in tunnels. Within 1000 m in a city, 1500 m elsewhere; they shrink away at the edge, so none pops.
+  After dark the near ones carry their own lamps and the far ones stay the moving lights they were. `?traffic=0` turns cars and boats off.
+- **Kerbs**: three in four spaces along fitted city streets hold a parked car, by rule, within 480 m.
+- **Boats**: closed courses over the depth-from-shore map, keeping right and off docks, with a wake that follows the course. Places come from the clock.
+- Offline test (ten minutes each): pax no overlap, no car stuck; nyc some overlaps in crossings, mostly at the start, and 4-9 cars that wait long.

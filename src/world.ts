@@ -485,7 +485,8 @@ export class World {
     const vbufs: GPUVertexBufferLayout[] = [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }];
     // a pipeline from an edited copy of the shader: what one term costs (sim.ablate; WORKPLAN 12.2)
     this.variantPipe = (edit) => {
-      const m = shader(d, edit(SCENE_PRELUDE + worldWGSL), "world.wgsl");
+      const src = SCENE_PRELUDE + (this.lines.streets ? worldWGSL : worldWGSL.replace("const STREETS = true;", "const STREETS = false;"));
+      const m = shader(d, edit(src), "world.wgsl");
       return d.createRenderPipeline({
         layout, label: "world",
         vertex: { module: m, entryPoint: "vs", buffers: vbufs },

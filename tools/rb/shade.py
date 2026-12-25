@@ -250,8 +250,27 @@ def fill(rgb: np.ndarray, h: np.ndarray, blk: np.ndarray, wet: np.ndarray, mats:
         gap = ndi.distance_transform_edt(~sh) * p
         keep_ = (ndi.sum(like, lb, ids) * p * p < 600) & (ndi.maximum(gap, lb, ids) < 14) & (ndi.minimum(gap, lb, ids) < 1.5)
         sh |= ndi.binary_dilation(np.concatenate([[False], keep_])[lb], iterations=1)
-    lit = clear & ~ndi.binary_dilation(sh, iterations=round(1.8 / p))
-    near = lit & ndi.binary_dilation(sh, iterations=round(8 / p))
+    def sides(sh):
+        lit = clear & ~ndi.binary_dilation(sh, iterations=round(1.8 / p))
+        return lit, lit & ndi.binary_dilation(sh, iterations=round(8 / p))
+    lit, near = sides(sh)
+    # a tree felled since the lidar casts a shadow the photo has not: ground inside no darker than ground beside it. Left in,
+    # it pulled the ratio down (real shade then went unmatched) and dark asphalt was repainted as concrete
+    s6 = 6 / p
+    mean_ = lambda m: (blur(np.where(m, y, 0), s6), blur(m, s6))
+    (i1, i0), (o1, o0) = mean_(core), mean_(near)
+    drop = o1 / np.maximum(o0, 1e-4) - i1 / np.maximum(i0, 1e-4)
+    none = (o0 > 0.02) & (i0 > 0.02) & (drop < 0.28)
+    lb, nl = ndi.label(sh)
+    if nl:
+        # small shadows whole, by their middle value; shadows run together part by part
+        n_ = np.bincount(lb.ravel(), minlength=nl + 1) * p * p
+        share = np.bincount(lb.ravel(), none.ravel(), nl + 1) / np.maximum(np.bincount(lb.ravel(), minlength=nl + 1), 1)
+        gone = np.where(n_ < 1500, share > 0.5, False)
+        sh &= ~(gone[lb] | none & (n_ >= 1500)[lb])
+        core &= sh
+        lit, near = sides(sh)
+        stats["shade"]["unseen"] = round(float(none[lb > 0].mean()), 3)
     # sunlit : shaded, from ground on both sides of the same shadows, 20 m cell by cell
     n = round(20 / p)
     hh, ww = y.shape[0] // n * n, y.shape[1] // n * n
@@ -424,4 +443,9 @@ def without(slug: str, cm, mm, keep, fillc, lat: float, day: int, stats: dict, s
     wat = boats.water_at(slug, cm)
     wet = np.zeros((H, W), bool) if wat is None else ndi.binary_dilation(wat[::F, ::F], iterations=round(2 / (cm.px * F)))
     mats = np.stack([mm.onto(cm, [b])[::F, ::F] for b in range(4)], -1)
+    # a wood in the lidar where the photo shows no tree at all: felled and built on since, it casts nothing
+    n40 = max(3, round(40 / (cm.px * F)))
+    wood = ndi.uniform_filter(((h > MIN_H) & (blk == 0)).astype(np.float32), n40) > 0.5
+    felled = wood & (ndi.uniform_filter(mats[..., 3].astype(np.float32), n40) < 0.08)
+    h = np.where(ndi.binary_dilation(felled, iterations=round(10 / (cm.px * F))) & (blk == 0), 0, h)
     return fill(rgb, h, blk > 0, wet, mats, roadway(slug, cm.ox, cm.oy, cm.px * F, (H, W)), cm.px, lat, day, stats, seed)
