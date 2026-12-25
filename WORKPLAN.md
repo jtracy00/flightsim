@@ -48,7 +48,7 @@ against photos like the trees.
 
 ## Open threads (read this first in a new session)
 
-- **Phase 21 (smooth in real play)** (2026-12-25): 1.05-1.4 times the frame rate at full size, 1.25-1.9 times in the smooth setting (key O). Open: whether smooth becomes the default; low flight over forest and 300 m over Manhattan still miss 60 fps; street views only partly won back (21.6).
+- **Phase 21 (smooth in real play)** (2026-12-25): 1.05-1.4 times the frame rate at full size, 1.25-1.9 times in the smooth setting (key O). Smooth is the default (Jay's choice). Open: low flight over forest and 300 m over Manhattan still miss 60 fps; street views only partly won back (21.6).
 - **Phase 20 (closer to real photographs) is built** (2026-12-25): light and tone, city streets and facades, photo shadows and cars, trees, moving traffic, harbor ships.
   What is left is ranked in 20.8.
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
@@ -2994,7 +2994,7 @@ and bridge is laid again alone; `heightAt` remembers the page over a point; heig
 every third frame, a debug statistic is no longer worked out unless asked for (3 ms of CPU a frame together on pax `cross`).
 **GPU, same picture**: the additive pass is skipped when no flame or vapour shows (3.4 ms); the jet and cockpit are drawn from coarser copies where their detail is finer than a pixel or a shadow texel
 (`src/aircraft/lod.ts`, made at load, the model itself untouched); shadow maps the jet's shadow is not in are drawn half as often; tree cards skip the depth-first pass when the scene is drawn small.
-**Smooth setting** (`?detail=auto`, key O, remembered; default is full size): the scene is drawn at 0.58-1 of the window, as large as 12.5 ms of GPU time allows (`Pace`), and brought up with an edge-following filter
+**Smooth setting** (the default, chosen by Jay on 2026-12-25; key O switches to full size and is remembered, `?detail=1` forces it): the scene is drawn at 0.58-1 of the window, as large as 12.5 ms of GPU time allows (`Pace`), and brought up with an edge-following filter
 and light sharpening (`upscale.wgsl`). The jet, cockpit, HUD and text stay at full size in their own layer. Captures are always full size.
 
 ### 21.5 After: fps / p95 ms, 15 s flights at 1440x709, old = 25e7eda
@@ -3018,6 +3018,9 @@ Cool = after a four-minute rest; hot = the same flights again after 20 minutes o
 Boulder full size, hot `approach` and `turn`, had stalls of 200-430 ms that did not come back in two repeats (44 / 41, 45 / 40 and 32 / 41, 30 / 46). The cause was not found.
 On most smooth flights the scene sat at the smallest size, 0.58. p95 under 20 ms is met only by the three approaches, in smooth, hot too (one cool Boulder approach had stalls: 51 / 35).
 Pictures looked at: rain, snow, dusk, night, afterburner, cockpit, on the ground, New York, Boulder. Full size matches the old build. Smooth: forest and grass are a little softer; flicker between close frames is the same.
+
+A floor of 0.7 instead of 0.58 (one cool run each, fps full / 0.7 / smooth): pax low 35 / 45 / 49, turn 41 / 51 / 56; nyc low 44 / 57 / 60, turn 46 / 55 / 58; boulder low 31 / 39 / 42, turn 37 / 48 / 50.
+Most of the softness comes with the first step down, so Jay chose smooth. In the city small distant windows smear and small cars lose shape; that is smooth's visible cost besides the trees.
 
 ### 21.6 The three views that got slower in Phase 20 (full size, 1280x800, busy ms, two passes)
 | view | old | new | lost in Phase 20 |

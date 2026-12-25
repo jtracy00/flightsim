@@ -113,9 +113,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
     shadows: params.get("shadows") !== "0",
     renderScale: Number(params.get("scale") ?? 1),
-    // the share of the window's size the scene is drawn at: full, or as much as holds the frame rate (?detail=auto, or key O,
-    // which is remembered); ?detail=0.5-1 fixes it
-    detail: Number(params.get("detail")) || (params.get("detail") === "auto" || params.get("detail") == null && localStorage.getItem("detail") === "auto" ? "auto" : 1),
+    // the share of the window's size the scene is drawn at: as much as holds the frame rate (smooth, the default), or
+    // full (?detail=1, or key O, which is remembered); ?detail=0.5-1 fixes it
+    detail: Number(params.get("detail")) || (params.get("detail") == null && localStorage.getItem("sceneSize") === "full" ? 1 : "auto"),
   };
   status.textContent = "loading world…";
   const world = new World(gpu.device, name);
@@ -332,7 +332,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   window.addEventListener("keydown", (e) => {
     if (e.code !== "KeyO" || e.repeat) return;
     settings.detail = settings.detail === "auto" ? 1 : "auto";
-    localStorage.setItem("detail", String(settings.detail));
+    localStorage.setItem("sceneSize", settings.detail === "auto" ? "smooth" : "full");
     flight?.hud.toast(settings.detail === "auto" ? "scene: smooth (size follows the frame rate)" : "scene: full size");
   });
 
