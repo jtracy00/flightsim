@@ -92,7 +92,7 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   `reference/labels/pax/ab_t47_base.json`.
 
 **Your turn (doesn't block the next phase)**
-- Blind A/B at 400 m nadir: `ab.html?tag=b8_nyc` and `ab.html?tag=b8_pax` (5B.8 gate: photo picked 75 % or less).
+- Blind A/B at 400 m nadir (5B.8 gate: photo picked 75 % or less): never judged; its folders b8_nyc and b8_pax were deleted on 2026-12-24, so it needs new ones.
   The forest A/B folders (t48, t49) were cleared with the old renders; `tools/metrics.py topdown pax <tag> --ab 24`
   makes new ones.
 - Labels: `bldg_label.html?region=pax` (16 of 100 roofs done) and `?region=nyc` (none yet), then
@@ -2684,8 +2684,8 @@ show, the mirrored ray stops at 600 m, and a storm draws one shadow map a frame 
 **Dropped**: slimmer storms (their side towers came loose); traffic signals, dock pieces, approach-light masts, hold signs and a larger ship (no reliable data to place them, or not reached);
 Blender-baked cloud volumes (not tried: the worst cloud faults were in light and shape, not in the noise).
 
-**Superseded, for a decision** (nothing deleted): the old procedural trees `public/assets/trees/trees.json`, `tree_{cedar,hardwood,pine}*`, `leaf5_*`, 23 MB; only the small look-dev areas and
-`?trees=old` still use them. `renders/b8_nyc`, `renders/b8_pax`, 46 MB, are comparison folders from an earlier phase.
+**Superseded**: `renders/b8_nyc`, `renders/b8_pax` (46 MB) were deleted on 2026-12-24. The old procedural trees (`public/assets/trees/trees.json`, `tree_{cedar,hardwood,pine}*`, `leaf5_*`,
+23 MB) were listed here too, but are still in use, so they stay: `src/scatter.ts` loads `trees.json` in every region, the `veg` stage reads `leaf5_*`, and the small look-dev areas draw the models.
 
 ### 19.7 Marina: nothing on the water that isn't there (2026-12-24)
 **Cause**: the lidar sees a moored yacht as a block 3 to 6 m tall and its mast as a small crown, so they became sheds and trees. The two water maps
