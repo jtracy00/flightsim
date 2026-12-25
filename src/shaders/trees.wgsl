@@ -290,17 +290,20 @@ fn atlasNormal(N: vec3f, world: vec3f, uv: vec2f, layer: u32) -> vec3f {
   if (bark) { tc = mix(vec3f(dot(tc, vec3f(0.2126, 0.7152, 0.0722))), tc, 0.55) * 0.85;   // bark: greyer, real trunks are muted; plates and the dark between them
     let bl = dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)); tc *= clamp(pow(bl / 0.09, 0.9), 0.62, 2.0) * select(vec3f(1.0), vec3f(1.12, 1.0, 0.86), vars[D.variant].sea.x < 0.5); }
   else { tc = leafColour(tc); }
-  var base = tc * select(lf.tint, vec3f(1.0), bark) * lf.ao;
-  let cls = vars[D.variant].sea.x;
-  if (!bark) { base = seasonLeaf(base, dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 0.075 * lf.ao, lf.tint, cls, lf.rnd); }
-  if (F.season[3].w > 0.0) { base = snowLeaf(base, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), select(select(0.35, 0.5, cls < 0.5), 0.22, bark)); }
+  // from beneath, a crown is seen by the light that comes down through its leaves, not by the dark between its clumps
   let V = normalize(F.camPos - lf.world);
+  let under = smoothstep(0.15, 0.6, -V.z);
+  let ao = mix(lf.ao, max(lf.ao, 0.45 + 0.55 * lf.ao), under);
+  var base = tc * select(lf.tint, vec3f(1.0), bark) * ao;
+  let cls = vars[D.variant].sea.x;
+  if (!bark) { base = seasonLeaf(base, dot(t.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 0.075 * ao, lf.tint, cls, lf.rnd); }
+  if (F.season[3].w > 0.0) { base = snowLeaf(base, abs(i.nrm.z), cardHash(i.rel * 2.3, lf.rnd), select(select(0.35, 0.5, cls < 0.5), 0.22, bark)); }
   let sh = canopyShadow(lf.world, normalize(i.nrm));
   var o: FOut;
   // anti-aliased alpha test: crisp leaf coverage (alpha-to-coverage with fractional alpha dithers into a
   // screen-door veil), softened only across the edge pixel
   let ac = saturate((t.a - 0.45) / max(fwidth(t.a), 1e-4) + 0.5);
-  o.c = vec4f(foliage(base, nmap, V, lf.world, sh, vars[D.variant].info.w, 1.0), ac);
+  o.c = vec4f(foliage(base, nmap, V, lf.world, sh, vars[D.variant].info.w * (1.0 + 1.2 * under), 1.0), ac);
   return o;
 }
 // Coverage first, colour second (WORKPLAN 12.2). Leaf cards lie 5-10 deep and alpha-to-coverage keeps the GPU from

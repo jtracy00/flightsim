@@ -46,6 +46,8 @@ against photos like the trees.
 
 ## Open threads (read this first in a new session)
 
+- **Phase 20 (closer to real photographs) is built** (2026-12-25): light and tone, city streets and facades, photo shadows and cars, trees, moving traffic, harbor ships.
+  What is left is ranked in 20.8.
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
   trees with true-size leaves, storm undersides and dusk. Results per step in 19.1-19.6; what is left is ranked in 19.6.
   Marina, shoreline and piers at pax: 19.7, 19.8. New York harbor: 19.9. Statue of Liberty: 19.10.
@@ -57,19 +59,18 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
   Coast ~0.55 TB. 13: no pop-in, streets with sidewalks, more cars and boats, wave-spectrum water, satellite-true colour, clouds, long
   bridges, stucco Arizona. 14: close-up ground.
   **Next: the ranked list in 13.13, then the parked list below, 6B.2 (urban trees), 6B.4 (mountain, wetland).**
-- **Phases 16 (weather, sky) and 17 (night lights) are built and matched to photos**; see their "Still wrong" lists. 18 (seasons) is planned.
-  15 (photo shadows) is paused.
+- **Phases 16 (weather, sky) and 17 (night lights) are built and matched to photos**; see their "Still wrong" lists. 18 (seasons) is built.
+  15 (photo shadows) is finished in 20.3.
 - A region is flown from `pack.bin` + `pack.json`. The working tiles live in `cache/<region>/tiles/` (links in the region folder): a rebuild
   needs them, flying doesn't. `region.py build <slug> --stale` re-runs what the code or an earlier stage made old. If a stage after `pack` was
   forced, the sim reads the loose tiles (water streaks) until the region is packed again.
 - Page switches: `?cpages=N` (photo cache; default 1280, use 896 on the 8 GB Mac beside other work), `?clouds=0..1`, `?weather=clear|fair|highs|towering|broken|overcast|rain|storm|snow|fog`, `?sunaz=`, `?sunel=`,
   `?cloudres=1` (a cloud ray per pixel, for a stronger machine; default 2), `?forest=`, `?grass=0..3` (3D grass
   reach and density; default 1, 0 = off).
-  `tools/rb/shade.py` `ON = False`: taking shadows out of the photo, tried and parked (13.7).
 - Without true colour yet: `fallon_dev`, `knhk`, `pax_north` (not rebuilt; fallon_dev has no `_veg` lidar tiles and would switch to a 2019 0.6 m photo).
 - Seen, not fixed: most real driveway cars in Arizona are missed (they stay in the photo); unmatched cars leave white smears in lots; pax
   outlines sit slightly inside the eaves; a leaned roof's print stays on the street beside it in nyc; a few small "buildings" in Prospect Park's
-  woods near (3840, -4190); barges typed as midrise wear windows; the Gowanus viaduct is short; One World Trade wears stone, not glass; some frames
+  woods near (3840, -4190); barges typed as midrise wear windows; the Gowanus viaduct is short; some frames
   of 31-35 ms (p95) at pax region_1500m, forest_150m, forest_canopy_60m, water_300m.
 - Parked: Fallon's missing shrubs, then the R4 and R6 builds.
 - 6B.0 (western conifers) is done except two Boulder 1500 m near-misses (crown +21.6 %, gap -0.094; open question: score 1500 m without
@@ -79,7 +80,7 @@ Loose ends, so none gets lost between sessions. Each says where it lives now. St
 - Phases 0-6 and 11 are closed (6 on 2026-12-19, results under Phase 6). 11 is closed with its deferrals below:
   its targets aren't met on this M1, and the gap is measured (see 11's Results). Build small areas first (`pax_dev`, 2 sq mi, cold in
   8 min; `--area` look-dev runs in seconds) and expand once a stage is right.
-- Snapshot gallery: `renders/snapshots/` (49 pictures: pax, boulder, nyc; terrain, weather, vehicles, ramp, night, jet orbits, wingtip vapour,
+- Snapshot gallery: `renders/snapshots/` (52 pictures: pax, boulder, nyc; terrain, weather, vehicles, ramp, night, jet orbits, wingtip vapour,
   cockpit, sunset). Refresh each round: `tools/snapshots.py clean`, then `sim.snapshots()` on each region's page
   and again with `&fly=approach` (pax and nyc once more with `&shots=night`; on pax with `&shots=p19` also `sim.snapshots([...])` for the
   rain, vehicle, ramp, tree and storm pictures by name), all with `&cpages=896`, then `tools/snapshots.py index`. The gallery is committed
@@ -2219,7 +2220,7 @@ Photo tiles blend from their parent and load ahead of the camera; near and far t
   navy block; a dark frame around each region, where blurred photo was classed as pavement; the surroundings' forest got no view-dependent
   brightening while the region's did.
 
-### 13.7 Photo shadows (tried, off)
+### 13.7 Photo shadows (tried, off; done another way in Phase 15 and 20.3)
 `rb/shade.py` casts the photo's shadows from lidar and building heights and solves the hour it was flown: neighbouring tiles agree
 within a quarter hour (pax_dev 11:20 and 11:32 solar), so the geometry works. Lifting the shaded ground is not clean up close: the darkest pixels hold too
 little (blotches, specks). `shade.ON = False`. Next try: fill large shadows by matching texture from sunlit ground of the same class.
@@ -2261,13 +2262,13 @@ No wakes, boat ghosts, photo glint or brown shore bands, and a unit of open wate
 
 ### 13.13 Next, best value first
 1. ~~Close-up ground detail for low flight~~ (done, Phase 14).
-2. The photo's baked-in shadows (13.7): the shadow geometry is solved; fill large shadows by matching texture from sunlit ground of the same class.
+2. ~~The photo's baked-in shadows (13.7)~~ (done, Phase 15 and 20.3).
 3. Elevated highways, arch and truss bridges from the same lidar trace as the long bridges.
-4. Moving traffic and boats with wakes on the traced roads and channels.
+4. ~~Moving traffic and boats with wakes on the traced roads and channels~~ (done, 20.5, 20.6).
 5. Build speed: `features` and `bake_imagery` on a GPU, plus downloads kept in the cloud region of the source.
 6. Ships at anchor in the 10 m surroundings read as pale sandbars (New York harbour south of the region, near (-1800, -5700)): in
    `bake_surroundings`, fill small "land" that stands no higher than the water in the elevation data. Then the crown radius above.
-7. Glass for towers, better car matching in Arizona, viaduct ends.
+7. ~~Glass for towers~~ (done, 20.2), better car matching in Arizona, viaduct ends.
 
 ## Phase 14: Close-up ground (added 2026-12-23)
 
@@ -2435,7 +2436,7 @@ Revised 2026-12-19: 11 Fast builds right after 5B, before 6 (5B ─> 11 ─> 6).
 7. **Open:** newer NYC data (2017 NYC lidar, NYC building footprints with heights) if its licence turns out not
    to be public domain (5B.1). The default is USGS 2013 only.
 
-## Phase 15: the photo's own shadows taken out (paused 2026-12-23, not finished)
+## Phase 15: the photo's own shadows taken out (paused 2026-12-23, finished in 20.3)
 
 `tools/rb/shade.py`, run by the features stage (dense cities skipped). It replaces 13.7's plain brightening: shaded ground is
 repainted as the kind of sunlit ground it matches, roads are held to what roads nearby are made of, ground like no known kind is left alone.
@@ -2890,3 +2891,58 @@ Tried and dropped: needles without the green (Boulder's forest went brown), bark
 
 Tried and dropped, shelf cloud: a wedge ahead of the storm with less haze before it (harsh contrast, blue contour lines, no wedge to be seen from the photo's place), and a softer underside (nearer to
 `shelf.jpg`, further from `storm_belly.jpg`, and far too pale). clouds.wgsl is unchanged; the shelf still reads as a flat band.
+
+### 20.7 Region builds and frame times
+Proved on pax_dev and luke_dev, then features, pack and finalize only, three jobs, `verify` OK for both:
+
+| region | features | pack | finalize |
+|---|---|---|---|
+| pax (239 tiles) | 4865 s | 967 s | 52 s |
+| boulder | 8626 s | 1377 s | 83 s |
+
+pax gained most: the car park's smears and orange blob are gone. In Boulder's three fixed views the new photo changes little, and the blue smudges on the airport ramp are still there (faded paint, not cars).
+nyc was not rebuilt: its photo keeps its shadows and car smudges, under the streets that are now drawn.
+
+Frame times at 1280x800, `?cpages=896`, frozen old build (2d06e48) against the finished code on the finished regions, interleaved, two passes on a warm machine. Busy = GPU work a frame, ms. The interval comes in the screen's 16.7 ms steps.
+
+| view | busy old | busy new | p50 old | p50 new | p95 old | p95 new |
+|---|---|---|---|---|---|---|
+| nyc street_eye | 16.3, 14.9 | 14.0, 13.8 | 16.7, 16.7 | 16.7, 16.7 | 18.6, 18.0 | 18.1, 18.6 |
+| nyc row_15m | 9.6, 9.6 | 12.0, 12.3 | 16.7, 16.7 | 16.7, 16.7 | 18.0, 18.7 | 18.4, 18.6 |
+| nyc canyon_30m | 10.9, 10.9 | 14.7, 14.0 | 16.7, 16.6 | 16.7, 16.7 | 18.6, 18.7 | 18.7, 18.5 |
+| nyc city_300m | 19.3, 18.4 | 19.3, 18.6 | 16.7, 16.7 | 17.0, 16.7 | 34.0, 33.4 | 35.2, 34.5 |
+| nyc downtown_low | 21.5, 20.2 | 21.6, 21.9 | 17.5, 17.0 | 17.6, 17.3 | 33.8, 34.7 | 35.2, 35.0 |
+| pax road_eye | 17.4, 17.6 | 18.8, 17.4 | 16.7, 16.7 | 16.7, 16.7 | 32.5, 33.4 | 33.4, 33.4 |
+| pax lot_30m | 20.2, 20.1 | 21.1, 20.6 | 17.3, 16.8 | 17.9, 17.1 | 34.2, 35.3 | 34.6, 34.8 |
+| pax edge_eye | 12.1, 11.9 | 13.4, 13.1 | 16.7, 16.7 | 16.7, 16.7 | 18.5, 18.6 | 18.6, 17.9 |
+| pax town_300m | 20.1, 20.2 | 19.7, 21.0 | 17.1, 17.2 | 16.8, 17.4 | 35.0, 34.4 | 34.3, 34.7 |
+| pax forest_150m_low | 22.9, 22.8 | 22.8, 23.6 | 31.8, 31.5 | 32.2, 32.5 | 35.3, 35.2 | 35.2, 35.0 |
+| pax field_1500m | 20.4, 19.9 | 20.8, 19.1 | 17.3, 17.4 | 16.9, 16.7 | 35.1, 35.2 | 35.2, 34.5 |
+| boulder lot_eye | 20.0, 18.7 | 19.4, 19.2 | 16.7, 16.7 | 16.7, 16.8 | 34.3, 33.4 | 34.7, 34.1 |
+| boulder airport_110m | 20.8, 19.6 | 19.7, 20.0 | 16.8, 17.0 | 17.1, 16.7 | 35.2, 35.2 | 34.1, 34.9 |
+| boulder forest_150m | 22.4, 22.4 | 23.0, 22.6 | 31.3, 18.7 | 31.6, 31.5 | 35.3, 35.3 | 35.1, 34.6 |
+
+GPU memory, MB, old to new: nyc 1687-1699 to 1687-1731, pax unchanged (1630-1644), boulder 1756-1779 to 1758-1791.
+**Over the limit set for this phase**: row_15m (+2.5 ms), canyon_30m (+3.4 ms) and pax edge_eye (+1.3 ms) do more work than before. They still hold 60 fps with the same p95; no saving elsewhere was found to pay for it. The rest is within noise.
+Not at a steady 60 fps, before or after: pax forest_150m_low and boulder forest_150m drop to about 32 fps (31-32 ms) when the machine is hot.
+
+The last gallery round found two faults the fixed views had missed, both fixed:
+- The felled-woods rule took real trees off Ellis and Liberty Island. It now also needs asphalt and concrete over 60 % of the place in the photo (98 % of pax's shopping centre passes, nothing on the islands). `shade.py` still has the looser rule: there it
+  only leaves some tree shadows in the photo. Change it with the next features build.
+- Trees seen from beneath went nearly black. From below, a crown now shows the light that comes through its leaves (`under`, trees.wgsl).
+
+### 20.8 Still wrong, ranked
+1. Asphalt from eye level away from nyc (pax road_eye, boulder lot_eye): smooth and blotchy, no edges, cracks or crisp paint; the ramp's blue smudges. Town roads look navy with pale verges.
+2. nyc side streets without a fitted block keep the blurred photo, and its photo still holds shadows and car smudges.
+3. Facades close by: shop signs are strokes, not words; stone rows show blocks too large; some doors stand low on slopes. Downtown towers are plain.
+4. Trees from 10 to 60 m still read as cards and clumps, not branches.
+5. Shelf cloud: a flat band.
+6. Night: unlit streets, the harbor and the ground towards an evening horizon are nearly black.
+7. A slanted, tight row of cars is missed and stays flat in the photo; building shadows on asphalt stay in part.
+8. pax, forest_150m: a wood by the shore (about 1000, -3400) is bare. The lidar has it as 3 m saplings, the photo as grown forest, and since 19.9 trees are filled in on slopes only. Older than this phase.
+   A fix has to tell it from crops, marsh and dark green water.
+9. A cloud close to the camera at a low sun is too orange (region_1500m_sunset).
+10. Traffic: some overlaps at nyc crossings, 4-9 cars that wait long. One small boat turns too tightly, with a hooked wake.
+
+Unchecked: tunnel mouths on screen (the rule keeps cars out; only the offline test covers it); right-hand driving was looked at in one nyc street only.
+Superseded files: none found.

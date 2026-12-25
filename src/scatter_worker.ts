@@ -101,9 +101,9 @@ async function pixels(path: string): Promise<Uint8ClampedArray> {
 /** RGBA of an image as stored, not premultiplied: the colour tiles' alpha is water (0 on land), which a 2D canvas
  *  multiplies into RGB (black land). WebGL with premultiplication off returns the bytes. Row 0 = top. */
 let rawGL: WebGL2RenderingContext | null = null;
-async function pixelsRaw(L: number, i: number, j: number): Promise<Uint8Array> {
-  const bm = await (await files).bitmap("c", L, i, j);
-  if (!bm) throw new Error(`no colour tile ${L}/${i}_${j}`);
+async function pixelsRaw(L: number, i: number, j: number, layer: "c" | "m" = "c"): Promise<Uint8Array> {
+  const bm = await (await files).bitmap(layer, L, i, j);
+  if (!bm) throw new Error(`no ${layer} tile ${L}/${i}_${j}`);
   const gl = rawGL ??= new OffscreenCanvas(1, 1).getContext("webgl2", { premultipliedAlpha: false })!;
   const t = gl.createTexture(), fb = gl.createFramebuffer();
   gl.bindTexture(gl.TEXTURE_2D, t);
@@ -377,6 +377,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   // in its own cleared forest). Closed canopy over 40 m and next to no forest in the photo there; lone street and
   // car park trees are no wood and stay. Conifer stands stay too: the photo's mask loses them in their own shade.
   // (and only within 100 m of a road or a building: on Boulder's slopes a wood the photo mask misses is still a wood)
+  // And the photo must show what stands there now: asphalt and concrete over more than 60 % of it. The mask also misses
+  // sunlit park trees (Ellis and Liberty Island lost theirs); under those it says grass.
   const builtNear = (x: number, y: number) => {
     for (let b = -100; b <= 100; b += 7) for (let a = -100; a <= 100; a += 7) if (paved(rds, x + a, y + b) || onRoof(x + a, y + b)) return true;
     return false;
@@ -384,6 +386,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
   if (occ) {
     const c40 = 20, M = Math.ceil(S / 10), cut = new Uint8Array(M * M);
     let any = false;
+    const maybe: [number, number, number][] = [];
     for (let r = 0; r < M; r++) for (let c = 0; c < M; c++) {
       const x = x0 + c * 10 + 5, y = y1 - r * 10 - 5;
       let o = 0, f = 0;
@@ -391,7 +394,19 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
         o += canopyAt(x + a, y + b) ? 1 : 0;
         f += dens(Math.min(x0 + S - 1, Math.max(x0 + 1, x + a)), Math.min(y1 - 1, Math.max(y1 - S + 1, y + b)));
       }
-      if (o > 12 && f < 0.08 * 25 && forestType(x, y) !== 1 && builtNear(x, y)) { cut[r * M + c] = 1; any = true; }
+      if (o > 12 && f < 0.08 * 25 && forestType(x, y) !== 1 && builtNear(x, y)) maybe.push([r * M + c, x, y]);
+    }
+    const mat = maybe.length ? await pixelsRaw(L, job.i, job.j, "m").catch(() => null) : null;
+    if (mat) {
+      const MN = Math.sqrt(mat.length / 4), mpx = S / MN, at = (v: number) => Math.min(MN - 1, Math.max(0, Math.floor(v / mpx)));
+      for (const [k, x, y] of maybe) {
+        let hard = 0;
+        for (let b = -c40 + 4; b < c40; b += 8) for (let a = -c40 + 4; a < c40; a += 8) {
+          const o = (at(y1 - y - b) * MN + at(x + a - x0)) * 4;
+          hard += mat[o] + mat[o + 1];
+        }
+        if (hard > 0.6 * 255 * 25) { cut[k] = 1; any = true; }
+      }
     }
     if (any) found2 = found2.filter((t) => {
       const c = Math.floor((t.x - x0) / 10), r = Math.floor((y1 - t.y) / 10);
