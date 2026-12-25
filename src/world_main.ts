@@ -260,7 +260,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
   if (cars) renderer.drawables.push(cars.under);
   if (cars?.traffic) {
     try {
-      const b = new Boating(gpu.device, world);
+      const b = new Boating(gpu.device, world, cars.traffic.city);
       await b.load(renderer.frameLayout);
       renderer.drawables.push(b);
       cars.boating = b;

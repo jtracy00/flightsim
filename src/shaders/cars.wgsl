@@ -28,7 +28,7 @@ struct VO {
   let y = select(v.pos.y * v.isz.x, v.axle * v.isz.x + (v.pos.y - v.axle) * v.isz.z, wheel);
   let lp = vec3f(v.pos.x * v.isz.y, y, v.pos.z * v.isz.z);
   var tilt = v.itl.xy;
-  if (v.itl.z > 0.5) { let t = F.time + v.icol.w * 40.0; tilt = vec2f(0.007 * sin(t * 0.9), 0.018 * sin(t * 1.25 + 2.0)); }     // afloat
+  if (v.itl.z > 0.5) { let t = F.time + v.icol.w * 40.0; tilt = vec2f(0.007 * sin(t * 0.9), 0.018 * sin(t * 1.25 + 2.0)) * select(1.0, 0.10, v.isz.w > 11.5); }     // afloat
   let wxy = r * lp.x + f * lp.y - (f * tilt.x + r * tilt.y) * lp.z;
   let world = vec3f(v.ip.xy + wxy, v.ip.z + lp.z + dot(lp.yx, tilt));
   o.world = world;
@@ -72,14 +72,14 @@ const SIZE = array<vec2f, 8>(vec2f(4.85, 1.84), vec2f(4.12, 1.76), vec2f(4.75, 1
   let trim = saturate(1.0 - m.r - m.g - m.b - m.a);
   // dust and road film toward the sills
   let low = select(0.0, smoothstep(0.75, 0.25, i.local.z), car);
-  var alb = m.r * mix(col, vec3f(0.18, 0.165, 0.145), 0.22 * low) + m.b * vec3f(0.50, 0.49, 0.46) + m.a * vec3f(0.36, 0.015, 0.012) + trim * mix(vec3f(0.018), vec3f(0.05, 0.047, 0.043), low) + m.g * vec3f(0.008);
+  var alb = m.r * mix(col, vec3f(0.18, 0.165, 0.145), 0.22 * low) + m.b * vec3f(0.50, 0.49, 0.46) + m.a * select(vec3f(0.150, 0.048, 0.036), vec3f(0.36, 0.015, 0.012), car) + trim * mix(vec3f(0.018), vec3f(0.05, 0.047, 0.043), low) + m.g * vec3f(0.008);
   alb = mix(alb, vec3f(0.80, 0.82, 0.86), snow);
   // the ground close under it keeps the light of half the sky off the low parts
   let under = select(1.0, mix(0.32, 1.0, smoothstep(-0.05, 0.60, i.local.z + 0.35 * n.z)), car);
   var c = shade(alb, n, V, i.world, mix(mix(0.62, 0.34, m.r + m.b), 0.75, snow), 0.04, sh);
   c -= alb * ambientFor(n) * (1.0 - under);
   // clear coat, glass and lamp covers mirror what is round them: sky above, sunlit ground below, a dark line of trees and cars between
-  let gloss = (m.r + m.g + 0.6 * m.b + 0.8 * m.a) * (1.0 - snow) + 0.10 * trim;
+  let gloss = (m.r + m.g + 0.6 * m.b + select(0.1, 0.8, car) * m.a) * (1.0 - snow) + 0.10 * trim;
   if (gloss > 0.02) {
     let R = reflect(-V, n);
     let fr = (0.045 + 0.955 * pow(1.0 - saturate(dot(n, V)), 5.0)) * gloss;

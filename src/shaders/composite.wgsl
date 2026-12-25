@@ -131,7 +131,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 fn aces(x: vec3f) -> vec3f {
   return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
-const WB_LOW = 0.04;      // (0.38 took the gold out of the low sun: Phase 20)
+const WB_LOW = 0.04;      // on the ground (0.38 took the gold out of the low sun there: Phase 20)
+const WB_SKY = 0.38;      // on the sky and far land, whose shaded clouds stay slate blue in the evening photos
 const CONTRAST = 0.5;
 const VEIL = 0.65;
 const TOWN = vec3f(1.0, 0.80, 0.55);
@@ -204,8 +205,8 @@ var<workgroup> mW: array<f32, 256>;
       tgt = clamp(METER_REF * snowy / lm, 0.25, 1.0 + 0.55 * saturate((0.6 - F.wx[3].w) / 0.45) * F.wx[0].w);
       // Phase 20: over dark ground (forest, streets in shade) and under a low sun it opens up too, part of the way, as the
       // photographs of such places show; not at night, whose dark is meant
-      let up = smoothstep(-0.02, 0.08, F.wx[7].z) * (1.0 - F.wx[5].w);
-      let open = min(pow(max(METER_REF * snowy / lm, 1.0), OPEN_UP), mix(2.8, 1.75, smoothstep(0.17, 0.42, F.wx[7].z)));
+      let up = (1.0 - F.wx[5].w) * (1.0 - 0.8 * F.wx[1].x);                               // (through dusk too: the ground is no black cut-out in its photos; a storm's dark is meant)
+      let open = min(pow(max(METER_REF * snowy / lm, 1.0), OPEN_UP), mix(mix(2.2, 2.8, smoothstep(-0.03, 0.06, F.wx[7].z)), 1.75, smoothstep(0.17, 0.42, F.wx[7].z)));
       tgt = max(tgt, mix(1.0, open, up) * step(1.0, METER_REF * snowy / lm));
     }
     let g0 = meterBuf[1];
@@ -381,7 +382,7 @@ fn toSRGB(c: vec3f) -> vec3f {
   // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
   let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
   let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
-  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(WB_LOW)), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
+  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(mix(WB_LOW, WB_SKY, smoothstep(1500.0, 20000.0, zdist)))), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
   // after sunset the light is the high blue sky's: film and cameras set for day record it blue
   c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
   var x = c * F.exposure * max(meterBuf[1], 0.01);

@@ -17,8 +17,9 @@ const MAX_CARS = 40000;
 const MAX_MOVING = 3000;
 const HULLS = [[0.90, 0.90, 0.88], [0.90, 0.90, 0.88], [0.86, 0.87, 0.88], [0.90, 0.90, 0.88], [0.12, 0.18, 0.32]];
 const KERB_M = 480;             // cars parked by rule along city streets (Traffic.kerbs) are drawn this far
+const LINERS = [[[0.83, 0.42, 0.10]], [[0.90, 0.91, 0.92], [0.88, 0.89, 0.90], [0.16, 0.30, 0.52]], [[0.13, 0.15, 0.18], [0.12, 0.20, 0.34], [0.36, 0.12, 0.10]]];      // ferry, fast ferry, ship
 const FLOATS = 16;              // x y z heading | scale along, across, up, kind | r g b seed | slope along, across, boat, 0
-const NAMES = ["sedan", "hatch", "suv", "pickup", "van", "boxtruck", "semi", "bus", "open", "cabin", "sail", "work"];
+const NAMES = ["sedan", "hatch", "suv", "pickup", "van", "boxtruck", "semi", "bus", "open", "cabin", "sail", "work", "ferry", "fast", "ship"];
 const LODS = 3;
 
 interface Kind { length: number; width: number; height: number; lods: number[][] }
@@ -258,7 +259,7 @@ export class Cars implements Drawable {
       (inView ? m.bins : m.out)[a.kind * LODS + (d < this.lodAt[0] ? 0 : d < this.lodAt[1] ? 1 : 2)].push(k); n++;
     };
     this.traffic!.each(cam, (x, y, z, h, slope, fade, a) => put(x, y, z, h, slope, fade, a, 0));
-    this.boating?.each(time, cam, (x, y, z, h, fade, b) => put(x, y, z, h, 0, fade, { kind: 8 + b.kind, scale: b.scale, col: HULLS[Math.floor(b.seed * (b.kind === 3 ? 4 : HULLS.length))], seed: b.seed }, 1));
+    this.boating?.each(time, cam, (x, y, z, h, fade, b) => put(x, y, z, h, 0, fade, { kind: 8 + b.kind, scale: b.scale, col: b.kind > 3 ? LINERS[b.kind - 4][Math.floor(b.seed * LINERS[b.kind - 4].length)] : HULLS[Math.floor(b.seed * (b.kind === 3 ? 4 : HULLS.length))], seed: b.seed }, 1));
     let o = 0;
     m.bins.forEach((b, q) => {
       m.offsets[q] = o; m.seen[q] = b.length; m.counts[q] = b.length + m.out[q].length;
@@ -277,7 +278,7 @@ export class Cars implements Drawable {
     if (this.visible) this.update(ctx.cam.pos, ctx.cam.forward, Math.atan(Math.tan(ctx.cam.fovY / 2) * Math.hypot(1, ctx.cam.aspect)));
   }
 
-  /** the parked ones and the driving ones: the same twelve models from two lists */
+  /** the parked ones and the driving ones: the same models from two lists */
   private sets() {
     const m = this.mov, a = [{ buf: this.inst, counts: this.counts, offsets: this.offsets, seen: this.seen }];
     return m ? [...a, m] : a;

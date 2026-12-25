@@ -7,8 +7,10 @@ import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
 import wakeWGSL from "./shaders/wake.wgsl?raw";
 
-const CELL = 40, STEP = 12, RANGE = 3000, ROWS = 40, MAX = 48;
-const SPEED = [9.5, 8, 3, 5.5], LENGTH = [6.4, 10.4, 10.2, 24], WIDTH = [2.45, 3.55, 3.35, 6.6];
+const CELL = 40, STEP = 12, ROWS = 40, MAX = 56;
+// open boat, cruiser, sloop, workboat | harbour ferry, commuter ferry, bulk carrier (cars.ts NAMES from "open" on)
+const SPEED = [9.5, 8, 3, 5.5, 7.5, 12, 5.5], LENGTH = [6.4, 10.4, 10.2, 24, 94, 27, 180], WIDTH = [2.45, 3.55, 3.35, 6.6, 21, 8.2, 30];
+const range = (kind: number) => kind > 3 && kind !== 5 ? 9000 : kind === 5 ? 4500 : 3000;      // m: about where each is a few pixels long
 interface Boat { p: Float32Array; n: number; len: number; v: number; u0: number; kind: number; scale: number; seed: number; z: number; zAt: number }
 const rnd = (a: number, b = 0) => { const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return s - Math.floor(s); };
 
@@ -24,7 +26,8 @@ export class Boating implements Drawable {
   private N = 0;
   private half = 0;
 
-  constructor(private device: GPUDevice, private world: World) {}
+  /** city: ferries run where a dense city stands on the water */
+  constructor(private device: GPUDevice, private world: World, private city = false) {}
 
   async load(frameLayout: GPUBindGroupLayout) {
     const wi = (this.world.meta as unknown as { water_info?: { file: string; half_m: number } }).water_info;
@@ -68,14 +71,28 @@ export class Boating implements Drawable {
       if (!path) continue;
       const tight = path.reduce((m, k) => Math.min(m, d[k] * 4), 1e3), r = rnd(tries, 3);
       const kind = tight > 90 && r > 0.82 ? 3 : r < 0.45 ? 0 : r < 0.68 || tight < 60 ? 1 : 2;
-      const p = this.loop(path), n = p.length / 3;
-      this.boats.push({ p, n, len: p[p.length - 1], v: SPEED[kind] * (0.85 + 0.3 * rnd(tries, 4)), u0: rnd(tries, 5), kind, scale: 0.9 + 0.35 * rnd(tries, 6), seed: rnd(tries, 7), z: 0, zAt: -1e9 });
-      b++;
+      this.add(path, kind, tries); b++;
+    }
+    // the large ones: ships where the middle of the water lies 280 m off any shore for miles, ferries between a dense city's shores
+    const far = open.filter((k) => d[k] > 45), wide = open.filter((k) => d[k] > 70), harbour = [...(this.city ? [4, 4, 4, 5, 5, 5, 5, 5] : []), ...(wide.length * CELL * CELL > 6e6 ? [6, 6, 6] : [])];
+    harbour.forEach((_, i) => { if (!far.length) harbour[i] = -1; });
+    for (let i = 0, tries = 1000; i < harbour.length && tries < 1160; tries++) {
+      const kind = harbour[i], set = kind === 6 ? wide : far; if (kind < 0) { i++; continue; }
+      const a = set[Math.floor(rnd(tries, 1) * set.length)], z = set[Math.floor(rnd(tries, 2) * set.length)], dist = Math.hypot(a % N - z % N, Math.floor(a / N) - Math.floor(z / N)) * CELL;
+      if (dist < (kind === 6 ? 5000 : 2200) || dist > 16000) continue;
+      const path = this.way(a, z, kind === 6 ? 45 : kind === 4 ? 30 : 12);
+      await new Promise((r) => setTimeout(r, 30));
+      if (path) { this.add(path, kind, tries); i++; }
     }
   }
 
+  private add(path: number[], kind: number, tries: number) {
+    const p = this.loop(path, kind), n = p.length / 3;
+    this.boats.push({ p, n, len: p[p.length - 1], v: SPEED[kind] * (0.85 + 0.3 * rnd(tries, 4)), u0: rnd(tries, 5), kind, scale: kind > 3 ? 0.95 + 0.1 * rnd(tries, 6) : 0.9 + 0.35 * rnd(tries, 6), seed: rnd(tries, 7), z: 0, zAt: -1e9 });
+  }
+
   /** the cheapest way over water from cell to cell (A*, a binary heap) */
-  private way(a: number, z: number): number[] | null {
+  private way(a: number, z: number, min = 7): number[] | null {
     const N = this.N, d = this.d!, g = new Float32Array(N * N).fill(1e9), from = new Int32Array(N * N).fill(-1), done = new Uint8Array(N * N), heap: number[] = [], key = new Float32Array(N * N);
     const zx = z % N, zy = Math.floor(z / N), h = (k: number) => Math.hypot(k % N - zx, Math.floor(k / N) - zy);
     const push = (k: number) => { let i = heap.push(k) - 1; while (i) { const p = (i - 1) >> 1; if (key[heap[p]] <= key[k]) break; heap[i] = heap[p]; i = p; } heap[i] = k; };
@@ -86,7 +103,7 @@ export class Boating implements Drawable {
       const x = k % N, y = (k / N) | 0;
       for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) {
         if ((!i && !j) || x + i < 0 || y + j < 0 || x + i >= N || y + j >= N) continue;
-        const m = (y + j) * N + x + i; if (done[m] || d[m] < 7) continue;            // 28 m of water on every side
+        const m = (y + j) * N + x + i; if (done[m] || d[m] < min) continue;            // 28 m of water on every side, more for a ship
         const c = g[k] + (i && j ? 1.414 : 1) * (1 + (28 / d[m]) ** 2);
         if (c < g[m]) { g[m] = c; from[m] = k; key[m] = c + h(m); push(m); }
       }
@@ -97,12 +114,12 @@ export class Boating implements Drawable {
   }
 
   /** the way there and back as one closed line: smoothed, each leg on its own side. x y metres-along, every STEP metres */
-  private loop(path: number[]): Float32Array {
-    const N = this.N, d = this.d!; let q = path.map((k) => [(k % N + 0.5) * CELL - this.half, this.half - (Math.floor(k / N) + 0.5) * CELL, Math.min(26, d[k] * 4 * 0.28)]);
-    for (let r = 0; r < 12; r++) q = q.map((p, i) => i && i < q.length - 1 ? p.map((v, c) => v * 0.5 + (q[i - 1][c] + q[i + 1][c]) * 0.25) : p);
+  private loop(path: number[], kind: number): Float32Array {
+    const N = this.N, d = this.d!; let q = path.map((k) => [(k % N + 0.5) * CELL - this.half, this.half - (Math.floor(k / N) + 0.5) * CELL, Math.min(kind === 6 ? 150 : kind === 4 ? 90 : 26, d[k] * 4 * 0.28)]);
+    for (let r = 0; r < (kind > 3 ? 40 : 12); r++) q = q.map((p, i) => i && i < q.length - 1 ? p.map((v, c) => v * 0.5 + (q[i - 1][c] + q[i + 1][c]) * 0.25) : p);
     const side = (s: number) => q.map((p, i) => { const a = q[Math.max(0, i - 1)], b = q[Math.min(q.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] + ((b[1] - a[1]) / l) * p[2] * s, p[1] - ((b[0] - a[0]) / l) * p[2] * s]; });
     let c = [...side(1), ...side(-1).reverse()];
-    for (let r = 0; r < 2; r++) c = c.flatMap((p, i) => { const b = c[(i + 1) % c.length]; return [[p[0] * 0.75 + b[0] * 0.25, p[1] * 0.75 + b[1] * 0.25], [p[0] * 0.25 + b[0] * 0.75, p[1] * 0.25 + b[1] * 0.75]]; });
+    for (let r = 0; r < (kind === 4 || kind === 6 ? 5 : 2); r++) c = c.flatMap((p, i) => { const b = c[(i + 1) % c.length]; return [[p[0] * 0.75 + b[0] * 0.25, p[1] * 0.75 + b[1] * 0.25], [p[0] * 0.25 + b[0] * 0.75, p[1] * 0.25 + b[1] * 0.75]]; });
     const out: number[] = []; let left = 0, u = 0;
     for (let i = 0; i < c.length; i++) { const a = c[i], b = c[(i + 1) % c.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); let s = left; for (; s < l; s += STEP) { out.push(a[0] + ((b[0] - a[0]) * s) / l, a[1] + ((b[1] - a[1]) * s) / l, u); u += STEP; } left = s - l; }
     return new Float32Array(out);
@@ -117,10 +134,10 @@ export class Boating implements Drawable {
   each(time: number, cam: ArrayLike<number>, f: (x: number, y: number, z: number, h: number, fade: number, b: Boat) => void) {
     if (this.visible) for (const b of this.boats) {
       const u = b.u0 * b.len + b.v * time, [x, y] = this.at(b, u), d = Math.hypot(x - cam[0], y - cam[1]);
-      if (d > RANGE) continue;
-      const [ax, ay] = this.at(b, u - 9), [bx, by] = this.at(b, u + 9);
+      const R = range(b.kind); if (d > R) continue;
+      const e = Math.max(9, LENGTH[b.kind] * 0.4), [ax, ay] = this.at(b, u - e), [bx, by] = this.at(b, u + e);
       if (time - b.zAt > 2 || time < b.zAt) { b.z = this.world.heightAt(x, y); b.zAt = time; }
-      f(x, y, b.z, Math.atan2(bx - ax, by - ay), Math.min(1, (RANGE - d) / (0.15 * RANGE)), b);
+      f(x, y, b.z, Math.atan2(bx - ax, by - ay), Math.min(1, (R - d) / (0.15 * R)), b);
     }
   }
 
@@ -130,7 +147,7 @@ export class Boating implements Drawable {
     // each wake is a strip laid along where its boat has been
     this.each(this.t, ctx.cam.pos, (_x, _y, z, _h, fade, b) => {
       if (this.n >= MAX) return;
-      const u = b.u0 * b.len + b.v * this.t, L = LENGTH[b.kind] * b.scale, W = WIDTH[b.kind] * b.scale, long = Math.min(260, 9 * L + b.v * 9);
+      const u = b.u0 * b.len + b.v * this.t, L = LENGTH[b.kind] * b.scale, W = WIDTH[b.kind] * b.scale, long = b.kind > 3 ? Math.min(900, 4 * L + b.v * 14) : Math.min(260, 9 * L + b.v * 9);
       for (let r = 0; r < ROWS; r++) {
         const t = r / (ROWS - 1), s = -L * 0.42 + (long + L * 0.42) * t ** 1.5, [x, y] = this.at(b, u - s), [ax, ay] = this.at(b, u - s + 3), [bx, by] = this.at(b, u - s - 3), l = Math.hypot(ax - bx, ay - by) || 1;
         const w = W * 0.5 + Math.max(0, s + L * 0.42) * 0.42, o = (this.n * ROWS + r) * 16;

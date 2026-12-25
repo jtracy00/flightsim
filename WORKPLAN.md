@@ -2880,3 +2880,13 @@ Tried and dropped: needles without the green (Boulder's forest went brown), bark
 - **Kerbs**: three in four spaces along fitted city streets hold a parked car, by rule, within 480 m.
 - **Boats**: closed courses over the depth-from-shore map, keeping right and off docks, with a wake that follows the course. Places come from the clock.
 - Offline test (ten minutes each): pax no overlap, no car stuck; nyc some overlaps in crossings, mostly at the start, and 4-9 cars that wait long.
+
+### 20.6 Harbor ships, dusk, evening sky
+- **Ships** (tools/blender/vehicles/boats.py, `BOATS`): an orange double-ended ferry (94 m), a commuter ferry (27 m) and a bulk carrier (180 m), written from general proportions, no drawing or photo copied. A dense city's
+  water gets three ferries and five commuter ferries, wide water three ships; big ones keep further from shore. Vehicle files 1.2 -> 1.5 MB.
+- Wakes work out no foam noise where there is none: a ship's strip is 900 m long and had cost about 1 ms at downtown_low.
+- **Dusk**: the exposure opens through dusk as well, so streets and lots are readable; under a storm it stays down.
+- **Evening sky**: 20.1's warmer low sun had turned shaded clouds yellow. The old white balance is back on sky and land past 20 km, the ground keeps its gold (`WB_SKY`, `WB_LOW`).
+
+Tried and dropped, shelf cloud: a wedge ahead of the storm with less haze before it (harsh contrast, blue contour lines, no wedge to be seen from the photo's place), and a softer underside (nearer to
+`shelf.jpg`, further from `storm_belly.jpg`, and far too pale). clouds.wgsl is unchanged; the shelf still reads as a flat band.

@@ -32,7 +32,7 @@ export class Traffic {
   private lanes: Piece[] = [];
   private links: Piece[] = [];
   private have: Set<string>;
-  private city: boolean;
+  readonly city: boolean;
   private nid = 0;
   private count = 0;
   private turnZ = 0;

@@ -1,5 +1,7 @@
 """Boats for build.py and atlas.py: a runabout, an express cruiser, a sloop with its sails furled, a steel workboat. Metres, z from
-the waterline, bow at +y. Class averages (length, beam, freeboard) of each kind; no real maker's boat."""
+the waterline, bow at +y. Class averages (length, beam, freeboard) of each kind; no real maker's boat.
+Phase 20 adds a double-ended harbour ferry (about 94 x 21 m, 6000 passengers: the published size of New York's large boats), a 27 m
+commuter ferry and a handysize bulk carrier with her own cranes (about 180 x 30 m, laden). Shapes and paint are drawn here."""
 import math
 import numpy as np
 BOATS = {
@@ -8,6 +10,9 @@ BOATS = {
     "cabin": dict(size=(10.4, 3.55, 3.35), sheer=[[0, .92, .92], [.25, .99, .95], [.5, 1, 1.05], [.7, .90, 1.2], [.85, .63, 1.36], [.95, .28, 1.48], [1, .03, 1.55]]),
     "sail": dict(size=(10.2, 3.35, 14.2), sheer=[[0, .70, .95], [.2, .88, .92], [.45, 1, .93], [.7, .80, 1.02], [.87, .42, 1.14], [.96, .15, 1.22], [1, .02, 1.26]]),
     "work": dict(size=(24.0, 6.6, 9.5), sheer=[[0, .93, 1.3], [.3, 1, 1.35], [.55, 1, 1.7], [.75, .88, 2.4], [.88, .58, 2.9], [.96, .24, 3.2], [1, .04, 3.35]]),
+    "ferry": dict(size=(94.0, 21.0, 24.0), sheer=[[0, .34, 3.7], [.04, .56, 3.5], [.12, .86, 3.3], [.24, 1, 3.2], [.76, 1, 3.2], [.88, .86, 3.3], [.96, .56, 3.5], [1, .34, 3.7]]),
+    "fast": dict(size=(27.0, 8.2, 9.6), sheer=[[0, .96, 1.7], [.3, 1, 1.75], [.6, 1, 1.9], [.78, .90, 2.2], [.90, .60, 2.5], [.97, .26, 2.7], [1, .06, 2.8]]),
+    "ship": dict(size=(180.0, 30.0, 34.0), sheer=[[0, .70, 7.4], [.05, .88, 7.2], [.14, 1, 7.0], [.86, 1, 7.0], [.92, .80, 8.6], [.965, .46, 9.8], [.99, .18, 10.2], [1, .05, 10.3]]),
 }
 
 def boat(kind, lod, t):
@@ -57,6 +62,35 @@ def boat(kind, lod, t):
         if lod < 2:
             rod((0, f - .1, 1.3), (0, .62, 13.6), .035, 2); rod((0, -f + .1, 1.0), (0, .60, 14.0), .012)
             for s in (1, -1): rod((s * hb * .95, .5, .95), (s * .02, .60, 13.6), .012); rod((s * .02, .66, 7.6), (s * .75, .60, 7.7), .03)
+    elif kind == "ferry":
+        # car deck to the hull's side, two saloons, a wheelhouse at each end, two stacks
+        for y, w, z0, z1 in ((40.5, .955, 3.1, 8.2), (37.0, .93, 8.2, 11.7), (31.0, .86, 11.7, 15.0)):
+            P.append(_house(obj, fix, [(-y - 1.5, hb * w * .72, hb * w * .72), (-y + 7, hb * w, hb * w), (y - 7, hb * w, hb * w), (y + 1.5, hb * w * .72, hb * w * .72)], z0, z1, 0))
+            B(-hb * w - .35, hb * w + .35, -y + 6.5, y - 6.5, z1 - .12, z1 + .16, r=.04, m=0)
+        for s in (1, -1): P.append(_house(obj, fix, [(s * 23.0 - 2.6, 3.6, 3.4), (s * 23.0 + 2.6, 3.6, 3.4)], 15.0, 18.3, .1)); rod((0, s * 20.0, 15), (0, s * 20.0, 24), .16)
+        for s in (1, -1): B(-1.6, 1.6, s * 6.5 - 2.2, s * 6.5 + 2.2, 15.0, 21.4, r=.5)
+        if lod == 0:
+            for s in (1, -1):
+                for y in np.linspace(-24, 24, 7): B(s * 6.6 - .75, s * 6.6 + .75, y - 3, y + 3, 15.3, 16.7, r=.3, m=2)      # rafts and boats along the top
+    elif kind == "fast":
+        P.append(_house(obj, fix, [(-12.0, hb * .90, hb * .88), (6.0, hb * .90, hb * .86), (8.8, hb * .66, hb * .52)], 1.7, 4.5, 1.6))
+        B(-hb * .90, hb * .90, -12.6, 5.6, 4.46, 4.62, r=.03)
+        P.append(_house(obj, fix, [(1.2, hb * .60, hb * .56), (4.6, hb * .60, hb * .52), (5.6, hb * .46, hb * .38)], 4.6, 6.9, .7)); B(-hb * .62, hb * .62, .9, 5.0, 6.88, 7.0, r=.03)
+        rod((0, 1.6, 6.9), (0, 1.2, 9.6), .09); B(-.5, .5, -4.6, -3.4, 4.6, 5.9, r=.12)
+        if lod < 2:
+            for s in (1, -1):
+                rod((s * hb * .88, -12.4, 5.6), (s * hb * .88, .9, 5.6), .025)
+                for y in np.linspace(-12.4, .9, 9): rod((s * hb * .88, y, 4.6), (s * hb * .88, y, 5.6), .02)
+    elif kind == "ship":
+        # five holds, four cranes between them, everything else in the house over the stern
+        h = [(-60 + 26.5 * i, -60 + 26.5 * i + 18.5) for i in range(5)]
+        for a, b in h: B(-8.6, 8.6, a, b, 6.8, 9.3, r=.12)
+        for i in range(4):
+            y = (h[i][1] + h[i + 1][0]) / 2; B(-1.5, 1.5, y - 1.5, y + 1.5, 6.8, 20.0, r=.4); B(-1.9, 1.9, y - 2.0, y + 1.6, 20.0, 23.6, r=.3)
+            rod((0, y + 1.6, 21.0), (0, y + 25.0, 14.6), .55, 0); rod((0, y, 23.6), (0, y + 24.4, 15.4), .08)
+        P.append(_house(obj, fix, [(-84.0, 10.4, 10.4), (-68.0, 10.4, 10.4)], 6.8, 24.0, 0)); B(-14.6, 14.6, -74.5, -67.6, 21.2, 24.2, r=.15); B(-5.2, 5.2, -77, -68.6, 24, 26.6, r=.2)
+        B(-3.0, 3.0, -86.0, -79.0, 7.0, 29.0, r=.8); rod((0, -71, 26.4), (0, -71, 34), .22); rod((0, 82, 9), (0, 82, 20), .25)
+        for s in (1, -1): B(s * 11.6 - 1.2, s * 11.6 + 1.2, -80, -72.5, 13.2, 15.4, r=.4, m=2)
     else:
         P.append(_house(obj, fix, [(-2.6, hb * .70, hb * .68), (4.6, hb * .70, hb * .66), (5.4, hb * .62, hb * .56)], 1.5, 4.3, .5))
         P.append(_house(obj, fix, [(.4, hb * .56, hb * .52), (4.2, hb * .56, hb * .50), (4.7, hb * .48, hb * .40)], 4.3, 6.6, .3))
@@ -107,3 +141,33 @@ def paint(kind, g):
         for v in ("front", "rear"):
             for x in (-1.2, -.4, .4, 1.2): g.rect(v, (x - .33, 5.35), (x + .33, 6.1), G)
         g.rect("side", (f, 1.12), (-f, 1.24), K)
+    if kind == "ferry":
+        g.rect("side", (f, 0), (-f, .7), K); g.rect("side", (f, 3.0), (-f, 3.25), K)
+        for z, y, st, h in ((9.2, 36, 2.05, 1.35), (12.6, 29.5, 2.05, 1.3)):
+            for q in np.arange(-y, y, st): g.rect("side", (q + .25, z), (q + st - .3, z + h), G)
+        for q in np.arange(-34, 34, 4.4): g.rect("side", (q, 5.2), (q + 1.3, 6.5), G)
+        for s in (1, -1): g.rect("side", (s * 23 - 2.3, 16.3), (s * 23 + 2.3, 17.6), G); g.rect("side", (s * 6.5 - 2.2, 19.8), (s * 6.5 + 2.2, 21.5), K)
+        for v in ("front", "rear"):
+            g.rect(v, (-6.2, 3.7), (6.2, 7.7), K); g.rect(v, (-3.2, 16.3), (3.2, 17.7), G)
+            for z in (9.2, 12.6): g.rect(v, (-6.4, z), (6.4, z + 1.35), G)
+        g.rect("top", (-W, f), (W, -f), B); g.rect("top", (-1.4, 8.4), (1.4, 4.6), K); g.rect("top", (-1.4, -4.6), (1.4, -8.4), K)
+        for s in (1, -1): g.rect("top", (-W, s * f), (W, s * 40.5), K)
+    if kind == "fast":
+        g.rect("side", (f, 0), (-f, .3), K); g.poly("side", [(-11.4, 2.7), (7.0, 2.7), (6.0, 3.9), (-11.4, 3.9)], G); g.poly("side", [(1.5, 5.5), (5.2, 5.5), (4.9, 6.5), (1.5, 6.5)], G)
+        for y in np.linspace(-9.2, 4.6, 7): g.rect("side", (y - .08, 2.7), (y + .08, 3.9), P)
+        for v in ("front", "rear"): g.rect(v, (-2.6, 2.7), (2.6, 3.8), G); g.rect(v, (-1.9, 5.5), (1.9, 6.5), G)
+        g.rect("top", (-W, .8), (W, -12.6), B)
+        for y in np.arange(-11.6, -5.0, 1.1): g.rect("top", (-3.1, y), (3.1, y - .5), K)
+    if kind == "ship":
+        g.rect("side", (f, 0), (-f, 1.6), R); [g.rect(v, (-W, 0), (W, 1.6), R) for v in ("front", "rear")]
+        g.rect("top", (-W, f), (W, -f), R)                                                           # red oxide decks
+        for i in range(5): g.rect("top", (-8.6, -60 + 26.5 * i + 18.5), (8.6, -60 + 26.5 * i), K if i % 2 else R); g.line("top", [(0, -60 + 26.5 * i), (0, -60 + 26.5 * i + 18.5)], .3, B)
+        g.rect("side", (-66, 7.6), (-88, 31), B); g.rect("top", (-15, -67), (15, -86), B)
+        g.rect("side", (58, 9.4), (-60, 24.5), B)                                                    # cranes in white
+        for v in ("front", "rear"): g.rect(v, (-15, 10.6), (15, 28), B)
+        for z in (9.2, 12.0, 14.8, 17.6):
+            for y in np.arange(-83, -69, 2.3): g.rect("side", (y, z), (y + .8, z + 1.0), G)
+            for v in ("front", "rear"):
+                if z > 10.6: [g.rect(v, (x - .4, z), (x + .4, z + 1.0), G) for x in np.arange(-9, 9.5, 2.0)]
+        g.rect("side", (-67.6, 22.2), (-74.5, 23.5), G); [g.rect(v, (-14, 22.2), (14, 23.5), G) for v in ("front", "rear")]
+        g.rect("side", (-79, 25.2), (-86, 27.6), K)

@@ -1,7 +1,7 @@
 {
  "version": 1,
- "sealed_at": "2026-12-24T11:06:20-0500",
- "tools_rev": "05a2e21+dirty-tools",
+ "sealed_at": "2026-12-25T03:47:54-0500",
+ "tools_rev": "4933ee8+dirty-tools",
  "sets": {
   "trees": "tools/make_trees.py (procedural, no outside data)",
   "ground": "tools/ground_textures.py from Poly Haven asphalt_04, grass_ground, forest_leaves_03, dry_ground_rocks, withered_grass, gravelly_sand, gravel_ground_01 and ambientCG Concrete034 (CC0)"
@@ -63,6 +63,8 @@
   "ground/ground.json": "0c99beb5fb219adee0351a19415d507697c700cfb40dde9d8e8914df7f82edbb",
   "ground/relief_0.png": "e6310db434906912ca3516c91e03b6202fc0810ad6db951509089ad6d09c2daf",
   "ground/relief_1.png": "f8d493317c49efce8fb9b4d5805310527441bad266f5beda09fb3a06ef209ca9",
+  "landmarks/liberty.bin": "d7ad32caac9ee4a6720e2860587ae4ff84b1f336058b5bcfe2f237bb239e9d12",
+  "landmarks/liberty.json": "51927ab56b327d5bb5c03b46dbbe05f0f28eba79b075b5579cb086bf9536d23c",
   "trees/atlas_hardwood.png": "e59792a8d442014bcf26b49680419d046338f5ed747377066fa0cbaa7d0eb1f9",
   "trees/atlas_pine.png": "121d0b7ce78ccb8cf5b858a7fcaea4879d5e5a5a89c6ed835d618cd11e57cc22",
   "trees/cedar_red.png": "3d84d9b5eef8217bfde5e4631f1b04c4f1e5375e494184f7b87be99db3e616a5",
@@ -268,8 +270,8 @@
   "trees/white_oak_open_1_lod2.glb": "59a2b5c49560f0ddb0e8d5d12f08a0001dceeb166da0406f768fadd28c8b7ccb",
   "trees/white_oak_open_2_lod1.glb": "5fa4ecc85bc52ccb8dc6edc83df871ec291b3755fd363c833b9e0bce6c1158eb",
   "trees/white_oak_open_2_lod2.glb": "447ac652b737e112a6a5c2ddf3e9cec6f92f3a9bb85b3a5921a2df68def3e165",
-  "vehicles/vehicles.bin": "2730c4cfe591bfe455d31d597554168bb048b02db5adc580edda8b8896fb24ac",
-  "vehicles/vehicles.json": "57ee646942c437f2a95b6919819116b4cc8d307e59cbdad9484a5ae0738865f9",
-  "vehicles/vehicles.png": "ad7b0ffd8317018e25d1fdafa7f6f30570337301f1487efb10e63470a6e3ddcc"
+  "vehicles/vehicles.bin": "1d4906f13c56d35cd296319e66ae768129ab8baf3843bdf3774ebb69c29acafe",
+  "vehicles/vehicles.json": "d7e354b222cb3e134f2dd59279582694a8c83d3807787e2d44b7fa73201ea5c6",
+  "vehicles/vehicles.png": "828eba7d4315c2222a3fb0b676717ce1e9bec4fb0f62df50c3cd038564894460"
  }
 }
