@@ -5,8 +5,11 @@
 // for src/shaders/meshes.wgsl: alpha*255 = type*64 + style*16 + rnd (type 0 house wall, 1 commercial wall,
 // 2 plain, 3 roof).
 export interface BInit { type: "init"; base: string; root: number; cells: number; heightScale: number; heightOffset: number; holes?: number[][]; cExt?: string; packed?: boolean; dense?: boolean; stucco?: boolean }
-export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean; detail?: boolean }
-/** v: VERT_BYTES a vertex: position f32x3, octahedral normal snorm16x2, u32 (street canyon code | material << 12), uv f32x2,
+/** fine: one of the tile's FINE_N x FINE_N cells: cornices, stoops, awnings, fire escapes and small roof plant of its buildings,
+ *  nothing else. A whole tile of them is 200 MB in Manhattan; within a few hundred metres they are 20. */
+export interface BJob { type: "gen" | "drape"; key: string; i: number; j: number; id: number; drape?: boolean; detail?: boolean; fine?: number }
+export const FINE_N = 8;
+/** v: VERT_BYTES a vertex: position f32x3, octahedral normal snorm16x2, u32 (street canyon code | material << 12 | city << 17, see City), uv f32x2,
  *  colour unorm8x4 (meshes.wgsl vsTile). idx: the first `shell` indices are walls and roofs, the rest the detail that is
  *  under a pixel beyond DETAIL_M (parapets, cornices, eaves boards, porches, chimneys, small roof units)
  *  tex: the roof drape (WORKPLAN 5B.5), the tile's ortho at 1.25 m (DRAPE_N square) in pieces */
@@ -90,6 +93,15 @@ class Canyon {
   }
 }
 
+/** Kinds of city wall (dense regions only; meshes.wgsl cityWall draws them): walk-ups and row houses in lots, lofts and
+ *  apartment blocks, stone towers, glass towers, ribbon-window offices, blank party walls. */
+const City = { ROW: 1, LOFT: 2, STONE: 3, GLASS: 4, RIBBON: 5, BLANK: 6 } as const;
+const LOT_M = 6.4;
+/** 0-250 from a lot's number and its building's seed; the same sum in meshes.wgsl, so the geometry stands where the door is drawn */
+const lotCode = (lot: number, seed: number) => (lot * 73 + seed * 151 + lot * lot * 31 + 17) % 251;
+/** shops fill the avenues' ground floors and a third of the side streets' (W: street width, 0 not known) */
+const isShop = (c: number, W: number) => c % 100 < (W === 0 ? 45 : W >= 24 ? 78 : 32);
+
 const LEAN_STEP = 1.25;
 const leanCode = (l?: number[]) => { const q = (v: number) => Math.min(63, Math.max(1, Math.round(v / LEAN_STEP) + 32)); return l ? q(l[0]) | (q(l[1]) << 6) : 32 | (32 << 6); };
 class Builder {
@@ -105,14 +117,20 @@ class Builder {
   private n = 0;
   /** true while small detail is made: kept apart in the index list, and left out altogether for far tiles */
   det = false;
-  constructor(private withDetail: boolean) {}
+  /** true while the near-only parts of a city front are made (FINE_N below): they go in jobs of their own, and only they do */
+  fine = false;
+  constructor(private withDetail: boolean, private fineJob = false) {}
   /** where the photo shows this roof, off its footprint (tools/lean.py): draped roof vertices carry it in place of a
    * wall's canyon code, 6 bits each way in steps of a drape texel (meshes.wgsl vsTile) */
   lean = leanCode();
   /** set while a building's walls are made: the street-canyon code for a wall (Canyon.query) */
   cyn: ((a: P, b: P, n: number[], z0: number) => number) | null = null;
+  /** what a city wall is made as (Phase 20, City): floors | kind << 6 | seed << 9, 0 elsewhere */
+  city = 0;
+  /** the tall building this part belongs to */
+  cluster?: Cluster;
   vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, w: number, c: number[]) {
-    if (this.det && !this.withDetail) return 0;
+    if (this.fine !== this.fineJob || this.det && !this.withDetail) return 0;
     if ((this.n + 1) * VERT_BYTES > this.buf.byteLength) {
       const old = this.u8;
       this.buf = new ArrayBuffer(old.length * 2);
@@ -127,7 +145,7 @@ class Builder {
     const mat = Math.max(0, Math.floor(c[0] / 2)), by = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
     this.f[o] = x; this.f[o + 1] = y; this.f[o + 2] = z;
     this.i16[o * 2 + 6] = Math.round(ox * 32767); this.i16[o * 2 + 7] = Math.round(oy * 32767);
-    this.u32[o + 4] = (isDraped ? this.lean : Math.min(4095, code)) | (mat << 12);
+    this.u32[o + 4] = (isDraped ? this.lean : Math.min(4095, code)) | (mat << 12) | (this.city << 17);
     this.f[o + 5] = u; this.f[o + 6] = w;
     const q = o * 4 + 28;
     this.u8[q] = by(c[0] - 2 * mat); this.u8[q + 1] = by(c[1]); this.u8[q + 2] = by(c[2]); this.u8[q + 3] = by(c[3]);
@@ -135,7 +153,7 @@ class Builder {
     if (z > this.zmax) this.zmax = z;
     return this.n++;
   }
-  index(...k: number[]) { if (!this.det) this.shell.push(...k); else if (this.withDetail) this.extra.push(...k); }
+  index(...k: number[]) { if (this.fine !== this.fineJob) return; if (!this.det) this.shell.push(...k); else if (this.withDetail) this.extra.push(...k); }
   vertices() { return this.buf.slice(0, this.n * VERT_BYTES); }
   /** quad a b c d (counter-clockwise seen from outside), normal n */
   quad(p: number[][], n: number[], uv: number[][], c: number[]) {
@@ -153,7 +171,8 @@ class Builder {
       const a = ring[k], b = ring[(k + 1) % ring.length];
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 0.05) continue;
-      const bays = Math.max(1, Math.round(len / BAY_M));
+      // rows are lots of two bays: a wall holds whole lots
+      const bays = ((this.city >> 6) & 7) === City.ROW && len > 4.2 ? 2 * Math.max(1, Math.round(len / LOT_M)) : Math.max(1, Math.round(len / BAY_M));
       let n = [dy / len, -dx / len, 0];
       let pa = a, pb = b;
       if (inward) { n = [-n[0], -n[1], 0]; pa = b; pb = a; }
@@ -210,6 +229,44 @@ function inset(r: P[], d: number): P[] {
 }
 function norm2(v: number[]) { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; }
 
+/** Tall buildings come as many parts (setbacks, crowns, plant rooms). Parts that touch are one building: one facade, and its
+ *  outline tells its age. Pre-war towers climb in steps to a small top; a post-war one keeps most of its floor to the roof
+ *  (One World Trade 2,600 m2 within 15 % of its top, 7 WTC 3,800; Empire State 730, 70 Pine 1,150, 40 Wall 840). */
+export interface Cluster { x: number; y: number; modern: boolean; floors: number }
+const TALL_M = 40;
+function clusters(recs: (number[] | V2)[]): Map<number, Cluster> {
+  const id: number[] = [], rings: P[][] = [], box: number[][] = [];
+  recs.forEach((r, k) => {
+    if (Array.isArray(r) || r.e < TALL_M) return;
+    const g = ringOf(r.o); if (g.length < 3) return;
+    id.push(k); rings.push(g);
+    box.push([Math.min(...g.map((p) => p[0])), Math.min(...g.map((p) => p[1])), Math.max(...g.map((p) => p[0])), Math.max(...g.map((p) => p[1]))]);
+  });
+  const root = id.map((_, i) => i), find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i])));
+  const near = (A: P[], C: P[]) => A.some((p) => C.some((a, k) => {
+    const b = C[(k + 1) % C.length], dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t) < 1.2;
+  }));
+  for (let i = 0; i < id.length; i++) for (let j = 0; j < i; j++) {
+    if (box[i][0] > box[j][2] + 1.2 || box[j][0] > box[i][2] + 1.2 || box[i][1] > box[j][3] + 1.2 || box[j][1] > box[i][3] + 1.2) continue;
+    if (find(i) !== find(j) && (near(rings[i], rings[j]) || near(rings[j], rings[i]))) root[find(i)] = find(j);
+  }
+  const by = new Map<number, number[]>();
+  for (let i = 0; i < id.length; i++) { const q = find(i); by.set(q, [...(by.get(q) ?? []), i]); }
+  const out = new Map<number, Cluster>();
+  for (const m of by.values()) {
+    const A = m.map((i) => Math.abs(area2(rings[i])) / 2), E = m.map((i) => (recs[id[i]] as V2).e);
+    const big = E.filter((_, k) => A[k] >= 150), top = Math.max(...(big.length ? big : E));
+    let shaft = 0, all = 0, main = 0;
+    for (let k = 0; k < m.length; k++) { all += A[k]; if (E[k] >= 0.85 * top) shaft += A[k]; if (A[k] * E[k] > A[main] * E[main]) main = k; }
+    const g = rings[m[main]], c: Cluster = { x: g[0][0], y: g[0][1], floors: Math.round(top / 3.9),
+      modern: shaft >= 1700 && shaft / all > 0.4 || shaft / all > 0.75 && shaft >= 380 && top > 70 };
+    for (const i of m) out.set(id[i], c);
+  }
+  return out;
+}
+
 async function heights(i: number, j: number): Promise<Uint16Array | null> {
   return (await (await files).heights(L, i, j))?.heights ?? null;
 }
@@ -233,6 +290,8 @@ async function drape(i9: number, j9: number): Promise<DrapePiece[] | undefined> 
   return ok.length ? ok : undefined;
 }
 
+const streets = new Map<string, { canyon: Canyon; cl: Map<number, Cluster> }>();
+const cellOf = (x: number, y: number, F: number) => { const c = (v: number) => Math.min(FINE_N - 1, Math.max(0, Math.floor(v / F))); return c(y) * FINE_N + c(x); };
 async function gen(job: BJob): Promise<BResult> {
   const S = cfg.root / 2 ** L, half = cfg.root / 2;
   const x0 = -half + job.i * S, y1 = -half + (job.j + 1) * S, hs = S / cfg.cells;
@@ -248,19 +307,27 @@ async function gen(job: BJob): Promise<BResult> {
     const g = (c: number, r: number) => (hts[r * HN + c] - cfg.heightOffset) * cfg.heightScale;
     return (g(c0, r0) * (1 - fx) + g(c0 + 1, r0) * fx) * (1 - fy) + (g(c0, r0 + 1) * (1 - fx) + g(c0 + 1, r0 + 1) * fx) * fy;
   };
-  const B = new Builder(!!job.detail);
-  const canyon = new Canyon();
-  recs.forEach((r0, k) => {
-    if (Array.isArray(r0)) return;
-    const ring = ringOf(r0.o);
-    if (ring.length < 3) return;
-    if (area2(ring) < 0) ring.reverse();
-    const base = Math.min(...ring.map((p) => ground(p[0], p[1]))) - 0.3;
-    canyon.add(k, ring, base + 0.3 + r0.e);
-  });
+  const B = new Builder(!!job.detail, job.fine !== undefined);
+  let near = streets.get(job.key);
+  if (!near) {
+    const canyon = new Canyon();
+    recs.forEach((r0, k) => {
+      if (Array.isArray(r0)) return;
+      const ring = ringOf(r0.o);
+      if (ring.length < 3) return;
+      if (area2(ring) < 0) ring.reverse();
+      const base = Math.min(...ring.map((p) => ground(p[0], p[1]))) - 0.3;
+      canyon.add(k, ring, base + 0.3 + r0.e);
+    });
+    near = { canyon, cl: cfg.dense ? clusters(recs) : new Map<number, Cluster>() };
+    if (cfg.dense) { if (streets.size > 4) streets.delete(streets.keys().next().value!); streets.set(job.key, near); }
+  }
+  const { canyon, cl } = near, F = S / FINE_N;
   for (let k = 0; k < recs.length; k++) {
     const r0 = recs[k];
+    if (job.fine !== undefined && (Array.isArray(r0) || cellOf(r0.o[0] - x0, r0.o[1] - (y1 - S), F) !== job.fine)) continue;
     if (!Array.isArray(r0)) {
+      B.cluster = cl.get(k);
       B.cyn = (a, b, n, z0) => canyon.query(k, a, b, n, z0);
       genV2(B, r0, ground);
       B.cyn = null;
@@ -436,6 +503,12 @@ const BUFF_BRICK = [[0.68, 0.60, 0.48], [0.72, 0.68, 0.60], [0.58, 0.48, 0.38]];
 const BROWNSTONE = [[0.42, 0.31, 0.25], [0.48, 0.36, 0.29]];
 const PAINT = [[0.80, 0.78, 0.72], [0.70, 0.62, 0.50], [0.60, 0.64, 0.66], [0.74, 0.52, 0.40]];
 interface Facade { m: number; style: number; col: number[] }
+function towerFacade(R: () => number, modern: boolean): Facade {
+  const of = (m: number, style: number, pal: number[][]) => ({ m, style, col: pal[Math.floor(R() * pal.length)] });
+  const k = R() * 100;
+  if (modern) return k < 76 ? of(M.METAL_PANEL, 2, CURTAIN) : k < 90 ? of(M.PRECAST, 0, PRECAST_C) : of(M.ASHLAR, 1, LIMESTONE);
+  return k < 58 ? of(M.ASHLAR, 1, LIMESTONE) : k < 80 ? of(M.BRICK_BUFF, 1, BUFF_BRICK) : k < 92 ? of(M.BRICK_RED, 1, RED_BRICK) : of(M.METAL_PANEL, 2, CURTAIN);
+}
 function denseFacade(R: () => number, t: number, floors: number): Facade {
   const of = (m: number, style: number, pal: number[][]) => ({ m, style, col: pal[Math.floor(R() * pal.length)] });
   const k = R() * 100;
@@ -575,7 +648,8 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const area = Math.abs(area2(outer)) / 2;
   const base = Math.min(...outer.map((p) => ground(p[0], p[1]))) - 0.3;
   const eave = base + 0.3 + r.e;
-  const t = r.t, rnd = Math.floor(R() * 16);
+  const t = r.t;
+  let rnd = Math.floor(R() * 16), cityCode = 0;
   const house = t === HOUSE;
   // walls: palette and facade style per type (shader: type*64 + style*16 + rnd)
   let pal = COMMERCIAL_WALLS, sw = surf(T_COMMERCIAL, 1, rnd);
@@ -597,9 +671,16 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     // seeded by where the building stands (4 m grid), not by its part id: a rebuild that re-segments the
     // footprints (the 5B.2 outline fix did) keeps each street's facades (WORKPLAN 6.2)
     const cx = outer.reduce((s, p) => s + p[0], 0) / outer.length, cy = outer.reduce((s, p) => s + p[1], 0) / outer.length;
-    const Rf = rng(((Math.round(cx / 4) * 73856093) ^ (Math.round(cy / 4) * 19349663)) >>> 0);
-    const fa = denseFacade(Rf, walkup ? ROWHOUSE : t, Math.round(r.e / floorM));
+    const tall = B.cluster;
+    const [sx, sy] = tall ? [tall.x, tall.y] : [cx, cy];
+    const Rf = rng(((Math.round(sx / 4) * 73856093) ^ (Math.round(sy / 4) * 19349663)) >>> 0);
+    const nf = Math.round(r.e / floorM);
+    const fa = tall && tall.floors >= 18 ? towerFacade(Rf, tall.modern) : denseFacade(Rf, walkup ? ROWHOUSE : t, nf);
     wm = fa.m; wb = fa.col;
+    if (tall) rnd = Math.floor(Rf() * 16);
+    const kind = fa.style === 2 ? City.GLASS : fa.style === 0 ? City.RIBBON : (tall?.floors ?? nf) >= 18 ? City.STONE
+      : t !== CHURCH && (t === ROWHOUSE || walkup || nf <= 6) ? City.ROW : City.LOFT;
+    cityCode = Math.min(63, nf) | (kind << 6) | (Math.floor(Rf() * 64) << 9);
     if (t !== HOUSE) sw = surf(T_COMMERCIAL, fa.style, rnd);
   } else {
     wm = wallMaterial(R, t, Math.round(r.e / floorM), area, !!cfg.dense);
@@ -654,10 +735,13 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
   const wallsOf = (z1: number) => {
     const fl = Math.max(1, Math.round((z1 - base) / floorM));
     // with a front known, the other walls are style 2 (no doors on them)
+    if (t !== HOUSE) B.city = cityCode;
     B.walls(outer, base, z1, wall, frontK >= 0 ? surf(T_HOUSE, 2, rnd) : sw, fl, false, frontK, swFront, brickFront);
     if (frontK >= 0 && R() < 0.35) { B.det = true; porch(B, outer[frontK], outer[(frontK + 1) % outer.length], base + 0.3, wall, roofC, rnd); B.det = false; }
     for (const h of holes) B.walls(h, base, z1, wall, sw, fl);
+    B.city = 0;
   };
+  const row = ((cityCode >> 6) & 7) === City.ROW;
   const cap = (z: number, c: number[]) => B.flat(holes.length ? bridged(outer, holes) : outer, z, c);
 
   if (r.f === FLAT || !r.q?.length) {
@@ -680,7 +764,7 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     // cornices on masonry midrises, rows, churches and stone towers: a stepped band projecting 0.45 m at the top
     // of the parapet, stone-coloured or painted sheet metal (WORKPLAN 5B.4 depth; NYC street references)
     const masonry = wm !== M.METAL_PANEL && wm !== M.VINYL && wm !== M.CMU && wm !== M.CORRUGATED;
-    if (!house && area > 60 && masonry && (t === MIDRISE || t === ROWHOUSE || t === CHURCH || (t === TOWER && wm === M.ASHLAR)) && R() < 0.8) {
+    if (!house && area > 60 && masonry && (t === MIDRISE || t === ROWHOUSE || t === CHURCH || (t === TOWER && wm === M.ASHLAR)) && R() < 0.8 && !row) {
       const top = eave + (t === TOWER ? 1.2 : 0.9);
       const k = R();
       // towers and stone fronts: stone cornices; brick rows and mid-rises: also dark painted sheet metal
@@ -700,6 +784,11 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
       band(0.45, top - 0.55, top + 0.05);
       band(0.2, top - 0.85, top - 0.55);
     }
+    B.det = true;
+    B.fine = true;
+    if (row && area > 40) rowFronts(B, outer, ground, base, eave, cityCode, wm === M.BRICK_RED || wm === M.BRICK_BUFF);
+    B.fine = false;
+    if (!house && area > 90) clutter(B, r, outer, eave, area, rng(r.s + 977), !!cfg.dense, Math.round(r.e / floorM));
     B.det = false;
     rooftop(B, r, eave, R, draped);
     return;
@@ -733,6 +822,122 @@ function genV2(B: Builder, r: V2, ground: (x: number, y: number) => number) {
     B.walls(ring, eave, top, brick, surf(T_PLAIN, 0, rnd), 1);
     B.flat(ring, top, [0.18, 0.17, 0.16, surf(T_PLAIN, 3)]);
     B.det = false;
+  }
+}
+
+/** box from s0 to s1 along a wall, d0 to d1 out from it, z0 to z1; its back is left off */
+function wallBox(B: Builder, a: P, u: P, n: P, s0: number, s1: number, d0: number, d1: number, z0: number, z1: number, c: number[], under = true) {
+  const p = (s: number, d: number, z: number): V3 => [a[0] + u[0] * s + n[0] * d, a[1] + u[1] * s + n[1] * d, z];
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  B.quad([p(s0, d1, z0), p(s1, d1, z0), p(s1, d1, z1), p(s0, d1, z1)], [n[0], n[1], 0], uv, c);
+  B.quad([p(s0, d1, z1), p(s1, d1, z1), p(s1, d0, z1), p(s0, d0, z1)], [0, 0, 1], uv, c);
+  if (under) B.quad([p(s0, d0, z0), p(s1, d0, z0), p(s1, d1, z0), p(s0, d1, z0)], [0, 0, -1], uv, c);
+  B.quad([p(s0, d0, z0), p(s0, d1, z0), p(s0, d1, z1), p(s0, d0, z1)], [-u[0], -u[1], 0], uv, c);
+  B.quad([p(s1, d1, z0), p(s1, d0, z0), p(s1, d0, z1), p(s1, d1, z1)], [u[0], u[1], 0], uv, c);
+}
+const CORNICE = [[0.20, 0.18, 0.16], [0.62, 0.58, 0.50], [0.36, 0.25, 0.20], [0.70, 0.68, 0.62], [0.24, 0.29, 0.25], [0.44, 0.42, 0.38]];
+/** What stands off the street walls of walk-ups and row houses, lot by lot (Phase 20): each house its own cornice at its own
+ *  height, a stoop where the shader draws a front door, a fire escape on some brick fronts, awnings over some shops. */
+function rowFronts(B: Builder, ring: P[], ground: (x: number, y: number) => number, base: number, eave: number, code: number, brick: boolean) {
+  const seed = (code >> 9) & 63, floors = code & 63, fh = (eave - base) / Math.max(1, floors);
+  const iron = [0.07, 0.07, 0.075, surf(T_PLAIN, 3)];
+  for (let k = 0; k < ring.length; k++) {
+    const a = ring[k], b = ring[(k + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 4.2) continue;
+    const u: P = [dx / len, dy / len], n: P = [u[1], -u[0]];
+    const q = B.cyn ? B.cyn(a, b, [n[0], n[1], 0], base) : 1, W = q > 1 ? ((q - 2) % 32) * 2 : 0;
+    if (W > 0 && W < 9) continue;                                      // a light well or an alley: bare
+    const lots = Math.max(1, Math.round(len / LOT_M)), w = len / lots;
+    for (let l = 0; l < lots; l++) {
+      const c = lotCode(l, seed), c2 = lotCode(l + 40, seed), s0 = l * w, s1 = s0 + w;
+      const cc = [...CORNICE[c2 % 6], surf(T_PLAIN, 3)], up = 0.72 + 0.08 * (c % 6);
+      wallBox(B, a, u, n, s0 + 0.03, s1 - 0.03, 0, 0.46, eave + up - 0.24, eave + up, cc);
+      wallBox(B, a, u, n, s0 + 0.03, s1 - 0.03, 0, 0.16, eave + up - 0.74, eave + up - 0.24, cc);
+      for (let i = 0, nb = Math.max(2, Math.round(w / 1.1)); i <= nb; i++) { const x = s0 + 0.12 + (w - 0.44) * i / nb; wallBox(B, a, u, n, x, x + 0.2, 0.1, 0.38, eave + up - 0.62, eave + up - 0.24, cc); };
+      const shop = isShop(c, W);
+      if (!shop && c2 % 100 < 60) {
+        // a stoop up to the parlour door (meshes.wgsl: door at 0.70-0.90 of the lot, 0.9 m up)
+        const st = [0.50, 0.46, 0.41, surf(T_PLAIN, 3)], d0 = s0 + 0.66 * w, d1 = s0 + 0.94 * w;
+        const dm = (d0 + d1) / 2, gz = ground(a[0] + u[0] * dm + n[0] * 1.5, a[1] + u[1] * dm + n[1] * 1.5), top = base + 0.92, rise = top - gz;
+        const ns = Math.round(rise / 0.19);
+        if (ns > 0 && ns < 12) {
+          for (let i = 0; i < ns; i++) wallBox(B, a, u, n, d0, d1, 0, 0.9 + 0.28 * (ns - 1 - i), i ? gz + rise * i / ns : gz - 0.3, gz + rise * (i + 1) / ns, st, false);
+          if (ns > 2) for (const e of [d0 + 0.04, d1 - 0.08]) {
+            wallBox(B, a, u, n, e, e + 0.05, 0, 0.9, top + 0.82, top + 0.87, iron);
+            for (let i = 0; i < ns; i += 2) { const d = 0.8 + 0.28 * (ns - 1 - i), z = gz + rise * (i + 1) / ns; wallBox(B, a, u, n, e, e + 0.04, d, d + 0.04, z, z + 0.88, iron, false); }
+          }
+        }
+      }
+      if (shop && c2 % 100 < 34) {
+        const col = [[0.10, 0.22, 0.15], [0.45, 0.10, 0.09], [0.10, 0.14, 0.25], [0.12, 0.12, 0.12], [0.55, 0.50, 0.42]][c2 % 5];
+        const z1 = base + fh * 0.96, z0 = z1 - 0.75, p = (s: number, d: number, z: number): V3 => [a[0] + u[0] * s + n[0] * d, a[1] + u[1] * s + n[1] * d, z];
+        const A = [...col, surf(T_PLAIN, 3)], e0 = s0 + 0.35, e1 = s1 - 0.35, uv = [[0, 0], [1, 0], [1, 1], [0, 1]], sl = Math.hypot(0.75, 1.15);
+        B.quad([p(e0, 1.15, z0), p(e1, 1.15, z0), p(e1, 0, z1), p(e0, 0, z1)], [n[0] * 0.75 / sl, n[1] * 0.75 / sl, 1.15 / sl], uv, A);
+        B.quad([p(e0, 1.15, z0 - 0.22), p(e1, 1.15, z0 - 0.22), p(e1, 1.15, z0), p(e0, 1.15, z0)], [n[0], n[1], 0], uv, A);
+      }
+      if (brick && floors >= 4 && floors <= 8 && c % 100 >= 52 && c % 100 < 90) {
+        // fire escape: a platform and railing a floor, a stair between them
+        const f0 = s0 + 0.18 * w, f1 = s0 + 0.82 * w;
+        for (let i = 1; i < floors; i++) {
+          const z = base + 0.3 + i * fh + 0.12;
+          wallBox(B, a, u, n, f0, f1, 0, 1.05, z - 0.07, z, iron);
+          for (const h of [0.45, 0.9]) wallBox(B, a, u, n, f0, f1, 1.02, 1.05, z + h - 0.035, z + h, iron, false);
+          for (let m = 0; m < 5; m++) { const x = f0 + (f1 - f0 - 0.04) * m / 4; wallBox(B, a, u, n, x, x + 0.04, 1.01, 1.05, z, z + 0.9, iron, false); }
+          if (i + 1 < floors) {
+            const flip = i % 2 ? 1 : -1, m = (f0 + f1) / 2, x0 = m - flip * 1.3, x1 = m + flip * 1.3;
+            const p = (s: number, d: number, zz: number): V3 => [a[0] + u[0] * s + n[0] * d, a[1] + u[1] * s + n[1] * d, zz];
+            for (const d of [0.35, 0.85]) B.quad([p(x0, d, z), p(x0 + flip * 0.3, d, z), p(x1 + flip * 0.3, d, z + fh), p(x1, d, z + fh)], [n[0], n[1], 0], [[0, 0], [1, 0], [1, 1], [0, 1]], iron);
+          }
+        }
+      }
+    }
+  }
+}
+/** Plant on a flat roof where the lidar found none or little: stair heads, air handlers, vents and hatches by the roof's size,
+ *  and a water tank on some masonry blocks of 6 to 20 floors in a dense city */
+function clutter(B: Builder, r: V2, ring: P[], z0: number, area: number, R: () => number, dense: boolean, floors: number) {
+  const have = r.x?.length ?? 0;
+  const u: P = [Math.cos(r.a), Math.sin(r.a)], v: P = [u[1], -u[0]];
+  const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+  const bx = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const clear = (x: number, y: number, d: number) => {
+    let inn = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ax, ay] = ring[i], [cx, cy] = ring[j];
+      if (ay > y !== cy > y && x < (cx - ax) * (y - ay) / (cy - ay) + ax) inn = !inn;
+      const ex = cx - ax, ey = cy - ay, t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+      if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < d) return false;
+    }
+    for (const q of r.x ?? []) if (Math.hypot(x - q[1], y - q[2]) < d + Math.hypot(q[3], q[4])) return false;
+    return inn;
+  };
+  const put = (hu: number, hv: number, h: number, c: number[], roof = 1) => {
+    B.fine = !dense ? false : hu < 0.95;
+    for (let k = 0; k < 10; k++) {
+      const x = bx[0] + R() * (bx[2] - bx[0]), y = bx[1] + R() * (bx[3] - bx[1]);
+      if (!clear(x, y, Math.max(hu, hv) + 0.7)) continue;
+      const box: P[] = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, b]) => [x + a * u[0] + b * v[0], y + a * u[1] + b * v[1]] as P);
+      if (area2(box) < 0) box.reverse();
+      B.walls(box, z0, z0 + h, c, surf(T_PLAIN, 3), 1);
+      B.flat(box, z0 + h, [...c, surf(T_ROOF, roof)]);
+      return [x, y] as P;
+    }
+    return null;
+  };
+  const grey = () => { const g = 0.40 + 0.28 * R(); return [g, g, g * 1.01]; };
+  if (dense && !have) put(1.3, 2.1, 2.7, R() < 0.5 ? [0.38, 0.27, 0.22] : grey());                              // stair head
+  const n = Math.max(0, Math.min(dense ? 9 : 14, Math.round(area / (dense ? 110 : 260))) - have);
+  for (let k = 0; k < n; k++) { const big = R() < (area > 900 ? 0.55 : 0.2); const s = big ? 1.0 + 0.8 * R() : 0.42 + 0.3 * R(); put(s, s * (0.55 + 0.4 * R()), big ? 1.3 + 0.8 * R() : 0.6 + 0.5 * R(), grey()); }
+  for (let k = 0; k < Math.min(8, area / 90); k++) put(0.14, 0.14, 0.7 + 0.8 * R(), [0.26, 0.26, 0.26]);        // vent stacks
+  B.fine = false;
+  if (dense && floors >= 6 && floors <= 20 && area > 180 && !r.x?.some((q) => q[0] === 1) && R() < 0.4) {
+    for (let k = 0; k < 12; k++) {
+      const x = bx[0] + R() * (bx[2] - bx[0]), y = bx[1] + R() * (bx[3] - bx[1]);
+      if (!clear(x, y, 3.2)) continue;
+      B.det = false;
+      rooftop(B, { ...r, x: [[1, x, y, 1.9, 1.9, 6.5]] }, z0, R, false);
+      B.det = true; break;
+    }
   }
 }
 

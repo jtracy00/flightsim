@@ -1,0 +1,112 @@
+{
+ "version": 1,
+ "set": "p20",
+ "world": "pax",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "road_eye": {
+   "at": [
+    -955.5,
+    158,
+    1.7
+   ],
+   "look": [
+    -942.5,
+    216.7,
+    1
+   ],
+   "fov": 70,
+   "note": "eye level, midday; photo: md712_sunny_may"
+  },
+  "lot_30m": {
+   "at": [
+    -6760,
+    430,
+    30
+   ],
+   "look": [
+    -6715,
+    490,
+    0
+   ],
+   "fov": 60,
+   "note": "30 m, midday; photo: parking_lot_cars_14"
+  },
+  "edge_eye": {
+   "at": [
+    1762.5,
+    1467.5,
+    1.7
+   ],
+   "look": [
+    1762.5,
+    1517.5,
+    6
+   ],
+   "fov": 70,
+   "note": "eye level, midday; photo: pine_stand_edge_aug"
+  },
+  "town_300m": {
+   "at": [
+    -166.5,
+    -3265,
+    300
+   ],
+   "look": [
+    2.5,
+    -2602,
+    0
+   ],
+   "fov": 60,
+   "note": "300 m, midday; photo: osprey_over_lexpark"
+  },
+  "forest_150m_low": {
+   "at": [
+    513,
+    -4000,
+    150
+   ],
+   "look": [
+    682,
+    -3641,
+    0
+   ],
+   "fov": 60,
+   "note": "150 m, low sun; photo: shenandoah_ridges_oct (light only)",
+   "sun": {
+    "az": 255,
+    "el": 9
+   },
+   "weather": "clear"
+  },
+  "field_1500m": {
+   "at": [
+    -2113,
+    -4531,
+    1500
+   ],
+   "look": [
+    0,
+    0,
+    0
+   ],
+   "fov": 60,
+   "note": "1500 m, midday; photo: pax_p8_p3_overview",
+   "weather": "clear"
+  }
+ }
+}

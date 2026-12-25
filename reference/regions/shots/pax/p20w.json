@@ -1,0 +1,158 @@
+{
+ "version": 1,
+ "set": "p20w",
+ "world": "pax",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "lot_30m_rain": {
+   "at": [
+    -6760,
+    430,
+    30
+   ],
+   "look": [
+    -6715,
+    490,
+    0
+   ],
+   "fov": 60,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "lot_30m_snow": {
+   "at": [
+    -6760,
+    430,
+    30
+   ],
+   "look": [
+    -6715,
+    490,
+    0
+   ],
+   "fov": 60,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "lot_30m_dusk": {
+   "at": [
+    -6760,
+    430,
+    30
+   ],
+   "look": [
+    -6715,
+    490,
+    0
+   ],
+   "fov": 60,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "lot_30m_night": {
+   "at": [
+    -6760,
+    430,
+    30
+   ],
+   "look": [
+    -6715,
+    490,
+    0
+   ],
+   "fov": 60,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  },
+  "town_300m_rain": {
+   "at": [
+    -166.5,
+    -3265,
+    300
+   ],
+   "look": [
+    2.5,
+    -2602,
+    0
+   ],
+   "fov": 60,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "town_300m_snow": {
+   "at": [
+    -166.5,
+    -3265,
+    300
+   ],
+   "look": [
+    2.5,
+    -2602,
+    0
+   ],
+   "fov": 60,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "town_300m_dusk": {
+   "at": [
+    -166.5,
+    -3265,
+    300
+   ],
+   "look": [
+    2.5,
+    -2602,
+    0
+   ],
+   "fov": 60,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "town_300m_night": {
+   "at": [
+    -166.5,
+    -3265,
+    300
+   ],
+   "look": [
+    2.5,
+    -2602,
+    0
+   ],
+   "fov": 60,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  }
+ }
+}

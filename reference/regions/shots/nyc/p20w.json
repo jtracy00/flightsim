@@ -1,0 +1,226 @@
+{
+ "version": 1,
+ "set": "p20w",
+ "world": "nyc",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "row_15m_rain": {
+   "at": [
+    891,
+    3613.3,
+    15
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "row_15m_snow": {
+   "at": [
+    891,
+    3613.3,
+    15
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "row_15m_dusk": {
+   "at": [
+    891,
+    3613.3,
+    15
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "row_15m_night": {
+   "at": [
+    891,
+    3613.3,
+    15
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  },
+  "city_300m_rain": {
+   "at": [
+    -200,
+    -1600,
+    300
+   ],
+   "look": [
+    300,
+    300,
+    40
+   ],
+   "fov": 60,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "city_300m_snow": {
+   "at": [
+    -200,
+    -1600,
+    300
+   ],
+   "look": [
+    300,
+    300,
+    40
+   ],
+   "fov": 60,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "city_300m_dusk": {
+   "at": [
+    -200,
+    -1600,
+    300
+   ],
+   "look": [
+    300,
+    300,
+    40
+   ],
+   "fov": 60,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "city_300m_night": {
+   "at": [
+    -200,
+    -1600,
+    300
+   ],
+   "look": [
+    300,
+    300,
+    40
+   ],
+   "fov": 60,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  },
+  "ave_rain": {
+   "at": [
+    1488.4,
+    2240.9,
+    2
+   ],
+   "look": [
+    1521.0,
+    2291.3,
+    3
+   ],
+   "fov": 70,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "ave_snow": {
+   "at": [
+    1488.4,
+    2240.9,
+    2
+   ],
+   "look": [
+    1521.0,
+    2291.3,
+    3
+   ],
+   "fov": 70,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "ave_dusk": {
+   "at": [
+    1488.4,
+    2240.9,
+    2
+   ],
+   "look": [
+    1521.0,
+    2291.3,
+    3
+   ],
+   "fov": 70,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "ave_night": {
+   "at": [
+    1488.4,
+    2240.9,
+    2
+   ],
+   "look": [
+    1521.0,
+    2291.3,
+    3
+   ],
+   "fov": 70,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  }
+ }
+}

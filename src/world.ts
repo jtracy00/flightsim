@@ -184,6 +184,7 @@ export class World {
   private inflight = 0;
   private frame = 0;
   pipe!: GPURenderPipeline;
+  private farPipe?: GPURenderPipeline;        // without lines and streets; holes and shader experiments use `pipe` alone
   private pipeHoles?: () => GPURenderPipeline;
   variantPipe!: (edit: (src: string) => string) => GPURenderPipeline;
   private shadowPipe!: GPURenderPipeline;
@@ -191,7 +192,7 @@ export class World {
   private instBuf!: GPUBuffer;
   /** full patches (GRID) and quarter patches (GRID / 2); one index range per interior step */
   private meshes!: { vb: GPUBuffer; ib: GPUBuffer; ranges: { first: number; n: number }[] }[];
-  private batches: { mesh: number; step: number; first: number; n: number }[] = [];
+  private batches: { mesh: number; step: number; first: number; n: number; far: boolean }[] = [];
   /** slope of the height pages (dz/dx, dz/dy), one layer each, mip-filtered: the fragment shader's normal */
   private nTex!: GPUTexture;
   private nPipe!: GPURenderPipeline;
@@ -257,7 +258,7 @@ export class World {
     const h = new Float32Array(16);
     rects.slice(0, 4).forEach((r, i) => h.set(r, i * 4));
     this.device.queue.writeBuffer(this.params, 32, h);
-    if (rects.length && this.pipeHoles) this.pipe = this.pipeHoles();
+    if (rects.length && this.pipeHoles) { this.pipe = this.pipeHoles(); this.farPipe = undefined; }
   }
   loaded = 0;
   bytes = 0;
@@ -494,14 +495,16 @@ export class World {
         multisample: { count: MSAA },
       });
     };
+    const plain = (s: string) => s.replace("const LINES = true;", "const LINES = false;");
     this.pipe = this.variantPipe((s) => s);
+    this.farPipe = this.variantPipe(plain);
     // the pipeline with holes for detailed AOIs is separate: a shader that can discard keeps the GPU from dropping hidden
     // fragments before shading them
     this.pipeHoles = () => this.variantPipe((s) => s.replace("//HOLES", `for (var h = 0u; h < u32(P.dbg.y); h++) {
       let r = P.holes[h];
       if (all(i.world.xy > r.xy) && all(i.world.xy < r.zw)) { discard; }
     }`));
-    if (this.dbg[1]) this.pipe = this.pipeHoles();
+    if (this.dbg[1]) { this.pipe = this.pipeHoles(); this.farPipe = undefined; }
     const mod = shader(d, SCENE_PRELUDE + worldWGSL, "world.wgsl");
     this.shadowPipe = d.createRenderPipeline({
       layout, label: "world shadow",
@@ -1008,10 +1011,10 @@ export class World {
     if (n) {
       const sorted = new Float32Array(n * INST_FLOATS);
       let k = 0;
-      for (let mesh = 0; mesh < 2; mesh++) for (let st = 0; st < STEPS.length; st++) {
+      for (const far of [false, true]) for (let mesh = 0; mesh < 2; mesh++) for (let st = 0; st < STEPS.length; st++) {
         const first = k;
-        for (let q = mesh ? this.nFull : 0, e = mesh ? n : this.nFull; q < e; q++) if (steps[q] === st) sorted.set(out.subarray(q * INST_FLOATS, (q + 1) * INST_FLOATS), k++ * INST_FLOATS);
-        if (k > first) { this.batches.push({ mesh, step: st, first, n: k - first }); this.tris += (k - first) * this.meshes[mesh].ranges[st].n / 3; }
+        for (let q = mesh ? this.nFull : 0, e = mesh ? n : this.nFull; q < e; q++) if (steps[q] === st && far === !(out[q * INST_FLOATS + 18] & 2)) sorted.set(out.subarray(q * INST_FLOATS, (q + 1) * INST_FLOATS), k++ * INST_FLOATS);
+        if (k > first) { this.batches.push({ mesh, step: st, first, n: k - first, far }); this.tris += (k - first) * this.meshes[mesh].ranges[st].n / 3; }
       }
       this.device.queue.writeBuffer(this.instBuf, 0, sorted);
     }
@@ -1098,8 +1101,9 @@ export class World {
     pass.setPipeline(mode === "shadow" ? this.shadowPipe : this.pipe);
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.group);
-    let cur = -1;
+    let cur = -1, far = false;
     for (const b of this.batches) {
+      if (mode === "main" && this.farPipe && b.far !== far) { far = b.far; pass.setPipeline(far ? this.farPipe : this.pipe); }
       const m = this.meshes[b.mesh];
       if (cur !== b.mesh) { pass.setVertexBuffer(0, m.vb); pass.setIndexBuffer(m.ib, "uint32"); cur = b.mesh; }
       pass.drawIndexed(m.ranges[b.step].n, b.n, m.ranges[b.step].first, 0, b.first);

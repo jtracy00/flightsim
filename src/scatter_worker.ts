@@ -33,7 +33,7 @@ let kindLum: Record<string, number[]> | null = null;
 // trees.wgsl leafColour keeps 30 % of an atlas's own hue and takes the rest from LEAF_HUE x its luma: the gain must
 // even out the colour that reaches the screen, not the atlas's (it pulled the olive ponderosa's red down for a hue
 // the shader mostly drops, so its crowns drew greener than the eastern trees; 6B.0)
-const LEAF_HUE = [0.72, 1.146, 0.388];
+const LEAF_HUE = [0.72, 1.125, 0.56];
 const shown = (c: number[]) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map((v, k) => 0.7 * y * LEAF_HUE[k] + 0.3 * v); };
 /** the dry-land plants, by form (tools/blender/trees desert species): never drawn outside a palette that names them */
 const DRY_FORMS = ["creosote", "sagebrush", "greasewood", "paloverde", "mesquite"];
@@ -207,6 +207,17 @@ function curb(R: Roads, x: number, y: number): [number, number] {
     best = move; bx = px + nx * (hw + 1.2); by = py + ny * (hw + 1.2);
   }
   return [bx, by];
+}
+
+/** On a roadway, or on the sidewalk of a fitted city street: what the lidar found there knee-high is cars and stalls, and no
+ *  hedge or sapling grows there (Phase 20). TIGER's lines lie a few metres off, so only their middle counts. */
+function paved(R: Roads, x: number, y: number): boolean {
+  for (const id of R.grid.get(Math.floor(x / 16) * 100003 + Math.floor(y / 16)) ?? []) {
+    const o = id * 5, ax = R.seg[o], ay = R.seg[o + 1], ex = R.seg[o + 2] - ax, ey = R.seg[o + 3] - ay, hw = R.seg[o + 4];
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / Math.max(ex * ex + ey * ey, 1e-6)));
+    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < (id < R.fitted ? hw + 0.9 : hw * 0.7)) return true;
+  }
+  return false;
 }
 
 /** ax: crown aspect E-W over N-S as a horizontal stretch (sqrt(rx / ry), clamped), 1 for a round crown */
@@ -467,7 +478,8 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
       lt = found2[q - fill.length];
       x = lt.x; y = lt.y; gx = Math.round(x * 50); gy = Math.round(y * 50);   // per-tree hashes, stable across tiles
       const m = curb(rds, x, y);
-      if (!onRoof(m[0], m[1])) { x = m[0]; y = m[1]; }   // not into a building beside a narrow street
+      const near = [m[0] + (x - m[0]) * 0.18, m[1] + (y - m[1]) * 0.18];
+      if (!onRoof(m[0], m[1])) { x = m[0]; y = m[1]; } else if (!onRoof(near[0], near[1])) [x, y] = near;   // not into a building beside a narrow street
       if (job.far && hash(gx, gy, 3) > 0.3 && lt.h < 22) continue;          // far: tall trees and a third of the rest
     } else {
       const gq = lidar ? fill[q] : q;
@@ -609,6 +621,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
         const along = (hash(gx, gy, 51 + s) - 0.5) * 2.2 * Math.max(lt!.r, 3);
         const off = lt!.r * (0.6 + 0.45 * hash(gx, gy, 61 + s));   // a band at the drip line, where the light is
         const ex = x + nx * off + tx * along, ey = y + ny * off + ty * along;
+        if (paved(rds, ex, ey)) continue;
         const sh = sap ? 3 + 3.5 * hash(gx, gy, 71 + s) : 1.3 + 2.4 * hash(gx, gy, 71 + s);
         const ssz = sh / SV.height_m;
         const q = n * 12;
@@ -643,6 +656,7 @@ async function gen(job: ScatterJob): Promise<ScatterResult> {
     const sb = cfg.tints.deciduous;
     for (const t of us) {
       if (n >= job.cap) break;
+      if (paved(rds, t.x, t.y)) continue;
       const gx = Math.round(t.x * 50), gy = Math.round(t.y * 50);
       const dsh = dryForm(paletteAt(t.x, t.y), "shrub", hash(gx, gy, 121));   // desert: every low plant is the palette's shrub
       const sap = !dsh && t.h > 2.6;

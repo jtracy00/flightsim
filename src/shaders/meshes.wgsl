@@ -25,11 +25,12 @@ struct VO {
   // street canyon (buildings_worker Canyon): street width and the opposite eave above this wall's base, m;
   // x = 0: open
   @location(5) @interpolate(flat) cyn: vec2f,
+  @location(6) @interpolate(flat) city: u32,      // floors | kind << 6 | seed << 9 (buildings_worker City), 0: not a city wall
 };
 
 @vertex fn vs(v: VI, @builtin(instance_index) inst: u32) -> VO {
   var o: VO;
-  o.slot = inst;
+  o.slot = inst; o.city = 0u;
   let world = v.pos + vec3f(0.0, 0.0, MP.lift.x);
   o.pos = F.viewProj * vec4f(world - F.camPos, 1.0);
   o.world = world;
@@ -64,12 +65,169 @@ struct VO {
     o.cyn = select(vec2f(0.0), vec2f(f32((c - 1u) % 32u) * 2.0, f32((c - 1u) / 32u) * 4.0), c > 0u);
   }
   o.uv = uv;
-  o.col = vec4f(col.r + 2.0 * f32(code >> 12u), col.gba);
+  o.col = vec4f(col.r + 2.0 * f32((code >> 12u) & 31u), col.gba);
+  o.city = code >> 17u;
   return o;
+}
+
+// true in the pipeline for tiles past FAR_WALL_M (buildings.ts), where every close-up term has faded out: without their code the
+// rest runs faster
+const FAR = false;
+// ---- city walls (Phase 20). A block of rows is lots 6.4 m wide, each its own house: its brick or paint, its windows, a shop or
+// a front door below. Lofts have piers, wide windows and a band at each floor; stone towers rise in piers; glass towers are
+// glass from pier to pier over an open lobby. lotCode: the same sum in buildings_worker.ts, whose stoops and awnings stand here.
+fn lotCode(lot: i32, seed: i32) -> i32 { return (lot * 73 + seed * 151 + lot * lot * 31 + 17) % 251; }
+struct Pane { col: vec3f, f: vec2f, w: vec2f, cell: vec2f, mpu: vec2f, box: vec4f, nm: f32, frame: vec3f, spand: f32, arch: f32, shop: bool, recess: f32 };
+fn bar(x: f32, a: f32, b: f32, w: f32) -> f32 { return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
+const SHOPC = array<vec3f, 8>(vec3f(0.018, 0.018, 0.02), vec3f(0.16, 0.022, 0.018), vec3f(0.018, 0.055, 0.032), vec3f(0.30, 0.28, 0.24), vec3f(0.022, 0.035, 0.10), vec3f(0.34, 0.20, 0.03), vec3f(0.06, 0.035, 0.02), vec3f(0.09, 0.09, 0.095));
+// a shop front m metres up a storey H tall, x metres along a front W wide; k its number 0-250
+fn shopFront(p: ptr<function, Pane>, x: f32, m: f32, W: f32, H: f32, k: i32, px: vec2f, fade: f32) {
+  let c = SHOPC[k % 8]; let r = f32(k) / 251.0;
+  let y0 = 0.55 / H; let y1 = 2.75 / H; let sg0 = 2.95; let sg1 = min(H - 0.12, 3.75);
+  var col = (*p).col;
+  col = mix(col, c * 0.8 + 0.01, bar(m, 0.0, sg1 + 0.05, px.y) * bar(x, 0.12, W - 0.12, px.x));      // the front's own woodwork
+  let sign = bar(m, sg0, sg1, px.y) * bar(x, 0.2, W - 0.2, px.x);
+  let sc = SHOPC[(k * 3 + 1) % 8] * 1.25;
+  var s = sc;
+  if (!FAR && fade > 0.35) {      // lettering: too small to read, not too small to miss
+    let L = 2.0 + 2.6 * fract(r * 13.7); let u = x - 0.5 * W; let q = u / 0.24; let h = hs(vec2f(floor(q), f32(k)), vec2f(12.99, 78.2));
+    let ink = step(abs(u), 0.5 * L) * step(0.10, h) * bar(fract(q), 0.10 + 0.12 * h, 0.74, px.x * 4.0) * bar(m, sg0 + 0.20, sg1 - 0.18 - 0.08 * step(0.6, h), px.y) * (1.0 - 0.75 * step(0.55, fract(h * 7.3)) * bar(fract(q), 0.34, 0.56, px.x * 4.0));
+    s = mix(sc, select(vec3f(0.62, 0.60, 0.54), vec3f(0.03), dot(sc, vec3f(0.33)) > 0.2), ink * fade);
+  }
+  col = mix(col, s, sign);
+  // three lights and the door, set back; one front in eight shut behind its shutter
+  let door = bar(x, W * 0.5 - 0.55, W * 0.5 + 0.55, px.x);
+  if (k % 8 == 5) {
+    col = mix(col, vec3f(0.27, 0.27, 0.265) * (0.72 + 0.28 * abs(fract(m * 9.0) * 2.0 - 1.0) * fade) * (0.8 + 0.3 * vn(vec2f(x, m) * 1.7 + f32(k))), bar(m, 0.0, 2.8, px.y) * bar(x, 0.3, W - 0.3, px.x));
+    (*p).box = vec4f(1.0, 1.0, 0.0, 0.0);
+  } else {
+    let lo = select(y0, 0.04, abs(x - W * 0.5) < 0.55);
+    (*p).box = vec4f(0.35 / W, 1.0 - 0.35 / W, lo, y1); (*p).nm = 5.0;
+  }
+  (*p).col = col; (*p).frame = c * 1.4 + 0.012; (*p).shop = true; (*p).recess = 0.14 + 0.5 * door;
+}
+// brick as it stands after a century of weather: browner and duller than the scan
+fn brickTone(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.35, 0.45, 0.20))), c, 0.70) * vec3f(0.92, 0.90, 0.86); }
+fn cityWall(UV: vec2f, col0: vec3f, base: vec3f, f0: vec2f, w0: vec2f, mpu0: vec2f, city: u32, street: f32, rnd: f32, fade: f32) -> Pane {
+  var p: Pane;
+  let kind = (city >> 6u) & 7u; let seed = i32((city >> 9u) & 63u); let floors = f32(city & 63u); let r = fract(f32(seed) * 0.6180);
+  p.col = col0; p.f = f0; p.w = w0; p.cell = floor(UV); p.mpu = mpu0; p.nm = 1.0; p.frame = select(vec3f(0.34, 0.33, 0.31), vec3f(0.045, 0.042, 0.04), r < 0.55); p.box = vec4f(1.0, 1.0, 0.0, 0.0); p.recess = 0.2;
+  let H = clamp(mpu0.y, 2.5, 6.0); let ground = UV.y < 1.0; let m = UV.y * H;
+  if (kind < 3u && street > 0.0 && street < 5.0) { p.col = brickTone(col0); return p; }                // against the neighbour: a blank wall
+  if (kind == 1u) {
+    let lot = floor(UV.x * 0.5); let k = lotCode(i32(lot), seed); let k2 = lotCode(i32(lot) + 40, seed); let lx = fract(UV.x * 0.5); let W = 2.0 * mpu0.x;
+    let px = vec2f(w0.x * mpu0.x, w0.y * H);
+    // each house its own front: most as built, some darker or paler brick, a quarter painted over
+    let q = f32(k) / 251.0;
+    var c = brickTone(col0) * mix(vec3f(0.62, 0.60, 0.60), vec3f(1.22, 1.16, 1.08), fract(q * 7.7)) ;
+    if (k2 % 100 < 30) {
+      let PT = array<vec3f, 6>(vec3f(0.42, 0.39, 0.32), vec3f(0.30, 0.31, 0.32), vec3f(0.46, 0.45, 0.42), vec3f(0.17, 0.075, 0.055), vec3f(0.20, 0.135, 0.10), vec3f(0.24, 0.26, 0.27));
+      c = PT[k % 6] * mix(1.0, dot(col0, vec3f(0.333)) / max(dot(base, vec3f(0.333)), 0.02), 0.8);
+    }
+    c *= 1.0 - 0.45 * (1.0 - smoothstep(0.03, 0.05 + px.x, min(lx, 1.0 - lx) * W));                 // the joint between houses
+    p.col = c;
+    let shopS = select(select(32, 78, street >= 24.0), 45, street <= 0.0);
+    if (ground && k % 100 < shopS) {
+      p.f = vec2f(lx, f0.y); p.w = vec2f(w0.x * 0.5, w0.y); p.cell = vec2f(lot, 0.0); p.mpu = vec2f(W, H);
+      shopFront(&p, lx * W, m, W, H, k, px, fade);
+      return p;
+    }
+    // three windows a floor
+    let u = lx * 3.0; p.f = vec2f(fract(u), f0.y); p.w = vec2f(w0.x * 1.5, w0.y); p.cell = vec2f(lot * 3.0 + floor(u), floor(UV.y)); p.mpu = vec2f(W / 3.0, H);
+    let x = select(0.25, 0.22, k2 % 2 == 0); p.box = vec4f(x, 1.0 - x, 0.24, 0.80);
+    let trim = select(vec3f(0.33, 0.30, 0.25), vec3f(0.19, 0.125, 0.095), k2 % 3 == 0) * (0.85 + 0.3 * fract(q * 3.1));
+    p.frame = select(vec3f(0.50, 0.49, 0.46), vec3f(0.05, 0.045, 0.04), k % 5 < 2);
+    if (ground) {
+      p.col = mix(p.col, trim * (0.9 + 0.1 * step(0.06, fract(m / 0.45))), 0.75 * (1.0 - smoothstep(0.95 - px.y, 0.95 + px.y, m)));      // the basement storey in stone
+      p.col = mix(p.col, trim, bar(m, 0.93, 1.06, px.y));
+      if (p.cell.x - lot * 3.0 > 1.5) {      // the front door, up the stoop
+        let dc = array<vec3f, 5>(vec3f(0.035, 0.03, 0.028), vec3f(0.13, 0.02, 0.018), vec3f(0.02, 0.05, 0.035), vec3f(0.09, 0.045, 0.02), vec3f(0.02, 0.03, 0.06))[k2 % 5];
+        let fx = p.f.x; let px3 = w0.x * 1.5; let y = m - 0.9;
+        p.col = mix(p.col, trim * 1.15, bar(fx, 0.12, 0.88, px3) * bar(y, 0.0, 2.55, px.y));
+        let inD = bar(fx, 0.22, 0.78, px3) * bar(y, 0.0, 2.25, px.y);
+        p.col = mix(p.col, dc * (1.0 - 0.35 * bar(abs(fx - 0.5), 0.05, 0.20, px3) * step(0.45, fract(y * 0.95)) * fade), inD);
+        p.col = mix(p.col, vec3f(0.05, 0.055, 0.06), inD * step(1.85, y));
+        p.box = vec4f(1.0, 1.0, 0.0, 0.0);
+        return p;
+      }
+      p.box = vec4f(x, 1.0 - x, 0.38, 0.86);
+    }
+    // heads: flat stone, a brick arch, a hood on brackets
+    let hd = k2 % 4; let sx = bar(p.f.x, p.box.x - 0.07, p.box.y + 0.07, p.w.x);
+    if (hd == 1) { p.arch = 0.055; p.col = mix(p.col, c * 0.72, sx * bar(f0.y, p.box.w - 0.05, p.box.w + 0.07, w0.y) * fade); }
+    else {
+      let up = select(0.075, 0.12, hd == 2);
+      p.col = mix(p.col, trim, sx * bar(f0.y, p.box.w + 0.012, p.box.w + up, w0.y));
+      if (hd == 2) { p.col *= 1.0 - 0.4 * sx * bar(f0.y, p.box.w - 0.01, p.box.w + 0.02, w0.y); }
+    }
+    p.col = mix(p.col, trim, sx * bar(f0.y, p.box.z - 0.055, p.box.z - 0.012, w0.y));
+    return p;
+  }
+  if (kind == 2u) {
+    // lofts and apartment blocks
+    p.col = brickTone(col0);
+    let v = seed % 4; let trim = mix(base * 1.25, vec3f(0.36, 0.33, 0.28), 0.5);
+    if (ground) {
+      let lot = floor(UV.x * 0.5); let k = lotCode(i32(lot), seed); let W = 2.0 * mpu0.x; let px = vec2f(w0.x * mpu0.x, w0.y * H); let lx = fract(UV.x * 0.5);
+      p.col = trim * (0.85 + 0.15 * step(0.05, fract(m / 0.6)));
+      if (street > 0.0 && street < 9.0) { return p; }
+      p.f = vec2f(lx, f0.y); p.w = vec2f(w0.x * 0.5, w0.y); p.cell = vec2f(lot, 0.0); p.mpu = vec2f(W, H);
+      if (k % 100 < 72) { shopFront(&p, lx * W, m, W, H, k, px, fade); return p; }
+      p.box = vec4f(0.12, 0.88, 0.05, 0.80); p.nm = 4.0; p.frame = vec3f(0.03, 0.03, 0.03); return p;
+    }
+    if (v == 0) {      // cast iron and lofts: a window from pier to pier
+      p.box = vec4f(0.13, 0.87, 0.17, 0.84); p.nm = 3.0; p.recess = 0.32; p.arch = select(0.0, 0.07, seed % 3 == 0);
+      p.col = mix(p.col, trim, 1.0 - bar(f0.x, 0.09, 0.91, w0.x));
+      p.col = mix(p.col, trim * 1.05, bar(f0.y, 0.90, 0.985, w0.y)); p.col *= 1.0 - 0.45 * max(bar(f0.y, 0.872, 0.90, w0.y), bar(f0.y, 0.0, 0.03, w0.y));
+    } else if (v == 1) {      // pairs of sashes
+      let u = UV.x * 2.0; p.f.x = fract(u); p.w.x = w0.x * 2.0; p.cell.x = floor(u); p.mpu.x = mpu0.x * 0.5;
+      p.box = vec4f(0.17, 0.83, 0.26, 0.80);
+      p.col = mix(p.col, trim, bar(p.f.x, 0.10, 0.90, p.w.x) * max(bar(f0.y, 0.205, 0.245, w0.y), bar(f0.y, 0.81, 0.86, w0.y)));
+    } else if (v == 2) {      // three-part windows, plain brick between
+      p.box = vec4f(0.16, 0.84, 0.30, 0.79); p.nm = 3.0;
+      p.col = mix(p.col, trim, bar(f0.x, 0.12, 0.88, w0.x) * bar(f0.y, 0.25, 0.285, w0.y));
+    } else {
+      p.box = vec4f(0.30, 0.70, 0.26, 0.80);
+      p.col = mix(p.col, trim, bar(f0.x, 0.25, 0.75, w0.x) * max(bar(f0.y, 0.205, 0.245, w0.y), bar(f0.y, 0.815, 0.88, w0.y)));
+    }
+    let lv = floor(UV.y);
+    if (lv < 1.5 || (floors > 7.0 && lv > floors - 2.5 && lv < floors - 1.5)) { let b = bar(f0.y, 0.93, 1.0, w0.y); p.col = mix(p.col, trim * 1.05, b); p.col *= 1.0 - 0.4 * bar(f0.y, 0.90, 0.93, w0.y); }
+    return p;
+  }
+  if (kind == 3u) {
+    // stone towers: piers unbroken from base to top, windows and dark spandrels between them
+    let u = UV.x * 2.0; p.f.x = fract(u); p.w.x = w0.x * 2.0; p.cell.x = floor(u); p.mpu.x = mpu0.x * 0.5; p.recess = 0.28;
+    if (UV.y < 2.0) {
+      let g = UV.y * 0.5; p.f = vec2f(f0.x, g); p.w = vec2f(w0.x, w0.y * 0.5); p.cell = vec2f(floor(UV.x), 0.0); p.mpu = vec2f(mpu0.x, 2.0 * H);
+      p.col = col0 * (0.86 + 0.14 * step(0.04, fract(m / 0.7))); p.box = vec4f(0.16, 0.84, 0.03, 0.80); p.nm = 3.0; p.arch = select(0.0, 0.10, seed % 2 == 0); p.frame = vec3f(0.05, 0.043, 0.03);
+      return p;
+    }
+    let strip = bar(p.f.x, 0.22, 0.78, p.w.x);
+    let spC = select(col0 * 0.62, vec3f(0.10, 0.095, 0.085), seed % 3 == 0);
+    p.col = mix(col0 * 1.04, spC, strip * select(1.0, 0.35, seed % 5 == 1)); p.box = vec4f(0.22, 0.78, 0.27, 0.86);
+    p.col *= 1.0 - 0.14 * step(0.5, fract(floor(UV.x) * 0.25)) ;
+    return p;
+  }
+  if (kind == 4u) {
+    // glass towers: panels 1.6 m wide, floor bands only a shade off the glass, a tall clear lobby
+    if (UV.y < 1.5) { p.f = vec2f(f0.x, UV.y / 1.5); p.w = vec2f(w0.x, w0.y / 1.5); p.cell = vec2f(floor(UV.x), 0.0); p.mpu = vec2f(mpu0.x, 1.5 * H); p.box = vec4f(0.03, 0.97, 0.01, 0.94); p.nm = 2.0; p.frame = vec3f(0.12); p.shop = true; return p; }
+    let metal = select(vec3f(0.05, 0.052, 0.056), vec3f(0.17, 0.18, 0.19), r > 0.5);
+    p.box = vec4f(0.018, 0.982, 0.02, 0.985); p.nm = 2.0; p.frame = metal; p.recess = 0.04; p.spand = bar(f0.y, 0.72, 0.97, w0.y); p.col = metal;
+    return p;
+  }
+  if (kind == 5u) {
+    if (ground) { p.box = vec4f(0.03, 0.97, 0.04, 0.80); p.nm = 2.0; p.frame = vec3f(0.05); p.shop = true; return p; }
+    p.box = vec4f(0.0, 1.0, 0.36, 0.80); p.nm = 2.0;
+    if (seed % 2 == 0) { p.box = vec4f(0.10, 0.90, 0.30, 0.82); p.recess = 0.35; }
+    return p;
+  }
+  return p;
 }
 
 fn hs(q: vec2f, a: vec2f) -> f32 { return fract(sin(dot(q, a)) * 43758.5453); }
 
+// brightest a city wall gets: the aerial photos' pale stone stands well under white, soot in it (0.5 before Phase 20)
+const WALL_MAX: f32 = 0.36;
 struct Surf { col: vec3f, rough: f32, spec: f32, gl: f32, em: vec3f };
 
 // What a lit window gives after dark, by the kind of building: homes warm and scattered, offices by the floor and cooler,
@@ -110,7 +268,7 @@ fn litWindow(cell: vec2f, w: vec2f, VC: vec4f, rnd: f32, isHouse: bool, style: f
 
 // md: the material texture's linear colour (a = 1 when the surface has a material), mm: its mean colour and mode
 // vt: view direction in the wall's frame (along, up, out); mpu: metres per UV unit (bay width, floor height)
-fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md: vec4f, mm: vec4f, vt: vec3f, mpu: vec2f, mdet: f32) -> Surf {
+fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md: vec4f, mm: vec4f, vt: vec3f, mpu0: vec2f, mdet: f32, city: u32, street: f32) -> Surf {
   let t4 = VC.a * 255.0 / 64.0 + 0.002;
   let typ = floor(t4);
   let vr = fract(t4) * 4.0;
@@ -119,12 +277,12 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   var base = pow(saturate(VC.rgb), vec3f(2.2));
   // weathered paint/masonry rarely exceeds ~0.5 albedo; palette whites (0.67) read as blown-out slabs
   let bl = dot(base, vec3f(0.2126, 0.7152, 0.0722));
-  if (floor(VC.a * 255.0 / 64.0 + 0.002) < 2.5 && bl > 0.5) { base *= 0.5 / bl; }
-  let f = fract(UV);
-  let cell = floor(UV);
-  let w = max(wUV, vec2f(1e-4)) * 0.75;
-  let fade = saturate(1.0 - (depthCm - 6000.0) / 25000.0);
-  let rw = hs(cell + rnd * 31.7, vec2f(127.1, 311.7));
+  if (floor(VC.a * 255.0 / 64.0 + 0.002) < 2.5 && bl > WALL_MAX) { base *= WALL_MAX / bl; }
+  var f = fract(UV);
+  var cell = floor(UV);
+  var w = max(wUV, vec2f(1e-4)) * 0.75; var mpu = mpu0;
+  let fade = select(saturate(1.0 - (depthCm - 6000.0) / 25000.0), 0.0, FAR);
+  var rw = hs(cell + rnd * 31.7, vec2f(127.1, 311.7));
   let np = UV * 0.7 + rnd * 13.0;
   let ni = floor(np);
   var nf = fract(np);
@@ -240,7 +398,14 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   var x0 = 0.0; var x1 = 0.0; var y0 = 0.0; var y1 = 0.0; var nm = 1.0;
   var frameC = vec3f(0.7, 0.7, 0.67);
   var spand = 0.0;
-  if (isHouse) {
+  let ck = select((city >> 6u) & 7u, 0u, isHouse);
+  var arch = 0.0; var noMull = false; var shop = false; var recess = 0.18;
+  if (ck > 0u) {
+    let P = cityWall(UV, col, base, f, w, mpu, city, street, rnd, fade);
+    col = P.col; f = P.f; w = P.w; cell = P.cell; mpu = P.mpu; x0 = P.box.x; x1 = P.box.y; y0 = P.box.z; y1 = P.box.w;
+    nm = P.nm; frameC = P.frame; spand = P.spand; arch = P.arch; shop = P.shop; recess = P.recess;
+    rw = hs(cell + rnd * 31.7, vec2f(127.1, 311.7));
+  } else if (isHouse) {
     x0 = 0.34; x1 = 0.66; y0 = 0.3; y1 = 0.76;
     if (rw < 0.2) { x0 = 1.0; x1 = 1.0; }
     // front doors: one bay in ~6 on the ground floor, a panel door with a frame and a step (WORKPLAN 5B.4)
@@ -357,6 +522,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   }
   if (x0 >= 1.0) { s.col = col; s.rough = 0.85; s.spec = 0.35; s.gl = 0.0; return s; }   // no window in this bay
   let inX = smoothstep(x0 - w.x, x0 + w.x, f.x) * (1.0 - smoothstep(x1 - w.x, x1 + w.x, f.x));
+  if (arch > 0.0) { let e = (f.x - x0) / max(x1 - x0, 1e-3) * 2.0 - 1.0; y1 -= arch * min(e * e, 1.0); }
   let inY = smoothstep(y0 - w.y, y0 + w.y, f.y) * (1.0 - smoothstep(y1 - w.y, y1 + w.y, f.y));
   let win = inX * inY;
   let fr = select(0.018, 0.045, isHouse);
@@ -377,6 +543,10 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   }
   let mx = fract((f.x - x0) / max(x1 - x0, 1e-3) * nm);
   var mull = (1.0 - smoothstep(0.0, 0.03 + w.x * nm * 2.0, min(mx, 1.0 - mx))) * win;
+  if (ck == 1u || ck == 2u) {        // sashes meet at mid height; shop glass has a transom
+    let my = abs((f.y - y0) / max(y1 - y0, 1e-3) - select(0.5, 0.74, shop || nm > 2.5));
+    mull = max(mull, (1.0 - smoothstep(0.0, 0.022 + w.y * 2.0, my)) * win);
+  }
   if (isHouse) {
     let my = abs((f.y - y0) / max(y1 - y0, 1e-3) - 0.5);
     mull = max(mull, (1.0 - smoothstep(0.0, 0.02 + w.y * 2.0, my)) * win);
@@ -389,7 +559,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     }
   }
   // recess: the glass sits `dep` behind the wall face, so at an angle one jamb and the head show (parallax)
-  let dep = select(0.18, 0.09, isHouse);
+  let dep = select(recess, 0.09, isHouse);
   let off = -vt.xy / max(vt.z, 0.15) * dep / max(mpu, vec2f(0.5));
   let gf = f + off;
   let gX = smoothstep(x0 - w.x, x0 + w.x, gf.x) * (1.0 - smoothstep(x1 - w.x, x1 + w.x, gf.x));
@@ -398,8 +568,8 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   var inside = vec3f(0.03, 0.035, 0.04) * (0.7 + 0.8 * rw);
   // only up close: it is the costliest part of the facade (Manhattan at 300 m went from 54 to 32 fps with it on
   // every window), and past ~100 m the room is a few pixels
-  let ifade = saturate(1.0 - (depthCm - 4000.0) / 8000.0);
-  if (!isHouse && ifade > 0.01) {
+  let ifade = select(saturate(1.0 - (depthCm - 4000.0) / 8000.0), 0.0, FAR);
+  if (!FAR && !isHouse && ifade > 0.01) {
     // interior mapping (WORKPLAN 5B.4): a room one bay wide, one floor high and 4-7 m deep behind the glass; the
     // view ray picks the ceiling (lit, with light panels), the floor, a side wall or the back wall
     let W = max(mpu.x, 0.5); let H = max(mpu.y, 0.5);
@@ -433,12 +603,21 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
     if (style > 1.5 && style < 2.5) { skyR *= 0.8; }
   }
   var refl = saturate(0.22 + 0.7 * Fres * Fres + 0.15 * fract(rw * 9.1));
-  if (!isHouse) { refl *= 0.45; }       // fsBuilding adds the sky reflection for commercial glass
+  if (!isHouse) { refl *= select(0.45, 0.16, ck > 0u); }       // fsBuilding adds the sky reflection for commercial glass
+  if (ck > 0u) { inside *= 0.55; }      // (lit as a wall is, a room in the sun would be as bright as the wall)
   var glass = mix(inside, skyR, refl);
-  glass = mix(glass, skyR * 0.55 + vec3f(0.015), spand);
+  glass = mix(glass, skyR * select(0.55, 0.30, ck > 0u) + vec3f(0.015), spand);
   let relY = (f.y - y0) / max(y1 - y0, 1e-3);
   let blindLvl = fract(rw * 5.3);
-  if (rw > 0.6 && relY > 1.0 - blindLvl * 0.7) { glass = mix(glass, vec3f(0.55, 0.53, 0.48), 0.45); }
+  if (ck > 0u && !shop) {
+    // blinds, shades and curtains, no two rooms alike: some down, some half, some rooms bare
+    let b2 = fract(rw * 17.3); let hang = select(blindLvl * blindLvl * 1.1, 1.0, b2 < 0.05);
+    if (b2 < select(0.48, 0.30, ck == 4u) && relY > 1.0 - hang) {
+      var bc = select(select(vec3f(0.36, 0.34, 0.29), vec3f(0.42, 0.42, 0.40), b2 < 0.2), vec3f(0.16, 0.15, 0.14), b2 > 0.36);
+      if (ifade > 0.0 && b2 < 0.2) { bc *= 1.0 - 0.25 * ifade * step(0.5, fract(f.y * 26.0)) * saturate(1.0 - w.y * 40.0); }
+      glass = mix(glass, bc, select(0.62, 0.22, ck == 4u));
+    } else if (ck < 3u && b2 > 0.80) { let e = abs((f.x - x0) / max(x1 - x0, 1e-3) - 0.5); glass = mix(glass, vec3f(0.42, 0.39, 0.34), 0.5 * smoothstep(0.24, 0.30, e)); }
+  } else if (ck == 0u && rw > 0.6 && relY > 1.0 - blindLvl * 0.7) { glass = mix(glass, vec3f(0.55, 0.53, 0.48), 0.45); }
   col = mix(col, frameC, frm);
   col = mix(col, vec3f(0.62, 0.61, 0.58), sill * 0.8);
   // the head shades the top of the glass
@@ -446,12 +625,18 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   col = mix(col, glass, win);
   col = mix(col, frameC, mull);
   col = mix(col, mix(frameC, col, 0.4) * 0.62, reveal * fade);
+  if (!FAR && ck == 1u && !shop && fract(rw * 29.7) < 0.13) {      // an air conditioner in the lower sash
+    let ax = abs((f.x - x0) / max(x1 - x0, 1e-3) - 0.5); let ay = (f.y - y0) * mpu.y;
+    let ac = (1.0 - smoothstep(0.30 - w.x, 0.30 + w.x, ax)) * step(-0.04, ay) * (1.0 - smoothstep(0.40 - w.y * 3.0, 0.40 + w.y * 3.0, ay));
+    col = mix(col, vec3f(0.42, 0.41, 0.38) * (1.0 - 0.45 * step(0.5, fract(ay * 22.0)) * fade * step(0.05, ay)), ac);
+  }
+  if (ck > 0u && ck < 6u && ck != 4u && f.y < y0 && inX > 0.5) { col *= 1.0 - (0.16 + 0.16 * rw) * smoothstep(0.0, 1.0, f.y / max(y0, 1e-3)) * fade; }      // dirt washed off the sill
   if (!isHouse && f.y < y0 && inX > 0.5) { col *= 1.0 - 0.08 * rw * (1.0 - f.y / max(y0, 1e-3)) * fade; }
   // fire escapes (WORKPLAN 5B.4, NYC row references): black iron on two-bay runs of some brick punched-window
   // walls, from the second floor up: a slatted platform at each floor, a railing, a ladder between platforms
   // and the platform's shadow on the wall below
   var fe = 0.0;
-  if (!isHouse && style > 0.5 && style < 1.5 && hasM && mm.a > 0.5 && cell.y > 0.5 && fade > 0.01) {
+  if (!FAR && !isHouse && style > 0.5 && style < 1.5 && hasM && mm.a > 0.5 && cell.y > 0.5 && fade > 0.01 && ck == 0u) {
     let pair = floor(UV.x / 2.0);
     if (hs(vec2f(pair, rnd * 17.0), vec2f(41.3, 289.1)) < 0.22) {
       let fx = fract(UV.x / 2.0);
@@ -502,8 +687,8 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   tt = normalize(tt);
   let bb = cross(n, tt);                                       // up the wall / up the slope
   let muv = vec2f(dot(i.world, tt) / mA.x, -dot(i.world, bb) / mA.y);
-  let mtc = textureSample(matC, matSmp, muv, i32(li));
-  let mtn = textureSample(matN, matSmp, muv, i32(li));
+  var mtc = vec4f(mB.rgb, 1.0); var mtn = vec4f(0.5, 0.5, 0.82, 0.5);
+  if (!FAR) { mtc = textureSampleGrad(matC, matSmp, muv, i32(li), dpdx(muv), dpdy(muv)); mtn = textureSampleGrad(matN, matSmp, muv, i32(li), dpdx(muv), dpdy(muv)); }
   let nxy = (mtn.xy * 2.0 - 1.0) * mA.w;
   let nP = normalize(tt * nxy.x + bb * nxy.y + n * sqrt(saturate(1.0 - dot(nxy, nxy))));
   let hasMat = mid >= 1.0;
@@ -535,7 +720,7 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   }
   let vt = vec3f(dot(V, tt), dot(V, bb), dot(V, n));
   let mpu = vec2f(fwidth(dot(i.world, tt)) / max(wUV.x, 1e-6), fwidth(i.world.z) / max(wUV.y, 1e-6));
-  let s0 = facade(i.uv, vc, dist * 100.0, fres, n.z, wUV, vec4f(mtc.rgb, select(0.0, 1.0, hasMat)), vec4f(mB.rgb, mA.z), vt, mpu, mA.w);
+  let s0 = facade(i.uv, vc, dist * 100.0, fres, n.z, wUV, vec4f(mtc.rgb, select(0.0, 1.0, hasMat)), vec4f(mB.rgb, mA.z), vt, mpu, mA.w, i.city, i.cyn.x);
   var s = s0;
   if (hasMat) {
     s.rough = mix(mtn.z, s0.rough, s0.gl);
@@ -604,13 +789,14 @@ fn facade(UV: vec2f, VC: vec4f, depthCm: f32, Fres: f32, Nz: f32, wUV: vec2f, md
   if (typW > 0.5 && typW < 1.5 && vert > 0.5) {
     let gw = saturate((0.85 - s0.rough) / 0.79);
     if (gw > 0.01) {
+      let glassT = ((i.city >> 6u) & 7u) == 4u;
       let pc = floor(i.uv * vec2f(2.0, 1.0));
       let hx = hs(pc, vec2f(12.9898, 78.233)) - 0.5;
       let hy = hs(pc + 7.0, vec2f(39.346, 11.135)) - 0.5;
       let np = normalize(n + tt * hx * 0.035 + bb * hy * 0.025);
       let Rr = reflect(-V, np);
       let cosV = saturate(dot(np, V));
-      let Fg = 0.1 + 0.9 * pow(1.0 - cosV, 5.0);
+      let Fg = select(0.1, 0.28, glassT) + select(0.9, 0.72, glassT) * pow(1.0 - cosV, 5.0);      // (coated glass: the towers mirror the sky)
       let skyC = skyRadiance(normalize(vec3f(Rr.xy, max(Rr.z, 0.02))));
       let opp = ambientFor(-np) * 0.25 + vec3f(dot(atmo.skyAmbient.rgb, vec3f(0.33))) * 0.3;   // facades across
       let env = mix(opp, skyC, smoothstep(-0.05, 0.35, Rr.z)) * mix(0.4, 1.0, ao);

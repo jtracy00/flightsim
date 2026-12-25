@@ -317,14 +317,16 @@ fn water(world: vec3f, rel: vec3f, V: vec3f, fw: f32, dx: vec2f, dy: vec2f, tint
 }
 
 // ---------------------------------------------------------------- ground lines (WORKPLAN 6.1, 6.6; src/lines.ts)
-struct LineHit { paint: f32, yellow: f32, ribbon: f32 };
+// st: how far outside the roadway of the nearest city street (m, negative on it; 99: none), its sidewalk's width, metres along
+// and across it; cross: a crosswalk's bars
+struct LineHit { paint: f32, yellow: f32, ribbon: f32, st: vec4f, cross: f32, dir: vec2f };
 fn dashOn(u: f32, pat: i32, fw: f32) -> f32 {
   if (pat == 1) { let ph = u % 12.0; return band(ph, 1.5, 1.5, fw); }        // 3 m on, 9 m off
   if (pat == 2) { let ph = u % 1.2; return band(ph, 0.3, 0.3, fw); }         // dotted
   return 1.0;
 }
 fn groundLines(p: vec2f, fw: f32) -> LineHit {
-  var h: LineHit;
+  var h: LineHit; h.st = vec4f(99.0, 0.0, 0.0, 0.0);
   if (G.ln.z <= 0.0) { return h; }
   let c = vec2i(floor((p - G.ln.xy) / G.ln.z));
   let n = i32(G.ln.w);
@@ -339,6 +341,26 @@ fn groundLines(p: vec2f, fw: f32) -> LineHit {
     let d = p - a - ab * t;
     let dist = length(d);
     let hw = s.k.y;
+    let kind0 = i32(s.k.x);
+    if (kind0 == 20 || kind0 > 24) {
+      let along = dot(p - a, ab) / L2;
+      if (((kind0 == 25 || kind0 == 35) && along < 0.0) || (kind0 >= 30 && along > 1.0)) { continue; }
+      let sd = dist - hw;
+      if (sd < h.st.x) {
+        let L = sqrt(L2); let td = ab / L; let r = p - a;
+        let o = h.st.x;
+        h.st = vec4f(sd, s.k.w, s.k.z + dot(r, td), td.x * r.y - td.y * r.x); h.dir = td;
+        if (o < 3.0) { let q = max(3.0 - abs(o - sd), 0.0) / 3.0; h.st.x -= q * q * 0.75; }       // corners rounded
+      } else if (sd < 3.0) { let q = max(3.0 - (sd - h.st.x), 0.0) / 3.0; h.st.x -= q * q * 0.75 * step(sd, 2.99); }
+      continue;
+    }
+    if (kind0 == 21) {
+      let L = sqrt(L2); let td = ab / L; let r = p - a; let u = dot(r, td); let v = td.x * r.y - td.y * r.x;
+      if (abs(v) > hw - 0.4 + fw || u < -fw || u > L + fw) { continue; }
+      let W = 2.0 * hw - 0.8; let n = max(2.0, floor(W / 1.25)); let q = fract((v + 0.5 * W) / W * n) - 0.5;
+      h.cross = max(h.cross, saturate((0.31 - abs(q) * W / n) / fw + 0.5) * band(u, 0.5 * L, 0.5 * L, fw));
+      continue;
+    }
     if (dist > hw + 1.5 + fw) { continue; }
     let kind = i32(s.k.x);
     if (kind == 11) {
@@ -415,7 +437,61 @@ fn deshadow(o: vec3f, keep: f32) -> vec3f {
   return mix(o, lit, s);
 }
 
+// false in the pipeline for patches outside the lines' window (world.ts), true near the camera
+const LINES = true;
 struct Ground { alb: vec3f, rough: f32, s: vec2f };
+// A city street from its fitted section (Phase 20): asphalt laid and dug up again in strips and squares along the street, tar in
+// the joints, darker where wheels and oil go, iron covers, a kerb of granite with its gutter, flagged sidewalks. The photo there
+// is a redrawn 0.3 m picture of the same section and carries on where this fades out.
+fn cityStreet(g0: Ground, h: LineHit, p: vec2f, fw: f32, dx: vec2f, dy: vec2f, paved: f32) -> Ground {
+  var g = g0; let sd = h.st.x; let u = h.st.z; let v = h.st.y; let y = h.st.w;
+  let lot = 5.0 * paved;                       // flagged on to the building line, where that is paved too
+  if (sd > v + 0.6 + lot) { return g; }
+  let q = vec2f(u, y);
+  if (sd < 0.0) {
+    let d = gdet(0, p, dx, dy);
+    var t = 1.0 + (fbmN(p * 0.045 + 3.0, 2) - 0.5) * 0.12 + (vn(p * 0.6) - 0.5) * 0.03 * oct(0.8, fw);
+    // utility cuts: 14 m stretches, some with a trench along the street, some with a square patch
+    let c = floor(u / 14.0); let k = h21(vec2f(c, floor(h.dir.x * 40.0) + 7.0)); let k2 = fract(k * 57.3); let k3 = fract(k * 191.7);
+    let lane = (k2 - 0.5) * 9.0; let pu = u - (c + 0.5) * 14.0; let wv = mix(0.5, 1.5, k3);
+    let hu = select(mix(1.0, 3.2, k3), 7.2, k > 0.62);
+    let e = max(abs(pu) - hu, abs(y - lane) - wv);
+    if (k > 0.30) {
+      t *= mix(1.0, select(0.80, 1.13, k2 > 0.62), saturate(0.5 - e / max(fw, 0.02)));
+      t *= 1.0 - 0.42 * saturate((0.035 - abs(e)) / max(fw, 0.02) + 0.5) * oct(0.3, fw);
+    }
+    // sealed cracks wander across; wheels polish, the middle of a lane takes the oil
+    let cr = abs(y * 0.35 + 0.9 * (vn(vec2f(u * 0.22, c)) + 0.10 * vn(vec2f(u * 2.6, y * 2.0)) - 0.55) - (k3 - 0.5) * 3.0);
+    t *= 1.0 - 0.22 * saturate((0.012 + 0.012 * vn(p * 5.0) - cr) / max(fw * 0.35, 0.006) + 0.3) * step(0.72, k2) * oct(0.15, fw);
+    let ln = abs(fract(y / 3.3 + 0.5) - 0.5) * 3.3;
+    t *= 1.0 - 0.09 * smoothstep(0.55, 0.1, ln) * oct(1.6, fw);
+    var alb = vec3f(0.108, 0.108, 0.107) * t;
+    alb = applyDet(alb, d.r, 0.3, G.n.y);
+    let mc = floor(u / 27.0); let mr = distance(q, vec2f((mc + 0.2 + 0.6 * h21(vec2f(mc, 3.0))) * 27.0, (h21(vec2f(mc, 9.0)) - 0.5) * 5.0));
+    let iron = saturate((0.40 - mr) / fw + 0.5) * oct(0.6, fw);
+    alb = mix(alb, vec3f(0.055, 0.05, 0.046) * (0.75 + 0.5 * step(0.5, fract(mr * 9.0))), iron);
+    alb *= 1.0 - 0.30 * smoothstep(-0.42, -0.10, sd);                                             // gutter
+    let wear = 0.60 + 0.40 * smoothstep(0.30, 0.60, vn(p * 3.1) * 0.6 + vn(p * 11.0) * 0.4);
+    alb = mix(alb, vec3f(0.62, 0.62, 0.59), h.cross * wear * 0.92);
+    g.alb = alb; g.rough = mix(0.86, d.rough, 0.5); g.s = d.s * 0.7;
+    return g;
+  }
+  let d = gdet(1, p, dx, dy);
+  let kerb = saturate((0.17 - sd) / fw + 0.5);
+  let sl = vec2f(u, sd - 0.17) / 1.52; let cell = floor(sl);
+  let jt = abs(fract(sl) - 0.5); let joint = saturate((max(jt.x, jt.y) - 0.5) * 1.52 / fw + 0.9) * oct(0.30, fw);
+  let r = h21(cell + 11.0 * floor(h.dir.x * 9.0));
+  var alb = vec3f(0.245, 0.238, 0.222) * (0.88 + 0.20 * r * oct(1.6, fw) + 0.14 * (vn(p * 0.25) - 0.5));
+  alb *= 1.0 - 0.34 * step(0.93, r) * oct(1.6, fw);
+  alb *= 1.0 - 0.45 * joint;
+  if (fw < 0.12) { let gc = floor(p / 0.42); let gd = length(p - (gc + 0.2 + 0.6 * vec2f(h21(gc), h21(gc + 3.7))) * 0.42); alb *= 1.0 - 0.5 * saturate((0.022 - gd) / fw + 0.5) * step(0.72, h21(gc + 8.0)) * oct(0.12, fw); }      // old gum
+  alb = applyDet(alb, d.r, 0.2, G.n.y);
+  alb = mix(alb, vec3f(0.30, 0.295, 0.28) * (0.9 + 0.1 * step(0.03, fract(u / 1.8))), kerb);
+  alb *= 1.0 - 0.55 * saturate((0.05 - sd) / fw + 0.5) * oct(0.25, fw);                              // the kerb's face, in shade
+  let k = max(saturate((v + 0.3 - sd) / 0.6), paved * saturate((v + 0.5 + lot - sd) / 1.5));
+  g.alb = mix(g.alb, alb, k); g.rough = mix(g.rough, 0.85, k); g.s = mix(g.s, d.s * 0.6, k);
+  return g;
+}
 
 // Relief between the scans (a few cm) and the photo (0.3 m), 14.1. Two copies of the 24 m tile, one turned and larger, swap
 // over in patches. h: grass, soil (0 at the mean, ~+-3 deviations at +-1), dry patches, slow tone; sg, ss: their slopes
@@ -477,10 +553,10 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
     if (fw < 1.0) {
       let patchN = fbm(p * 0.11 + 4.0);
       let patchE = smoothstep(0.60, 0.63, patchN);                       // sharp-edged repair patches
-      asph *= mix(1.0, 0.8, patchE * oct(1.0, fw));
-      if (fw < 0.4) { asph *= 1.0 + 0.34 * smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0)) * (1.0 - patchE) * oct(0.4, fw); }
+      asph *= mix(1.0, 0.88, patchE * oct(1.0, fw));
+      if (fw < 0.4) { asph *= 1.0 + 0.14 * smoothstep(0.45, 0.75, fbm(p * 0.6 + 9.0)) * (1.0 - patchE) * oct(0.4, fw); }
       var tone = 1.0;
-      if (fw < 0.8) { tone += (fbm(p * 0.35 + 2.0) - 0.5) * 0.5 * oct(0.8, fw); }
+      if (fw < 0.8) { tone += (fbm(p * 0.35 + 2.0) - 0.5) * 0.16 * oct(0.8, fw); }
       if (fw < 0.25) { tone += (vn(p * 2.2 + 6.0) - 0.5) * 0.25 * oct(0.25, fw); }
       asph *= tone;
       let oilC = floor(p / 2.6);
@@ -495,10 +571,11 @@ fn ground(o: vec3f, m: vec4f, slab: f32, p: vec2f, fw: f32, dx: vec2f, dy: vec2f
   if (m.g > 0.01) {
     // concrete: slab joints (6 m on aprons and pads, 1.5 m on walks), per-slab tone, scanned surface
     let d = gdet(1, p, dx, dy);
+    let oc = o * min(1.0, 0.31 / max(dot(o, vec3f(0.2126, 0.7152, 0.0722)), 1e-3) * 0.75 + 0.25);      // sunlit walks burn out in the photo: old concrete is no lighter than about 0.3
     let js = mix(1.5, 6.0, slab);
     let q = p / js;
     let sj = abs(fract(q) - 0.5);
-    var conc = o * (1.0 + (h21(floor(q)) - 0.5) * 0.08 * oct(js, fw));
+    var conc = min(o, oc) * (1.0 + (h21(floor(q)) - 0.5) * 0.08 * oct(js, fw));
     if (fw < 1.0) { conc *= 1.0 + (fbm(p * 0.4) - 0.5) * 0.12 * oct(1.0, fw); }
     conc = applyDet(conc, d.r, 0.2, k);
     if (fw < 4.0) {
@@ -781,6 +858,8 @@ fn fs(i: VOut) -> FOut {
     let drawn = (1.0 - smoothstep(2700.0, 4050.0, length(i.rel))) * i.hasMat;
     snow *= mix(1.0, left * (1.0 - 0.75 * rw.inside), pavedS) * mix(1.0, mix(0.04, 0.72, drawn), canopy);
   }
+  var lh: LineHit; lh.st = vec4f(99.0, 0.0, 0.0, 0.0);
+  if (LINES && pfw < 0.6 && (i.hl.z & 2) != 0) { lh = groundLines(i.world.xy, pfw); }
   let buried = snow > 0.97;
   if (!buried && (i.hasMat > 0.5 || rw.inside > 0.0)) {
     // where photo texels are magnified (texel > ~2 px), keep only its low-frequency colour (~5 m average) and
@@ -806,7 +885,10 @@ fn fs(i: VOut) -> FOut {
     let oLow = deshadow(max(textureSampleLevel(cPages, csmp, i.cuv, i.clayer, clamp(log2(keepM / max(texm, 0.02)), 0.0, 6.0)).rgb, vec3f(0.0)) * P.dbg.z, max(mw.a * i.hasMat, wetKeep));
     alb = mix(alb, oLow * inSeason, mag);
     }
-    let g = ground(alb, mwr, slab, i.world.xy, pfw, sdx, sdy);
+    var g: Ground;
+    let stK = select(0.0, saturate((0.6 - pfw) / 0.25), LINES && lh.st.x < lh.st.y + 5.0);       // on a fitted city street
+    if (stK < 1.0 || lh.st.x > lh.st.y - 0.4) { g = ground(alb, mwr, slab, i.world.xy, pfw, sdx, sdy); }
+    if (LINES && stK > 0.0) { let c0 = g; g = cityStreet(g, lh, i.world.xy, pfw, sdx, sdy, 1.0 - smoothstep(1.02, 1.10, alb.g / max(max(alb.r, alb.b), 1e-3)) * smoothstep(0.025, 0.05, alb.g)); if (stK < 1.0) { g.alb = mix(c0.alb, g.alb, stK); g.rough = mix(c0.rough, g.rough, stK); g.s = mix(c0.s, g.s, stK); } }
     n = normalize(n + vec3f(-g.s * 0.35, 0.0));
     // crown relief: ~3 m of height across the canopy's luminance range, only where texels resolve crowns
     let crown = mwr.a * P.dbg.w * saturate((3.0 - dm) / 2.0);
@@ -841,9 +923,7 @@ fn fs(i: VOut) -> FOut {
   }
   // road paint and stall lines fitted to the photo, stream ribbons (WORKPLAN 6.1, 6.6)
   let dcam = length(i.rel);
-  var lh = LineHit(0.0, 0.0, 0.0);
-  if (pfw < 0.6 && (i.hl.z & 2) != 0) { lh = groundLines(i.world.xy, pfw); }
-  if (lh.paint > 0.0) {
+  if (LINES && lh.paint > 0.0) {
     let wearL = 0.75 + 0.25 * vn(i.world.xy * 1.3) * (0.7 + 0.3 * vn(i.world.xy * 9.0));
     let pc = select(vec3f(0.60, 0.60, 0.58), vec3f(0.58, 0.42, 0.10), lh.yellow > 0.5) * wearL * G.n.z;
     let k = lh.paint * saturate((0.6 - pfw) / 0.3);

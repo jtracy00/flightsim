@@ -1,0 +1,97 @@
+{
+ "version": 1,
+ "set": "p20",
+ "world": "nyc",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "street_eye": {
+   "at": [
+    2112.5,
+    -1682.5,
+    2
+   ],
+   "look": [
+    2112.5,
+    -1522.5,
+    6
+   ],
+   "fov": 70,
+   "note": "eye level, midday; photo: Corner of Bond Street and Bowery"
+  },
+  "row_15m": {
+   "at": [
+    891,
+    3613.3,
+    15
+   ],
+   "look": [
+    730.7,
+    3699.6,
+    4
+   ],
+   "fov": 65,
+   "note": "15 m, midday; photo: Lenox 123 rowhouses"
+  },
+  "canyon_30m": {
+   "at": [
+    2112.5,
+    -1722.5,
+    30
+   ],
+   "look": [
+    2112.5,
+    -1492.5,
+    0
+   ],
+   "fov": 70,
+   "note": "30 m, midday; photo: SoHo cast iron 034"
+  },
+  "city_300m": {
+   "at": [
+    -200,
+    -1600,
+    300
+   ],
+   "look": [
+    300,
+    300,
+    40
+   ],
+   "fov": 60,
+   "note": "300 m, midday; photo: Drone skyscrapers"
+  },
+  "downtown_low": {
+   "at": [
+    250,
+    -2250,
+    480
+   ],
+   "look": [
+    330,
+    -900,
+    60
+   ],
+   "fov": 60,
+   "note": "480 m, low sun; photo: Lower Manhattan from helicopter",
+   "sun": {
+    "az": 255,
+    "el": 9
+   },
+   "weather": "clear"
+  }
+ }
+}

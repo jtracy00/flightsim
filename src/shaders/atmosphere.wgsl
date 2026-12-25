@@ -1,5 +1,6 @@
 // Atmosphere LUT passes (compute). Prepended: frame.wgsl, atmo_common.wgsl.
 
+const SHADE_GREY: f32 = 0.7;
 struct Atmo { skyAmbient: vec4f, groundAmbient: vec4f, clear: vec4f };
 
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -216,7 +217,11 @@ fn ambient() {
   let k = saturate((1.0 - F.wx[3].w) * 1.15) * deck;
   let soak = (sunG + 0.9 * mix(E, vec3f(dot(E, vec3f(0.2126, 0.7152, 0.0722))), 0.6 * smoothstep(0.35, 0.1, F.sunDir.z))) * mix(0.62, 0.30, smoothstep(0.5, 0.05, F.wx[3].w)) * vec3f(0.90, 1.0, 1.10);
   let fl = vec3f(0.72, 0.80, 1.0) * F.wx[3].x * 0.35 * exp(-distance(F.camPos.xy, F.wx[3].yz) / 7000.0);
-  let sky = mix(E, soak, k);
+  // Phase 20: a photograph's shade is near grey (parked cars' shade 83 82 88 against sunlit 111 110 112): the camera's white
+  // balance gives way to it, and haze, walls and ground round a place whiten the blue. One lever for every surface.
+  let day = smoothstep(0.0, 0.12, F.sunDir.z) * (1.0 - F.wx[5].w);
+  let El = dot(E, vec3f(0.2126, 0.7152, 0.0722));
+  let sky = mix(mix(E, El * vec3f(1.0, 1.0, 1.06), SHADE_GREY * day), soak, k);
   let du = vec3f(0.0125, 0.0165, 0.0215) * F.lamp[5].w;      // (a camera set for the dusk still sees the ground)
   atmoOut.skyAmbient = vec4f(sky / PI + fl + du, k);
   atmoOut.groundAmbient = vec4f(0.12 * (sunG * mix(1.0, F.wx[3].w, deck) + sky) / PI + fl * 0.2, 1.0);

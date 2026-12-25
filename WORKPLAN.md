@@ -2805,3 +2805,54 @@ the fort's ground, and the FAA obstacle that drew her as a 92 m pole. `src/landm
 
 **Not modelled**: planters, railings and lamps on the plaza, the entrance pavilion of 2018-19 and the new museum (the lidar's block stands there). The folds are the drawings' own, so between
 the drawn lines the cloth is plain. The torch gallery is a relief of arches, not open work. Floodlights throw no shadow.
+
+## Phase 20: Closer to real photographs (2026-12-24, overnight)
+
+**Method.** Fourteen fixed views (`reference/regions/shots/{nyc,pax,boulder}/p20.json`, 1280x800): eye level to 1500 m, midday and low sun, each beside a real photo of a like scene.
+Rendered before anything changed, and again after every step; a change stays only if the picture came closer. Speed: frozen old build against new, one after the other, `sim.perf`.
+`p20w.json` holds some of the views in rain, snow, dusk and night.
+
+**First giveaway in each pair, before**
+
+| View | What gave it away |
+|---|---|
+| nyc street_eye | shaded street navy and smeared, no paint or kerb, no shops, one flat window grid |
+| nyc row_15m | one endless brick wall: no houses, cornices or stoops |
+| nyc canyon_30m | the same grid again, thin parapets, bare roof |
+| nyc city_300m | pale, evenly lit towers; One World Trade in stone |
+| nyc downtown_low | far too dark and blue; the photo glows orange |
+| pax road_eye | asphalt a pale smear without edges |
+| pax lot_30m | dark blotches and white smears where cars were; flat light-green trees |
+| pax edge_eye | trees evenly lit, no deep shade |
+| pax town_300m | navy roads, dull milky forest |
+| pax forest_150m_low | much too dark, no warmth |
+| pax field_1500m | milky haze |
+| boulder lot_eye | blotchy asphalt, blue smudges |
+| boulder airport_110m | lime trees |
+| boulder forest_150m | near-black holes |
+
+They agree with the order of work asked for.
+
+### 20.1 Light and tone
+Photos hold more contrast (darkest tenth 15-50, lightest 210-250 of 255; the sim 50-100 and 195-205) and their shade is grey, not blue.
+- Skylight in shade by day is 70 % grey (`SHADE_GREY`, atmosphere.wgsl): it was the blue of the open sky alone, without what walls, ground and clouds send back.
+- composite.wgsl: the exposure opens for dark scenes (up to 1.75x, 2.8x at low sun), an S-curve (`CONTRAST`), 35 % less haze light near by (`VEIL`), and a low sun keeps its orange (`WB_LOW` 0.38 -> 0.04). All off at night.
+- Leaves: less yellow-green, darker inside the crown, less glow through (trees.wgsl). Walls no lighter than 0.36.
+- Contact shading (`contact()`): eight depth samples within 0.9 m, against the plane of the pixel's neighbours, to 220 m.
+
+Tried and dropped: half-grey shade (still navy), contact shading by opposed pairs (lines on tarmac at grazing angles, halos round poles), twelve samples at more strength (0.7 ms, and street trees went black).
+
+### 20.2 City streets and buildings
+No region was rebuilt: all of it is made in the page from the records there are. Kinds by rule (`City` in buildings_worker.ts, `cityWall()` in meshes.wgsl), dense regions only.
+- **Towers**: parts that touch are one building with one facade. A tall building that keeps most of its floor to the roof is modern (76 % glass); one that climbs in steps to a small top is pre-war (stone, brick). One World Trade comes out glass, the Empire State stone.
+- **Rows**: lots of 6.4 m, each its own house: brick or paint, windows, lintels, cornice; a shop front with sign, shutter or awning (78 % of lots on avenues, 32 % on side streets), else a front door up a stoop; fire escapes on some. Lofts, stone towers, glass towers and ribbon offices each have their own walls and ground floors.
+- **Windows**: blinds, shades and curtains that differ by room, air conditioners, deeper reveals. Glass is no longer lit like paint.
+- **Roofs**: stair heads, air handlers, vents and water tanks by roof size.
+- **Streets** (`cityStreet()` in world.wgsl): the fitted street sections were in the region already and only painted, blurred, into the photo. They are now drawn sharp within about 500 m: asphalt with patches, tar and iron covers, gutter, kerb, flags to the building line, crosswalks and stop lines by the rule the photo was painted with.
+- Trees and shrubs no longer grow on a roadway (`paved()` in scatter_worker.ts); that holds in every region.
+
+Speed: made everywhere, the new geometry cost 490 MB and 5 ms. Now cornices, stoops and fire escapes stream in cells of 160 m within 330 m, and blocks past 320 m and ground outside the lines' window use shaders compiled without the close-up code.
+
+Tried and dropped: sealed cracks as long curves (cartoonish), blinds in 60 % of windows (white facades).
+
+Still wrong: some front doors stand a little low on sloping streets; side streets no fitted block covers keep the blurred photo; shop signs are strokes, not words; stone rows show blocks too large.

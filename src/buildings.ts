@@ -5,7 +5,7 @@ import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, generateMips, shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
 import type { World } from "./world";
-import { VERT_BYTES, DRAPE_N, DRAPE_M, DRAPE_T, type BInit, type BJob, type BResult } from "./buildings_worker";
+import { VERT_BYTES, FINE_N, DRAPE_N, DRAPE_M, DRAPE_T, type BInit, type BJob, type BResult } from "./buildings_worker";
 import meshWGSL from "./shaders/meshes.wgsl?raw";
 
 const L = 9;
@@ -17,16 +17,24 @@ const DETAIL_M = 1500, DETAIL_OFF_M = 2200;
 const DRAPE_LAYERS = 24, DRAPE_RANGE_M = 2500;   // roof drapes (5B.5): ~5.6 MB each with mips, nearest tiles only
 const DRAPE_MIPS = Math.floor(Math.log2(DRAPE_T)) + 1;
 
+// the near-only parts of city fronts (buildings_worker FINE_N), by 160 m cells
+const FAR_WALL_M = 320;      // (meshes.wgsl: facade()'s fade ends at 310 m)
+const FINE_M = 330, FINE_OFF_M = 420;
+interface Fine { id: number; tile: string; q: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; box: Tile }
+
 interface Tile { shell: number; detail: boolean; dist: number; regen: boolean; zmin?: number; zmax?: number; drapeReq?: boolean; key: string; id: number; vb?: GPUBuffer; ib?: GPUBuffer; n: number; count: number; minx: number; miny: number; maxx: number; maxy: number; slot: number }
 
 export class BuildingTiles implements Drawable {
   visible = true;
   private tiles = new Map<string, Tile>();
+  private fine = new Map<string, Fine>();
+  private dense = false;
   private have = new Map<string, number>();
   private workers: Worker[] = [];
   private busy = 0;
   private nextId = 1;
   private pipe!: GPURenderPipeline;
+  private farPipe!: GPURenderPipeline;
   private shadowPipe!: GPURenderPipeline;
   private group!: GPUBindGroup;
   private drapeTex!: GPUTexture;
@@ -41,6 +49,7 @@ export class BuildingTiles implements Drawable {
   /** holes: world rects (min x, min y, max x, max y) where a hero AOI brings its own buildings */
   async load(frameLayout: GPUBindGroupLayout, tone: number[], holes: number[][] = []) {
     const idx = this.world.meta.layers.buildings;
+    this.dense = !!(idx as { dense_urban?: boolean } | undefined)?.dense_urban;
     if (!idx) throw new Error("region has no buildings layer (run tools/lidar_tiles.py, then tools/buildings_tiles.py)");
     for (const [k, n] of Object.entries(idx.tiles as Record<string, number>)) if (n > 0) this.have.set(k, n);
     const d = this.device;
@@ -96,7 +105,7 @@ export class BuildingTiles implements Drawable {
         { shaderLocation: 4, offset: 16, format: "uint32" },
       ],
     }];
-    this.pipe = d.createRenderPipeline({
+    const main = (mod: GPUShaderModule) => d.createRenderPipeline({
       layout, label: "building tiles",
       vertex: { module: mod, entryPoint: "vsTile", buffers: vbufs },
       fragment: { module: mod, entryPoint: "fsBuilding", targets: [{ format: HDR_FORMAT }] },
@@ -104,6 +113,8 @@ export class BuildingTiles implements Drawable {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
       multisample: { count: MSAA },
     });
+    this.pipe = main(mod);
+    this.farPipe = main(shader(d, SCENE_PRELUDE + meshWGSL.replace("const FAR = false;", "const FAR = true;"), "meshes.wgsl far"));
     this.shadowPipe = d.createRenderPipeline({
       layout, label: "building tiles shadow",
       vertex: { module: mod, entryPoint: "vsTile", buffers: vbufs },
@@ -129,6 +140,12 @@ export class BuildingTiles implements Drawable {
     const t = [...this.tiles.values()].find((x) => x.id === r.id);
     if (r.type === "drape") {
       if (t) { t.drapeReq = false; this.applyDrape(t, r); } else r.tex?.forEach((p) => p.bmp.close());
+      return;
+    }
+    const f = t ? undefined : [...this.fine.values()].find((x) => x.id === r.id);
+    if (f) {
+      f.n = r.idx.length || -1;
+      if (r.idx.length) { f.vb = buffer(this.device, new Uint8Array(r.v), GPUBufferUsage.VERTEX); f.ib = buffer(this.device, r.idx, GPUBufferUsage.INDEX); f.box.zmin = r.zmin; f.box.zmax = r.zmax; }
       return;
     }
     if (!t || !r.idx.length) { r.tex?.forEach((p) => p.bmp.close()); if (t && !t.regen) t.n = -1; return; }
@@ -233,11 +250,36 @@ export class BuildingTiles implements Drawable {
       this.workers[id % WORKERS].postMessage(job);
       this.busy++;
     }
+    let fineMissing = 0;
+    if (this.dense) {
+      const F = S / FINE_N, wantF = new Map<string, number>();
+      const z = Math.max(0, agl - 25);
+      if (z < FINE_OFF_M) for (let y = Math.floor((cam[1] + half - FINE_OFF_M) / F); y <= Math.floor((cam[1] + half + FINE_OFF_M) / F); y++)
+        for (let x = Math.floor((cam[0] + half - FINE_OFF_M) / F); x <= Math.floor((cam[0] + half + FINE_OFF_M) / F); x++) {
+          const tile = `${Math.floor(x / FINE_N)}_${Math.floor(y / FINE_N)}`;
+          if (!this.have.has(tile)) continue;
+          const wx = x * F - half, wy = y * F - half;
+          const d = Math.hypot(Math.max(wx - cam[0], 0, cam[0] - wx - F), Math.max(wy - cam[1], 0, cam[1] - wy - F), z), k = `${x}_${y}`;
+          if (d < (this.fine.has(k) ? FINE_OFF_M : FINE_M)) wantF.set(k, d);
+        }
+      for (const [k, f] of this.fine) if (!wantF.has(k)) { f.vb?.destroy(); f.ib?.destroy(); this.fine.delete(k); }
+      for (const [k] of [...wantF].sort((a, b) => a[1] - b[1])) {
+        if (this.fine.has(k)) continue;
+        if (this.busy >= WORKERS * 2) { fineMissing++; continue; }
+        const [x, y] = k.split("_").map(Number), i = Math.floor(x / FINE_N), j = Math.floor(y / FINE_N), id = this.nextId++;
+        const wx = x * F - half, wy = y * F - half, q = (y - j * FINE_N) * FINE_N + x - i * FINE_N;
+        // (a building belongs to the cell its first corner is in)
+        this.fine.set(k, { id, tile: `${i}_${j}`, q, n: 0, box: { minx: wx - 120, miny: wy - 120, maxx: wx + F + 120, maxy: wy + F + 120 } as Tile });
+        this.workers[(i + j) % WORKERS].postMessage({ type: "gen", key: `${i}_${j}`, i, j, id, detail: true, fine: q } as BJob);
+        this.busy++;
+      }
+      for (const [k, f] of this.fine) { f.box.dist = wantF.get(k)!; if (!f.n) fineMissing++; }
+    }
     let b = 0, tris = 0, ready = 0, refining = 0;
     for (const t of this.tiles.values()) if (t.n > 0) { ready++; b += t.count; tris += t.n / 3; if (t.regen) refining++; }
     let missing = 0;
     for (const key of want.keys()) if (!this.tiles.has(key)) missing++;
-    this.stats = { tiles: ready, buildings: b, tris, pending: this.busy, missing: missing + refining };
+    this.stats = { tiles: ready, buildings: b, tris, pending: this.busy, missing: missing + refining + fineMissing };
   }
 
   private ctx?: FrameContext;
@@ -267,14 +309,24 @@ export class BuildingTiles implements Drawable {
     pass.setBindGroup(1, this.group);
     const ctx = this.ctx;
     const m = ctx ? (mode === "main" ? ctx.viewProj : ctx.shadowVP[cascade]) : undefined;
+    let far = false;
     for (const t of this.tiles.values()) {
       if (!t.vb || t.n <= 0) continue;
       if (m && ctx && !this.inView(t, m, ctx.cam.pos, mode === "shadow")) continue;
+      if (mode === "main" && far !== t.dist > FAR_WALL_M) { far = !far; pass.setPipeline(far ? this.farPipe : this.pipe); }
       pass.setVertexBuffer(0, t.vb);
       pass.setIndexBuffer(t.ib!, "uint32");
       // shadow maps coarser than the detail, and tiles where it is under a pixel, draw walls and roofs only
       const small = mode === "main" ? t.dist < DETAIL_M * 1.1 : ctx ? ctx.cascadeTexel[cascade] < 0.35 : true;
       pass.drawIndexed(small ? t.n : t.shell, 1, 0, 0, mode === "main" ? t.slot : 0);
+    }
+    if (far) pass.setPipeline(this.pipe);
+    if (mode === "shadow" && cascade > 0) return;
+    for (const f of this.fine.values()) {
+      if (!f.vb || f.n <= 0 || (mode === "shadow" && f.box.dist > 90) || (m && ctx && !this.inView(f.box, m, ctx.cam.pos, mode === "shadow"))) continue;
+      pass.setVertexBuffer(0, f.vb);
+      pass.setIndexBuffer(f.ib!, "uint32");
+      pass.drawIndexed(f.n, 1, 0, 0, mode === "main" ? DRAPE_LAYERS : 0);
     }
   }
 }

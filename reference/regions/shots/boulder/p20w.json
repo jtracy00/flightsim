@@ -1,0 +1,158 @@
+{
+ "version": 1,
+ "set": "p20w",
+ "world": "boulder",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "airport_110m_rain": {
+   "at": [
+    1982.7,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.7,
+    4881.2,
+    0
+   ],
+   "fov": 60,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "airport_110m_snow": {
+   "at": [
+    1982.7,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.7,
+    4881.2,
+    0
+   ],
+   "fov": 60,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "airport_110m_dusk": {
+   "at": [
+    1982.7,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.7,
+    4881.2,
+    0
+   ],
+   "fov": 60,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "airport_110m_night": {
+   "at": [
+    1982.7,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.7,
+    4881.2,
+    0
+   ],
+   "fov": 60,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  },
+  "lot_eye_rain": {
+   "at": [
+    4139.8,
+    4735.3,
+    3
+   ],
+   "look": [
+    4165.2,
+    4789.7,
+    1
+   ],
+   "fov": 70,
+   "note": "rain",
+   "weather": "rain"
+  },
+  "lot_eye_snow": {
+   "at": [
+    4139.8,
+    4735.3,
+    3
+   ],
+   "look": [
+    4165.2,
+    4789.7,
+    1
+   ],
+   "fov": 70,
+   "note": "snow",
+   "weather": "snow"
+  },
+  "lot_eye_dusk": {
+   "at": [
+    4139.8,
+    4735.3,
+    3
+   ],
+   "look": [
+    4165.2,
+    4789.7,
+    1
+   ],
+   "fov": 70,
+   "note": "dusk",
+   "sun": {
+    "az": 275,
+    "el": -1
+   },
+   "weather": "fair"
+  },
+  "lot_eye_night": {
+   "at": [
+    4139.8,
+    4735.3,
+    3
+   ],
+   "look": [
+    4165.2,
+    4789.7,
+    1
+   ],
+   "fov": 70,
+   "note": "night",
+   "sun": {
+    "az": 300,
+    "el": -25
+   },
+   "weather": "fair"
+  }
+ }
+}

@@ -131,6 +131,9 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 fn aces(x: vec3f) -> vec3f {
   return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
+const WB_LOW = 0.04;      // (0.38 took the gold out of the low sun: Phase 20)
+const CONTRAST = 0.5;
+const VEIL = 0.65;
 const TOWN = vec3f(1.0, 0.80, 0.55);
 // Aerial perspective over a geometry pixel at view distance dist_km (the composite and the meter share it).
 fn applyAP(c: vec3f, uv: vec2f, dist_km: f32) -> vec3f {
@@ -141,7 +144,10 @@ fn applyAP(c: vec3f, uv: vec2f, dist_km: f32) -> vec3f {
   var apT = aT.rgb;
   let first = 0.5 / nz;
   if (w < first) { ap = mix(vec4f(0.0, 0.0, 0.0, 1.0), ap, w / first); apT = mix(vec3f(1.0), apT, w / first); }
-  return c * apT + ap.rgb + TOWN * aT.a;
+  // Phase 20: a photograph's black point takes part of the veil off the middle distance (runways and woods 3-10 km off keep
+  // their darks in the photos); toward the horizon it comes back whole, so far land still melts into the sky
+  let veil = mix(VEIL, 1.0, max(smoothstep(8.0, 45.0, dist_km), F.wx[5].w));
+  return c * apT + ap.rgb * veil + TOWN * aT.a;
 }
 
 // Metering: a camera (and the NAIP and photo references) sets exposure from the scene, so bright ground
@@ -152,6 +158,7 @@ fn applyAP(c: vec3f, uv: vec2f, dist_km: f32) -> vec3f {
 // METER_REF: the brightest scene of the forest/suburb/city sheets at their own exposures (2026-12-21), so
 // those keep gain 1; luke_dev's desert at exposure 6 meters 2x above it (exposure 3 matches its NAIP).
 const METER_REF = 0.21;
+const OPEN_UP = 0.6;
 var<workgroup> mSum: array<f32, 256>;
 var<workgroup> mW: array<f32, 256>;
 @compute @workgroup_size(256) fn meter(@builtin(local_invocation_index) li: u32) {
@@ -195,6 +202,11 @@ var<workgroup> mW: array<f32, 256>;
       // snow is meant to come out white, not the middle grey a meter makes of it: open up, as one does with a camera
       let snowy = exp2(0.7 * saturate(F.season[2].x * 1.4) * F.season[0].x);
       tgt = clamp(METER_REF * snowy / lm, 0.25, 1.0 + 0.55 * saturate((0.6 - F.wx[3].w) / 0.45) * F.wx[0].w);
+      // Phase 20: over dark ground (forest, streets in shade) and under a low sun it opens up too, part of the way, as the
+      // photographs of such places show; not at night, whose dark is meant
+      let up = smoothstep(-0.02, 0.08, F.wx[7].z) * (1.0 - F.wx[5].w);
+      let open = min(pow(max(METER_REF * snowy / lm, 1.0), OPEN_UP), mix(2.8, 1.75, smoothstep(0.17, 0.42, F.wx[7].z)));
+      tgt = max(tgt, mix(1.0, open, up) * step(1.0, METER_REF * snowy / lm));
     }
     let g0 = meterBuf[1];
     let g = select(mix(g0, tgt, saturate(meterBuf[3])), tgt, g0 <= 0.0);
@@ -281,6 +293,35 @@ fn wetGround(c: vec3f, film: f32, rel: vec3f, frag: vec2f) -> vec3f {
   return c * (1.0 - fr) + mix(sky, sum / 4.0, edge) * fr;
 }
 
+// Contact shading (Phase 20): where walls, wheels, trunks and kerbs meet the ground the sky is hidden and the shadow map is too
+// coarse to say so. The depth stored is 1 / distance, straight across any flat surface on the screen: the pixel's own plane
+// follows from its neighbours, and what stands over that plane within CONTACT_M of it hides sky. Only where that reach is worth
+// three pixels, so nothing is spent from the air.
+const CONTACT_M = 0.9;
+const CONTACT_K = 1.35;
+fn dz(p: vec2i) -> f32 { return textureLoad(depthTex, p, 0); }
+const CONTACT_D = array<vec2f, 8>(vec2f(1.0000, 0.0000), vec2f(-0.7374, 0.6755), vec2f(0.0874, -0.9962), vec2f(0.6084, 0.7936), vec2f(-0.9847, -0.1742), vec2f(0.8437, -0.5367), vec2f(-0.2596, 0.9657), vec2f(-0.4609, -0.8874));
+fn contact(px: vec2f, z: f32, dist: f32) -> f32 {
+  let rp = CONTACT_M / dist * F.viewport.y / (2.0 * F.tanHalfFovY);
+  if (rp < 3.0 || dist < 4.0) { return 1.0; }
+  let r = min(rp, 80.0); let rm = CONTACT_M * r / rp; let c = vec2i(px);
+  let xa = z - dz(c - vec2i(2, 0)); let xb = dz(c + vec2i(2, 0)) - z; let ya = z - dz(c - vec2i(0, 2)); let yb = dz(c + vec2i(0, 2)) - z;
+  let gr = 0.5 * vec2f(select(xb, xa, abs(xa) < abs(xb)), select(yb, ya, abs(ya) < abs(yb))) / z;      // per pixel
+  let k = dist / rm; let sq = 1.0 / sqrt(1.0 + dot(gr, gr) * r * r * k * k);
+  let j = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5;
+  var o = 0.0;
+  let lim = F.viewport - 1.0;
+  for (var n = 0; n < 8; n++) {
+    let d = CONTACT_D[n] * r * sqrt((f32(n) + 0.6 + 0.8 * j) / 8.0);
+    let p = px + d;
+    if (any(p < vec2f(0.0)) || any(p > lim)) { continue; }
+    let q = dz(vec2i(p)) / z - 1.0;
+    let h = (q - dot(gr, d)) * k * sq;                       // height over the pixel's plane, shares of the reach
+    o += smoothstep(0.14, 0.45, h) * smoothstep(1.5, 1.0, q * k);
+  }
+  return 1.0 - min(CONTACT_K * o / 8.0, 0.62) * smoothstep(3.0, 7.0, rp);
+}
+
 fn toSRGB(c: vec3f) -> vec3f {
   return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
@@ -324,6 +365,7 @@ fn toSRGB(c: vec3f) -> vec3f {
     let pw = F.invViewProj * vec4f(ndc, z, 1.0);
     let dist = length(pw.xyz / pw.w) / 1000.0;
     if (c4.a > 1.01) { c = wetGround(c, min(c4.a - 1.0, 1.0), pw.xyz / pw.w, i.pos.xy); }
+    if (dist < 0.22 && nsky == 0u) { c *= contact(i.pos.xy, z, dist * 1000.0); }
     c = applyAP(c, i.uv, dist);
     zdist = dist * 1000.0;
     if (F.cascadeSplits.w > 0.0) { let q = cloudsAt(i.uv, zdist); c = c * q.a + q.rgb; }
@@ -339,7 +381,7 @@ fn toSRGB(c: vec3f) -> vec3f {
   // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
   let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
   let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
-  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(0.38)), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
+  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(WB_LOW)), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
   // after sunset the light is the high blue sky's: film and cameras set for day record it blue
   c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
   var x = c * F.exposure * max(meterBuf[1], 0.01);
@@ -351,8 +393,12 @@ fn toSRGB(c: vec3f) -> vec3f {
   let hue = x / mx * aces(vec3f(mx)).x;
   let white = smoothstep(2.0, 60.0, mx);
   t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.40 * lowS);
+  // a print's contrast (Phase 20: the reference photos' darkest tenth stands at 15-50 of 255 and their lightest at 210-250,
+  // where the bare curve left 50-100 and 195-205). On the brightness, half of it on the colours, so greens don't turn neon.
+  let sg = toSRGB(t); let l0 = dot(sg, vec3f(0.2126, 0.7152, 0.0722)); let l1 = mix(l0, l0 * l0 * (3.0 - 2.0 * l0), CONTRAST * (1.0 - F.wx[5].w));
+  let ch = mix(sg, sg * sg * (3.0 - 2.0 * sg), CONTRAST * (1.0 - F.wx[5].w));
   // dither against banding in the sky gradient
   let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
-  t = toSRGB(t) + n / 255.0;
+  t = saturate(mix(ch, sg * l1 / max(l0, 1e-4), 0.5)) + n / 255.0;
   return vec4f(t, 1.0);
 }

@@ -19,6 +19,10 @@ fn posScale(vi: VarInfo) -> f32 { return (vi.crown.w + vi.info.x) * 1.05; }
 
 const IMP_N: f32 = 8.0;   // impostor frames per side
 const IMP_SHADE_FLOOR: f32 = 0.3;   // impostor sunlight never below this share in shade (fsImp)
+// Phase 20: the photos' crowns run from 14 20 11 (darkest fifth) to 135 161 93; ours ran 33 50 20 to 120 143 67. Deeper
+// interiors (0.38 before) and less light scattered through the crown (0.18)
+const CROWN_DARK: f32 = 0.22;
+const CROWN_SCATTER: f32 = 0.10;
 const LEAF_GAIN: f32 = 1.6;   // in-engine canopy shading compensation (render-from-above vs ortho canopy)
 
 fn rotZ(p: vec3f, a: f32) -> vec3f {
@@ -29,7 +33,7 @@ fn rotZ(p: vec3f, a: f32) -> vec3f {
 // leaf colour: per-tree tint (species x form x NAIP brightness), per-tree hue variation, crown depth
 fn crownAO(local: vec3f, vi: VarInfo) -> f32 {
   let d = saturate(length((local - vi.crown.xyz) / vi.radii.xyz));
-  return mix(0.38, 1.0, pow(d, 1.6));
+  return mix(CROWN_DARK, 1.0, pow(d, 1.6));
 }
 // horizontal stretch of a lidar crown (4.8: the ellipse of its N/E/S/W extents), world x and y; 0 = round
 fn aniso(c: vec4f) -> vec2f { let ax = select(1.0, c.w, c.w > 0.0); return vec2f(ax, 1.0 / ax); }
@@ -51,7 +55,7 @@ fn canopyShadow(world: vec3f, n: vec3f) -> f32 {
   let tx = select(F.cascadeTexel[c], 100.0, d > F.cascadeSplits.y);
   return s * mix(1.0, CANOPY_VIS, smoothstep(0.3, 2.0, tx));
 }
-const LEAF_HUE = vec3f(0.72, 1.146, 0.388);
+const LEAF_HUE = vec3f(0.72, 1.125, 0.56);   // (B 0.388 before Phase 20: the photos' crowns stand at B/R 0.63-0.75 on the screen, ours at 0.54, lime in sun)
 const CROWN_NORMAL: f32 = 0.55;
 const IMP_CROWN_FLOOR: f32 = 0.2;
 const IMP_SKY_OCC: f32 = 1.0;
@@ -153,7 +157,7 @@ fn foliage(base: vec3f, n0: vec3f, V: vec3f, world: vec3f, shadow: f32, scatter:
   // scatter (per species, VarInfo info.w): broad thin leaves pass and reflect far more light between them than
   // needles; with the broadleaf amount a ponderosa crown's shaded side stayed half as bright as its sunlit side, and
   // from above touching crowns ran together where the photo shows each one's dark north side (6B.0, Boulder)
-  let bounce = base * vec3f(0.8, 1.0, 0.8) * E * 0.18 * scatter;
+  let bounce = base * vec3f(0.8, 1.0, 0.8) * E * CROWN_SCATTER * scatter;
   return direct * E * shadow + base * (ambientFor(n) * 1.1 * skyVis + lampLight(world, vec3f(0.0, 0.0, 1.0)) * 0.30) + bounce + skySpec;
 }
 
@@ -211,7 +215,7 @@ fn leafAt(i: MVO) -> Leaf {
   let r = i.rel.xy / an;
   let p = vec3f(vec2f(cs.x * r.x + cs.y * r.y, cs.x * r.y - cs.y * r.x) / b.x, i.rel.z / b.y);   // mesh space
   let e = (p - crown) / radii;
-  o.ao = mix(0.38, 1.0, pow(saturate(length(e)), 1.6));                                          // crownAO
+  o.ao = mix(CROWN_DARK, 1.0, pow(saturate(length(e)), 1.6));                                          // crownAO
   // outward normal of the crown's ellipsoid at this point (world): the crown as a volume facing the sun
   let q = e / radii;
   o.cn = vec3f(vec2f(cs.x * q.x - cs.y * q.y, cs.y * q.x + cs.x * q.y) / an, q.z);

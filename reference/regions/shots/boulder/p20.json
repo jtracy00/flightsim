@@ -1,0 +1,64 @@
+{
+ "version": 1,
+ "set": "p20",
+ "world": "boulder",
+ "size": [
+  1280,
+  800
+ ],
+ "time": 40,
+ "sun": {
+  "az": 205,
+  "el": 45
+ },
+ "weather": "fair",
+ "exposure": {
+  "ground": 6,
+  "air": 6,
+  "split_m": 20
+ },
+ "shots": {
+  "lot_eye": {
+   "at": [
+    4139.8,
+    4735.3,
+    3
+   ],
+   "look": [
+    4165.2,
+    4789.7,
+    1
+   ],
+   "fov": 70,
+   "note": "eye level, midday; photo: Green Mountain panoramio 2"
+  },
+  "airport_110m": {
+   "at": [
+    1982.7,
+    4885.9,
+    110
+   ],
+   "look": [
+    4282.7,
+    4881.2,
+    0
+   ],
+   "fov": 60,
+   "note": "110 m, midday; photo: Southboulderfromflagstaff"
+  },
+  "forest_150m": {
+   "at": [
+    -1321.5,
+    -470,
+    150
+   ],
+   "look": [
+    -1152.5,
+    -107.5,
+    0
+   ],
+   "fov": 60,
+   "note": "150 m, midday; photo: Green Mountain (Boulder, Colorado)"
+  }
+ }
+}
