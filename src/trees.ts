@@ -453,7 +453,9 @@ export class Trees implements Drawable {
       planes.forEach((pl, i) => u.set(pl, i * 4));
       // w: shadow passes drop crowns smaller than this (about one shadow texel)
       u.set([...ctx.cam.pos, p > 0 ? Math.max(ctx.cascadeTexel[p - 1] * 0.8, this.minShadowR) : 0], 32);
-      u.set([this.lodScreen[0], this.lodScreen[1], p === 0 ? this.lodScreen[2] : this.lodScreen[2] * 3, tanY], 36);
+      this.scale = ctx.scale;
+      // (the smallest crowns go by the pixels drawn, not the window's)
+      u.set([this.lodScreen[0], this.lodScreen[1], (p === 0 ? this.lodScreen[2] : this.lodScreen[2] * 3) / Math.max(ctx.scale, 0.7), tanY], 36);
       new Uint32Array(u.buffer).set([this.total, p, p > 0 ? 1 : 0, this.nv, this.stride, this.nDraw, Math.round((ctx.bare ?? 0) * 1000), 0], 40);
       u.set([this.fade[0], this.fade[1], this.band[0], this.band[1]], 48);
       d.queue.writeBuffer(this.cullBufs[p], 0, u);
@@ -522,12 +524,14 @@ export class Trees implements Drawable {
       pass.drawIndexedIndirect(this.argsBuf, q * 20);
     };
     if (shadow) { meshes(this.pipes.meshShadow); imps(this.pipes.impShadow); return; }
-    const z = this.zFirst;
+    // (drawn small, the cards' second trip through the vertex stage costs more than the shading it saves)
+    const z = this.scale < 0.8 ? this.zFirst & 1 : this.zFirst;
     if (z & 1) meshes(this.pipes.meshZ);
     if (z & 2) imps(this.pipes.impZ);
     meshes(z & 1 ? this.pipes.meshC : this.pipes.mesh);
     imps(z & 2 ? this.pipes.impC : this.pipes.imp);
   }
+  private scale = 1;
   /** coverage before colour: 1 meshes, 2 impostors (trees.wgsl fsMeshZ) */
   zFirst = 3;
 }

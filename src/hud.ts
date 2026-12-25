@@ -53,7 +53,7 @@ export class Hud {
       g.fillStyle = "rgba(230,235,240,0.8)";
       const lines = ["W/S pitch  A/D roll  ←/→ rudder", "↑/↓ throttle (↑ again at MIL = AB)", "G gear  F flaps  V speedbrake  B brakes  H hook",
         "K canopy  J wing fold  L probe  N launch bar",
-        "C camera  drag look/orbit  wheel zoom", "Y wind  U turbulence  X humidity  M sound", "R restart  P pause  T hide help"];
+        "C camera  drag look/orbit  wheel zoom", "Y wind  U turbulence  X humidity  M sound", "R restart  P pause  O smooth / full size  T hide help"];
       if (this.status) lines.push(this.status);
       lines.forEach((l, k) => g.fillText(l, W - 12 * dpr, H - (lines.length - k) * 15 * dpr - 8 * dpr));
     }

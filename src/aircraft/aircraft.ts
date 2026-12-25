@@ -10,6 +10,7 @@ import { ATLAS_H, ATLAS_W, atlasLevels, decalData } from "./markings";
 import { PANEL, panelLevels } from "./panels";
 import type { F18 } from "../sim/f18";
 import jetWGSL from "../shaders/aircraft.wgsl?raw";
+import { type Coarse, coarse, drawCoarse } from "./lod";
 import { TRAIL_SEG, TipTrails } from "./trails";
 
 const OWN_SHADOW = 2048;
@@ -82,6 +83,12 @@ export class Aircraft implements Drawable {
   private vaporVB!: GPUBuffer;
   private vaporInside = false;
   private decalCount = 0;
+  private lods: Coarse[] = [];
+  /** the finest detail worth drawing of jet and cockpit, m: a good half pixel at the jet's nearest point from outside, nothing given up from inside */
+  detail = 0;
+  mover?: [number, number, number];
+  /** the same for each shadow cascade: half a texel */
+  shadowDetail = [0, 0, 0];
   time = 0;
   /** paint markings (VX-23 scheme); false gives an unbranded jet */
   markings = true;
@@ -108,6 +115,7 @@ export class Aircraft implements Drawable {
     this.mesh.parts.forEach((p, k) => (this.ids[p.name] = k));
     this.vb = buffer(d, this.mesh.vertices, GPUBufferUsage.VERTEX);
     this.ib = buffer(d, this.mesh.indices, GPUBufferUsage.INDEX);
+    this.lods = coarse(d, this.mesh.vertices, this.mesh.indices, this.mesh.glassStart, [0.01, 0.02, 0.06]);
     this.partBuf = d.createBuffer({ size: this.partData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.jetBuf = d.createBuffer({ size: this.jetData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.ownTex = d.createTexture({ size: [OWN_SHADOW, OWN_SHADOW], format: DEPTH_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING, label: "jet shadow" });
@@ -344,7 +352,7 @@ export class Aircraft implements Drawable {
     jd.set([this.markings ? this.decalCount : 0, 0, 0, 0], 32);
     jd.set([...this.zebra, 0], 36);
     const vp = pose.vapor;
-    jd.set(vp ? [vp.lex, vp.wing, vp.cone, vp.alpha] : [0, 0, 0, 0], 40);
+    jd.set(vp ? [vp.lex, vp.wing, this.cone(vp), vp.alpha] : [0, 0, 0, 0], 40);
     jd.set([vp ? vp.burst : 20, vp ? vp.flow : 0, 0, 0], 44);
     jd.set(vp ? [vp.pocketU, vp.pocketL, vp.spread, vp.shock] : [0, 0, 1, 15], 48);
     if (this.trails.active) this.device.queue.writeBuffer(this.trailBuf, 0, this.trails.pack(cam as [number, number, number]));
@@ -356,6 +364,9 @@ export class Aircraft implements Drawable {
     }
     this.device.queue.writeBuffer(this.jetBuf, 0, jd);
 
+    this.detail = this.cockpitCam ? 0 : 0.7 * ctx.pxRad * Math.max(0, Math.hypot(...c) - 9);
+    this.mover = [c[0] + cam[0], c[1] + cam[1], c[2] + cam[2]];
+    this.shadowDetail = ctx.cascadeTexel.map((t) => t / 2);
     const pass = enc.beginRenderPass({
       label: "jet own shadow", colorAttachments: [],
       depthStencilAttachment: { view: this.ownTex.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
@@ -363,14 +374,13 @@ export class Aircraft implements Drawable {
     pass.setPipeline(this.ownPipe);
     pass.setBindGroup(0, ctx.frameGroup);
     pass.setBindGroup(1, this.shadowGroup);
-    pass.setVertexBuffer(0, this.vb);
-    pass.setIndexBuffer(this.ib, "uint32");
-    pass.drawIndexed(this.mesh.glassStart);
+    // (its texel is 11 mm)
+    if (!drawCoarse(pass, this.lods, 0.01)) { pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, "uint32"); pass.drawIndexed(this.mesh.glassStart); }
     this.ownShadowExtra?.(pass);
     pass.end();
   }
 
-  draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {
+  draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow", cascade = 0) {
     if (!this.pose || !this.visible) return;
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint32");
@@ -378,13 +388,14 @@ export class Aircraft implements Drawable {
       pass.setPipeline(this.shadowPipe);
       pass.setBindGroup(0, g);
       pass.setBindGroup(1, this.shadowGroup);
-      pass.drawIndexed(this.mesh.glassStart);
+      if (!drawCoarse(pass, this.lods, this.shadowDetail[cascade])) pass.drawIndexed(this.mesh.glassStart);
       return;
     }
     pass.setPipeline(this.pipe);
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.group);
-    pass.drawIndexed(this.mesh.glassStart);
+    if (drawCoarse(pass, this.lods, this.detail)) { pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, "uint32"); }
+    else pass.drawIndexed(this.mesh.glassStart);
     // from inside, the glass would write depth over the sky and hide it (the sky is composited where no
     // geometry is), so it is drawn as an additive layer in drawEmissive instead
     if (!this.cockpitCam) {
@@ -393,8 +404,15 @@ export class Aircraft implements Drawable {
     }
   }
 
-  /** afterburner plumes: additive, depth-tested against the scene */
-  drawEmissive(pass: GPURenderPassEncoder, g: GPUBindGroup) {
+  /** the vapour cone's strength, or none where its supersonic pocket is too small to cloud over (coneDensity is 0 all through):
+   *  in humid air it is 1 at any speed, and marching the empty box took 3 ms a frame */
+  private cone(v: Vapor) { const p = Math.max(v.pocketU, v.pocketL); return p >= 0.01 && p > v.spread ? v.cone : 0; }
+
+  /** drawn as a layer at full size this frame (renderer.ts) */
+  layered = false;
+  get inside() { return this.cockpitCam; }
+  /** the canopy seen from inside */
+  drawNear(pass: GPURenderPassEncoder, g: GPUBindGroup) {
     if (!this.pose || !this.visible) return;
     if (this.cockpitCam) {
       pass.setPipeline(this.glassInPipe);
@@ -404,6 +422,12 @@ export class Aircraft implements Drawable {
       pass.setIndexBuffer(this.ib, "uint32");
       pass.drawIndexed(this.mesh.indices.length - this.mesh.glassStart, 1, this.mesh.glassStart);
     }
+  }
+
+  /** afterburner plumes: additive, depth-tested against the scene */
+  drawEmissive(pass: GPURenderPassEncoder, g: GPUBindGroup) {
+    if (!this.pose || !this.visible) return;
+    if (!this.layered) this.drawNear(pass, g);
     const vp = this.pose.vapor;
     if (this.trails.active) {
       pass.setPipeline(this.trailPipe);
@@ -412,14 +436,14 @@ export class Aircraft implements Drawable {
       pass.setBindGroup(2, this.trailGroup);
       pass.draw(2 * TRAIL_SEG * 6);
     }
-    if (vp && vp.lex + vp.wing + vp.cone > 0.003) {
+    if (vp && vp.lex + vp.wing + this.cone(vp) > 0.003) {
       pass.setBindGroup(0, g);
       pass.setBindGroup(1, this.group);
       if (this.vaporInside) { pass.setPipeline(this.vaporFullPipe); pass.draw(3); }
       else { pass.setPipeline(this.vaporPipe); pass.setVertexBuffer(0, this.vaporVB); pass.draw(36); }
     }
     const s = this.pose.surf;
-    if (s.ab[0] < 0.01 && s.ab[1] < 0.01 && s.rpm[0] < 0.97 && s.rpm[1] < 0.97) return;
+    if (s.ab[0] < 0.01 && s.ab[1] < 0.01) return;        // (fsFlame shows nothing below that)
     pass.setPipeline(this.flamePipe);
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.group);

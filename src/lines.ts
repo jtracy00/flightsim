@@ -3,6 +3,7 @@
 // features.py) and streams narrower than the photo resolves (regions/<r>/hydro/, tools/rb/water.py).
 // Segments within WINDOW_M of the camera are binned into a CELLS x CELLS grid; the fragment shader looks up its
 // cell and tests only the segments listed there. Layout must match `Seg` / `groundLines` in world.wgsl.
+import { giveWay } from "./slice";
 import type { Files } from "./pack.ts";
 import type { RegionManifest } from "./region";
 
@@ -85,7 +86,7 @@ export class GroundLines {
       }
     for (const k of [...this.tiles.keys()]) if (!want.has(k)) { this.tiles.delete(k); this.loaded.delete(k); }
     const moved = !this.centre || Math.max(Math.abs(cam[0] - this.centre[0]), Math.abs(cam[1] - this.centre[1])) > WINDOW_M / 8;
-    if (moved || this.dirty || this.window[2] === 0) this.rebuild(cam[0], cam[1]);
+    if (!this.laying && (moved || this.dirty || this.window[2] === 0)) { this.laying = true; void this.rebuild(cam[0], cam[1]).finally(() => { this.laying = false; }); }
   }
 
   /** Crosswalks and stop lines of the fitted blocks near the camera, by the rule tools/rb/streets.py paints them into the photo
@@ -122,7 +123,10 @@ export class GroundLines {
     return out;
   }
 
-  private rebuild(cx: number, cy: number) {
+  /** a new window is being laid out (captures wait for it) */
+  laying = false;
+  private async rebuild(cx: number, cy: number) {
+    const g = giveWay();
     this.dirty = false;
     this.centre = [cx, cy];
     const x0 = Math.round((cx - WINDOW_M / 2) / LINE_CELL_M) * LINE_CELL_M, y0 = Math.round((cy - WINDOW_M / 2) / LINE_CELL_M) * LINE_CELL_M;
@@ -136,6 +140,7 @@ export class GroundLines {
     }
     all.push(...this.junctions(all, cx, cy));
     outer: for (const r of all) {
+      if (g.due()) await g.next();
       let u = r.u0;
       for (let p = 0; p + 3 < r.pts.length; p += 2) {
         const ax = r.pts[p], ay = r.pts[p + 1], bx = r.pts[p + 2], by = r.pts[p + 3];

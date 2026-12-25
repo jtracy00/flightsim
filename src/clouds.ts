@@ -86,13 +86,16 @@ export class Clouds {
   /** (Re)make the low-resolution targets for a w x h view with this depth buffer. */
   glow!: GPUTexture;                 // the towns' light (night.ts), set before the first resize
   resize(w: number, h: number, depth: GPUTexture) {
-    for (const t of [...this.colour, ...this.dist]) t.destroy();
+    // what was seen so far carries over a change of size (the scene's own, a few times a minute): history is read by place, not pixel
+    const was = this.last && this.colour.length ? [this.colour[this.now], this.dist[this.now]] : undefined;
+    for (const t of [...this.colour, ...this.dist, ...(this.first?.old ?? [])]) if (!was?.includes(t)) t.destroy();
+    this.first = undefined;
     const T = GPUTextureUsage, size = [Math.ceil(w / this.scale), Math.ceil(h / this.scale)];
     const make = (format: GPUTextureFormat, label: string) => [0, 1].map(() => this.d.createTexture({ size, format, usage: T.STORAGE_BINDING | T.TEXTURE_BINDING, label }));
     this.colour = make("rgba16float", "clouds");
     this.dist = make("rg32float", "cloud ray length");
-    this.last = undefined;
-    this.gMarch = [0, 1].map((k) => this.d.createBindGroup({ layout: this.pMarch.getBindGroupLayout(0), entries: [
+    if (!was) this.last = undefined;
+    const group = (k: number, histC: GPUTexture, histD: GPUTexture) => this.d.createBindGroup({ layout: this.pMarch.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: this.frame } }, { binding: 1, resource: depth.createView() },
       { binding: 2, resource: this.atmo.trans.createView() }, { binding: 3, resource: this.atmo.sampler },
       { binding: 4, resource: this.noise.createView() }, { binding: 5, resource: this.rep },
@@ -100,10 +103,13 @@ export class Clouds {
       { binding: 8, resource: { buffer: this.atmo.atmoBuf } },
       { binding: 9, resource: this.colour[k].createView() }, { binding: 10, resource: this.dist[k].createView() },
       { binding: 13, resource: { buffer: this.prev } },
-      { binding: 14, resource: this.colour[1 - k].createView() }, { binding: 15, resource: this.dist[1 - k].createView() },
-      { binding: 16, resource: this.map.createView() }, { binding: 17, resource: this.shadowTex.createView() }, { binding: 18, resource: this.atmo.sky.createView() }, { binding: 20, resource: this.storms.createView() }, { binding: 21, resource: this.glow.createView() }] }));
+      { binding: 14, resource: histC.createView() }, { binding: 15, resource: histD.createView() },
+      { binding: 16, resource: this.map.createView() }, { binding: 17, resource: this.shadowTex.createView() }, { binding: 18, resource: this.atmo.sky.createView() }, { binding: 20, resource: this.storms.createView() }, { binding: 21, resource: this.glow.createView() }] });
+    this.gMarch = [0, 1].map((k) => group(k, this.colour[1 - k], this.dist[1 - k]));
+    if (was) this.first = { g: group(1 - this.now, was[0], was[1]), old: was };
   }
 
+  private first?: { g: GPUBindGroup; old: GPUTexture[] };
   /** Before the scene pass: the shadow map, when the sun or the weather changed. */
   shadow(enc: GPUCommandEncoder, w: Weather, sun: number[]) {
     const key = [w.base, w.top, w.cover, w.sheet, w.dens, w.storm, w.rain, ...w.wind.map((v) => Math.atan2(v, 1)), ...sun].map((v) => v.toFixed(3)).join();
@@ -134,7 +140,8 @@ export class Clouds {
     this.d.queue.writeBuffer(this.prev, 0, u);
     this.last = { vp: vp.slice() as Float32Array, cam: [...cam] };
     const p = enc.beginComputePass({ label: "clouds", timestampWrites });
-    p.setPipeline(this.pMarch); p.setBindGroup(0, this.gMarch[this.now]);
+    p.setPipeline(this.pMarch); p.setBindGroup(0, this.first ? this.first.g : this.gMarch[this.now]);
+    if (this.first) { const old = this.first.old; this.first = undefined; void this.d.queue.onSubmittedWorkDone().then(() => setTimeout(() => { for (const t of old) t.destroy(); }, 500)); }
     const W = this.colour[0].width, H = this.colour[0].height, q = keep > 0 ? 16 : 8;
     p.dispatchWorkgroups(Math.ceil(W / q), Math.ceil(H / q));
     if (keep > 0) { p.setPipeline(this.pCarry); p.dispatchWorkgroups(Math.ceil(W / 8), Math.ceil(H / 8)); }

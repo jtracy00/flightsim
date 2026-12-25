@@ -77,6 +77,9 @@ interface Page { layer: number; used: number; pinned: boolean; heights?: Uint16A
 class PageCache {
   pages = new Map<string, Page>();
   pending = new Set<string>();
+  /** counts pages put in and taken out */
+  changes = 0;
+  put(k: string, p: Page) { this.pages.set(k, p); this.changes++; }
   free: number[];
   constructor(n: number) { this.free = Array.from({ length: n }, (_, i) => n - 1 - i); }
   alloc(frame: number): number | undefined {
@@ -85,7 +88,7 @@ class PageCache {
     for (const [k, p] of this.pages) if (!p.pinned && p.used < frame - 1 && p.used < oldest) { oldest = p.used; victim = k; }
     if (!victim) return undefined;
     const l = this.pages.get(victim)!.layer;
-    this.pages.delete(victim);
+    this.pages.delete(victim); this.changes++;
     return l;
   }
   /** pages a new tile could go into now: free, or not used by the last frame */
@@ -114,35 +117,6 @@ export function captureSun(meta: WorldMeta): [number, number, number, number] {
   const el = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha));
   const az = Math.atan2(-Math.sin(ha) * Math.cos(dec), Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * Math.cos(dec) * Math.cos(ha));
   return [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el), 1];
-}
-
-/** Per 32 x 32-cell block of a height page (8 x 8 blocks, row 0 north): the largest height error (m) when only every
- *  2nd / 4th / 8th / 16th sample is kept. Four floats a block. */
-function blockErrors(h: Uint16Array, scale: number): Float32Array {
-  const out = new Float32Array(8 * 8 * 4);
-  for (let br = 0; br < 8; br++) for (let bc = 0; bc < 8; bc++) {
-    const r0 = 1 + br * 32, c0 = 1 + bc * 32;
-    for (let q = 1; q <= 4; q++) {
-      const st = 1 << q;
-      let m = 0;
-      for (let r = 0; r < 32; r += st) for (let c = 0; c < 32; c += st) {
-        const o = (r0 + r) * HN + c0 + c;
-        const nw = h[o], ne = h[o + st], sw = h[o + st * HN], se = h[o + st * HN + st];
-        for (let y = 0; y <= st; y++) {
-          const fy = y / st;
-          for (let x = 0; x <= st; x++) {
-            const fx = x / st;
-            // the two triangles of the coarse quad (gridMesh splits it from the south-west to the north-east)
-            const z = fx + fy >= 1 ? se + (sw - se) * (1 - fx) + (ne - se) * (1 - fy) : nw + (ne - nw) * fx + (sw - nw) * fy;
-            const e = Math.abs(h[o + y * HN + x] - z);
-            if (e > m) m = e;
-          }
-        }
-      }
-      out[(br * 8 + bc) * 4 + q - 1] = m * scale;
-    }
-  }
-  return out;
 }
 
 export class World {
@@ -268,7 +242,7 @@ export class World {
   readonly base: string;
   files!: Files;                                // the region's files, packed or single
   private hWork: Worker[] = [];
-  private hWait = new Map<number, (r: { heights: Uint16Array<ArrayBuffer> | null; bytes: number; error?: string }) => void>();
+  private hWait = new Map<number, (r: { heights: Uint16Array<ArrayBuffer> | null; err?: Float32Array; bytes: number; error?: string }) => void>();
   private hSeq = 0;
   constructor(private device: GPUDevice, readonly slug: string) { this.base = regionBase(slug); }
 
@@ -282,7 +256,7 @@ export class World {
     this.files = await Files.open(this.base, packed, cExt, 20);
     for (let k = 0; k < 2; k++) {
       const w = new Worker(new URL("./height_worker.ts", import.meta.url), { type: "module" });
-      w.postMessage({ type: "init", base: this.base, packed, cExt });
+      w.postMessage({ type: "init", base: this.base, packed, cExt, scale: this.meta.height_scale });
       w.onmessage = (e) => { this.hWait.get(e.data.id)?.(e.data); this.hWait.delete(e.data.id); };
       this.hWork.push(w);
     }
@@ -586,7 +560,7 @@ export class World {
         if (layer == null) return;
         this.device.queue.writeTexture({ texture: this.hTex, origin: [0, 0, layer] }, heights, { bytesPerRow: HN * 2, rowsPerImage: HN }, [HN, HN, 1]);
         this.slopePage(layer, this.tileSize(+k.split("/")[0]) / this.meta.cells);
-        cache.pages.set(k, { layer, used: this.frame, pinned, heights, born: performance.now(), err: blockErrors(heights, this.meta.height_scale) });
+        cache.put(k, { layer, used: this.frame, pinned, heights, born: performance.now(), err: t.err });
       } else {
         // material weights for the same tile, where the bake classified it: its own mask, or the level-11 one over it.
         // Everything is read and decoded first: the GPU steps below share one set of stage textures, so they must be
@@ -625,7 +599,7 @@ export class World {
           }
           this.bc.encode(this.mStage, this.mTex, layer);
         }
-        cache.pages.set(k, { layer, used: this.frame, pinned, mask, born: pinned ? undefined : performance.now() });
+        cache.put(k, { layer, used: this.frame, pinned, mask, born: pinned ? undefined : performance.now() });
       }
       this.loaded++;
     } catch (e) {
@@ -650,12 +624,12 @@ export class World {
     generateMips(d, this.nTex, false, layer);
   }
 
-  private heightTile(L: number, i: number, j: number): Promise<HeightTile> {
+  private heightTile(L: number, i: number, j: number): Promise<HeightTile & { err?: Float32Array }> {
     const id = this.hSeq++;
     // tiles of one unit go to the same worker, which keeps the decoded unit
     const w = this.hWork[((i >> 2) + (j >> 2)) & 1];
     return new Promise((ok, bad) => {
-      this.hWait.set(id, (r) => (r.heights ? ok({ heights: r.heights, bytes: r.bytes }) : bad(new Error(r.error ?? `h ${L}/${i}_${j} missing`))));
+      this.hWait.set(id, (r) => (r.heights ? ok({ heights: r.heights, bytes: r.bytes, err: r.err }) : bad(new Error(r.error ?? `h ${L}/${i}_${j} missing`))));
       w.postMessage({ id, L, i, j });
     });
   }
@@ -731,12 +705,23 @@ export class World {
     return (((H[o] * (1 - fx) + H[o + 1] * fx) * (1 - fy) + (H[o + HN] * (1 - fx) + H[o + HN + 1] * fx) * fy) - this.meta.height_offset) * this.meta.height_scale;
   }
   heightAt(x: number, y: number): number {
-    for (let L = 11; L >= 0; L--) {
-      const [i, j] = this.tileOf(L, x, y), p = this.h.pages.get(key(L, i, j));
-      if (p?.heights) return this.sample({ L, i, j, p }, x, y);
+    // asked some thousands of times a frame (cars, lamps, wires): the page over each finest tile is looked up once and kept
+    // until a height page comes or goes
+    if (this.h.changes !== this.overAt) { this.over.clear(); this.overAt = this.h.changes; }
+    const h = this.meta.root / 2, S = this.meta.root / 2048, i = Math.floor((x + h) / S), j = Math.floor((y + h) / S), id = i * 65536 + j;
+    let t = this.over.get(id);
+    if (t === undefined) {
+      t = null;
+      for (let L = 11; L >= 0; L--) {
+        const a = i >> (11 - L), b = j >> (11 - L), p = this.h.pages.get(key(L, a, b));
+        if (p?.heights) { t = { L, i: a, j: b, p }; break; }
+      }
+      this.over.set(id, t);
     }
-    return 0;
+    return t ? this.sample(t, x, y) : 0;
   }
+  private over = new Map<number, { L: number; i: number; j: number; p: Page } | null>();
+  private overAt = -1;
 
   /** What the grass reads (src/grass.ts): the page arrays, and for the n x n finest photo tiles around a point the
    *  resident pages that cover them. Per tile 8 floats: colour page layer (-1 none), texel x of the tile's SW corner,
@@ -988,7 +973,7 @@ export class World {
           const S = this.tileSize(t.L), bx = Math.min(7, Math.max(0, Math.floor((cx + H - t.i * S) / S * 8))), by = Math.min(7, Math.max(0, Math.floor((-H + (t.j + 1) * S - cy) / S * 8)));
           return t.p.err ? t.p.err[(by * 8 + bx) * 4 + q - 1] : Infinity;
         };
-        const maxQ = quadArea ? 3 : 4, tol = this.stepErrPx * pf;
+        const maxQ = quadArea ? 3 : 4, tol = this.stepErrPx * pf / ctx.scale;
         while (st < maxQ && errOf(hA, st + 1) < tol && (st === 0 || errOf(hB, st) < tol)) st++;
       }
       steps[n] = st;
@@ -1002,10 +987,7 @@ export class World {
     if (this.watch) { this.watch.level = this.watch.now; this.watch.now = new Map(); }
     this.lateNow = coarse / Math.max(1, n) > 0.03;
     if (n && coarse / n > 0.1) this.coarseFrames++;       // 3.2: a frame where >10 % of patches wait on imagery
-    if (tpx.length) {
-      const q = (k: 0 | 1, f: number) => { const v = tpx.map((t) => t[k]).sort((a, b) => a - b); return +v[Math.min(v.length - 1, Math.floor(f * v.length))].toFixed(2); };
-      this.texelsPerPx = { want_p50: q(0, 0.5), want_max: q(0, 1), got_p50: q(1, 0.5), got_p95: q(1, 0.95), got_max: q(1, 1) };
-    }
+    this.tpx = tpx;
     // group the instances by mesh and step: one draw each
     this.batches = [];
     this.tris = 0;
@@ -1081,7 +1063,13 @@ export class World {
     }
   }
 
-  texelsPerPx: Record<string, number> = {};
+  private tpx: [number, number][] = [];
+  /** (worked out when asked for: five sorts a frame cost up to a millisecond, 21.4) */
+  get texelsPerPx(): Record<string, number> {
+    const n = this.tpx.length; if (!n) return {};
+    const [w, g] = [0, 1].map((k) => this.tpx.map((t) => t[k]).sort((a, b) => a - b)), q = (v: number[], f: number) => +v[Math.min(n - 1, Math.floor(f * n))].toFixed(2);
+    return { want_p50: q(w, 0.5), want_max: q(w, 1), got_p50: q(g, 0.5), got_p95: q(g, 0.95), got_max: q(g, 1) };
+  }
   private tris = 0;
   frames = 0;
   coarseFrames = 0;

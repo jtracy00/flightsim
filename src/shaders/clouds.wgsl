@@ -442,11 +442,12 @@ fn trace(id: vec2u, carried: bool) {
   let S = F.sunDir; let c = dot(dir, S);
   let z0 = F.camPos.z - gnd();
   if (carried) {
-    let was = textureLoad(histD, id, 0).g;
+    let hdim = vec2f(textureDimensions(histD));        // (another size for one frame, when the scene's changes)
+    let was = textureLoad(histD, vec2i((vec2f(id) + 0.5) / vec2f(dim) * hdim), 0).g;
     let c0 = Q.vp * vec4f(F.camPos + dir * min(was, far) - Q.cam, 1.0);
     let u0 = vec2f(c0.x, -c0.y) / max(c0.w, 1e-6) * 0.5 + 0.5 - jit / vec2f(dim);
     if (c0.w > 0.0 && all(u0 > vec2f(0.0)) && all(u0 < vec2f(1.0))) {
-      let hd = textureLoad(histD, vec2i(u0 * vec2f(dim)), 0);
+      let hd = textureLoad(histD, vec2i(u0 * vec2f(textureDimensions(histD))), 0);
       if (abs(log2(max(hd.r, 1.0) / max(far, 1.0))) < 0.35 || (hd.r > was && far > was)) {
         textureStore(outC, id, past(u0, far));
         textureStore(outD, id, vec4f(far, was, 0.0, 0.0));
@@ -642,7 +643,7 @@ fn trace(id: vec2u, carried: bool) {
   let pc = Q.vp * vec4f(F.camPos + dir * min(dd, far) - Q.cam, 1.0);
   let pu = vec2f(pc.x, -pc.y) / max(pc.w, 1e-6) * 0.5 + 0.5 - jit / vec2f(dim);
   if (Q.keep > 0.0 && pc.w > 0.0 && all(pu > vec2f(0.0)) && all(pu < vec2f(1.0))) {
-    let hd = textureLoad(histD, vec2i(pu * vec2f(dim)), 0).r;
+    let hd = textureLoad(histD, vec2i(pu * vec2f(textureDimensions(histD))), 0).r;
     if (abs(log2(max(hd, 1.0) / max(far, 1.0))) < 0.35 || (hd > dd && far > dd)) { o = mix(o, past(pu, far), max(Q.keep - 0.14, 0.0)); }
   }
   textureStore(outC, id, o);

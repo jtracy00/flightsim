@@ -4,6 +4,7 @@
 // the camera (render_common.wgsl lampLight) that every surface reads.
 // Where lamps stand: along the region's roads, as many as the satellite sees light there (night.png, tools/rb/night.py: country
 // roads stay dark); at runways by the FAA's own list of what each has; taxiway lights from night.json.
+import { giveWay } from "./slice";
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { shader } from "./gpu";
 import type { Drawable, FrameContext } from "./renderer";
@@ -184,7 +185,7 @@ export class NightLights implements Drawable {
   private get city() { return !!(this.world.meta.layers as unknown as { buildings?: { dense_urban?: boolean } }).buildings?.dense_urban; }
 
   /** the street lamps of one road tile, foot and head (loadSat first), and its roads */
-  roadLamps(d: { s?: number[][]; r?: number[][] }, f?: { paint?: number[][]; cars?: number[][] } | null) {
+  async roadLamps(d: { s?: number[][]; r?: number[][] }, f?: { paint?: number[][]; cars?: number[][] } | null) {
     // the lines found in the photo say how wide a road really is: a post stands clear of the outermost
     const paint = new Map<string, number[]>(), at = (x: number, y: number) => `${Math.floor(x / 14)}_${Math.floor(y / 14)}`;
     for (const q of f?.paint ?? []) for (let i = 3; i + 3 < q.length; i += 2) {
@@ -202,11 +203,13 @@ export class NightLights implements Drawable {
     const city = this.city, list: { cls: number; w: number; p: number[]; city: boolean }[] = [], poles: (Lamp & { px: number; py: number })[] = [];
     for (const q of d.s ?? []) list.push({ cls: 2, w: 2 * q[0], p: q.slice(2), city: true });
     const served = new Set<string>();       // 24 m cells a fitted street runs through: the map's own line of it is left out
-    for (const s of list) walk(s.p, 12, (x, y) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(x / 16) + a}_${Math.floor(y / 16) + b}`); });
+    const g = giveWay();
+    for (const s of list) { if (g.due()) await g.next(); walk(s.p, 12, (x, y) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(x / 16) + a}_${Math.floor(y / 16) + b}`); }); }
     for (const q of d.r ?? []) if (q[0] <= 6) for (const p of this.above(q.slice(2))) list.push({ cls: q[0], w: q[1], p, city: false });
     const pole = new Set<string>();         // no two lamps within a few metres where streets meet
-    list.forEach((s, n) => {
-      const dense = s.city || city;
+    for (let n = 0; n < list.length; n++) {
+      if (g.due()) await g.next();
+      const s = list[n], dense = s.city || city;
       const step = s.city ? 30 : s.cls <= 1 ? 48 : s.cls === 3 ? 45 : s.cls === 6 ? 70 : 52;
       const side0 = rand(n, s.p.length, Math.round(s.p[0]));
       let k = 0;
@@ -230,7 +233,7 @@ export class NightLights implements Drawable {
         // the head hangs ~1.8 m out over the road
         poles.push({ px, py, x: px - dy * side * 1.8, y: py + dx * side * 1.8, h, I: (major ? 330 : 170) * (dense ? 0.75 * wide * own : 1) * (0.8 + 0.4 * rand(k, n, 5)), f: this.lampColour(x, y, dense) });
       });
-    });
+    }
     return { list, poles };
   }
   /** the parts of a road that do not run through a tunnel under water (night.json, tools/rb/night.py) */
@@ -290,7 +293,7 @@ export class NightLights implements Drawable {
     const roads = async (key: string) => {
       const d = await get(`r/${key}.json`);
       if (!d) return;
-      const { list, poles } = this.roadLamps(d, await get(`f/${key}.json`));
+      const { list, poles } = await this.roadLamps(d, await get(`f/${key}.json`));
       for (const l of poles) put(l);
       list.forEach((s, n) => {
         const dense = s.city || city;

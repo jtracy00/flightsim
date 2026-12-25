@@ -286,9 +286,13 @@ export class BuildingTiles implements Drawable {
   }
 
   private ctx?: FrameContext;
+  private sinceUpdate = 9;
+  private lastAt = [0, 0, 0];
   prepare(_enc: GPUCommandEncoder, ctx: FrameContext) {
     this.ctx = ctx;
-    if (this.visible) this.update(ctx.cam.pos);
+    // which tiles are wanted: every third frame while flying, at once after a jump
+    const p = ctx.cam.pos, l = this.lastAt;
+    if (this.visible && (++this.sinceUpdate >= 3 || Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]) > 60)) { this.sinceUpdate = 0; this.lastAt = [p[0], p[1], p[2]]; this.update(p); }
   }
 
   /** false when a tile's box lies wholly outside one side of a (camera-relative) view-projection's clip volume:

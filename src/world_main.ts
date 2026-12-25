@@ -113,6 +113,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     sunDir: norm([Math.sin(sunAz) * Math.cos(sunEl), Math.cos(sunAz) * Math.cos(sunEl), Math.sin(sunEl)]),
     shadows: params.get("shadows") !== "0",
     renderScale: Number(params.get("scale") ?? 1),
+    // the share of the window's size the scene is drawn at: full, or as much as holds the frame rate (?detail=auto, or key O,
+    // which is remembered); ?detail=0.5-1 fixes it
+    detail: Number(params.get("detail")) || (params.get("detail") === "auto" || params.get("detail") == null && localStorage.getItem("detail") === "auto" ? "auto" : 1),
   };
   status.textContent = "loading world…";
   const world = new World(gpu.device, name);
@@ -326,6 +329,13 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     window.addEventListener("keydown", (e) => { if (e.code === "KeyZ" && !e.repeat) z[0] = z[0] ? 0 : 1; });
   }
 
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "KeyO" || e.repeat) return;
+    settings.detail = settings.detail === "auto" ? 1 : "auto";
+    localStorage.setItem("detail", String(settings.detail));
+    flight?.hud.toast(settings.detail === "auto" ? "scene: smooth (size follows the frame rate)" : "scene: full size");
+  });
+
   // frame-time log for hitch checks
   const frameMs: number[] = [];
   let benchPause = false;   // perf's busy-time loop renders on its own
@@ -480,7 +490,7 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     let calm0 = drawn, calmT = t0;
     while (performance.now() - t0 < maxMs) {
       await new Promise((r) => setTimeout(r, 100));
-      const busy = world.stats.inflight + world.stats.queued + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
+      const busy = world.stats.inflight + world.stats.queued + (world.lines.laying ? 1 : 0) + (scatter ? scatter.stats.pending + scatter.stats.missing : 0) +
         (bldgTiles ? bldgTiles.stats.pending + bldgTiles.stats.missing : 0) + (cars ? cars.stats.pending : 0) + (props ? props.stats.pending : 0);
       if (busy !== 0) { calm0 = drawn; calmT = performance.now(); }
       if (drawn - calm0 >= calmFrames && performance.now() - calmT >= calmMs) { await new Promise((r) => setTimeout(r, 300)); return true; }
@@ -954,6 +964,9 @@ export async function worldMain(gpu: GPU, name: string, params: URLSearchParams)
     window.addEventListener("keydown", (e) => { if (e.code === "Backquote" && !e.repeat) box.style.display = box.style.display === "none" ? "" : "none"; });
   }
   (window as any).sim = { season, setFov: (v: number) => { hfov = v; }, setWeather, WEATHER, cars, docks, landmarks, props, obstacles, snapshots, edgeCover, pitSheet, PIT_VIEWS, jetSheet, JET_VIEWS, still, sheet, perf, ablate, useShots, get SHOTS() { return SHOTS(); }, get shotSet() { return shots; }, gpuBytes, cam, settings, renderer, world, trees, scatter, bldgTiles, buildings, terrains, setPreset, flythrough, steady, frameMs, save, probe, flight };
+
+  // the repeatable flight (flighttest.ts, WORKPLAN 21.1): ?ft=all, or sim.ft from the console with &ft=0
+  if (flight && params.get("ft") != null) { const { flightTest } = await import("./flighttest"); const sim = (window as any).sim; if (params.get("ft") === "0") params.delete("ft"); sim.ft = flightTest(sim, name, params); }
 
   /** Ground height: the AOI terrain where it covers the point, else the streamed world. */
   function groundAt(x: number, y: number) {

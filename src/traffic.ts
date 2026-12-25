@@ -5,6 +5,7 @@
 // after dark by src/night.ts. Nothing here is flown against: it is scenery and the simulation never reads it.
 import type { World } from "./world";
 import type { NightLights } from "./night";
+import { giveWay } from "./slice";
 
 const L = 9, STEP = 4;
 interface Node { id: number; x: number; y: number; edges: Edge[]; axis: number; signal: number; held: Map<Piece, number>; links: Map<string, Piece> }
@@ -40,7 +41,22 @@ export class Traffic {
   private now = 0;
   private decks = new Map<string, number[][]>();
   /** 8 m cells with a driving lane in them, and how far a lane's middle may be */
-  private lane = new Map<string, number[]>();
+  private lane = new Map<number, number[]>();
+  /** the cells a lane's point is listed in (within 2.3 m of it), and the point in or out of them */
+  private cell(x: number, y: number) { return (Math.floor(x / 8) + 1048576) * 2097152 + Math.floor(y / 8) + 1048576; }
+  private mark(p: Piece, on: boolean) {
+    const c = [0, 0, 0, 0];
+    for (let i = 0; i < p.n; i++) {
+      const x = p.s[i * 4], y = p.s[i * 4 + 1];
+      for (let k = 0; k < 4; k++) {
+        const m = c[k] = this.cell(x + (k & 1 ? 2.3 : -2.3), y + (k & 2 ? 2.3 : -2.3));
+        if (c.indexOf(m) < k) continue;
+        const l = this.lane.get(m);
+        if (on) { if (l) l.push(x, y); else this.lane.set(m, [x, y]); continue; }
+        if (l) for (let q = 0; q < l.length; q += 2) if (l[q] === x && l[q + 1] === y) { if (l.length === 2) this.lane.delete(m); else l.splice(q, 2); break; }
+      }
+    }
+  }
   private S: number;
   private H: number;
 
@@ -85,7 +101,7 @@ export class Traffic {
   }
   /** the middle of a driving lane is within 1.5 m: what the photo shows here was driving */
   onLane(x: number, y: number): boolean {
-    const l = this.lane.get(`${Math.floor(x / 8)}_${Math.floor(y / 8)}`);
+    const l = this.lane.get(this.cell(x, y));
     if (l) for (let i = 0; i < l.length; i += 2) if ((l[i] - x) ** 2 + (l[i + 1] - y) ** 2 < 5) return true;
     return false;
   }
@@ -114,7 +130,12 @@ export class Traffic {
     if (!this.have.has(key)) return;
     const [d] = await Promise.all([this.world.files.json(`r/${key}.json`).catch(() => null) as Promise<{ s?: number[][]; r?: number[][] } | null>, this.night?.loadSat()]);
     if (!d) return;
-    const ids: string[] = [], [i, j] = key.split("_").map(Number), x0 = i * this.S - this.H, y0 = j * this.S - this.H;
+    const g = giveWay();
+    await g.next();
+    // (it may be dropped again between two slices: `ids` is then no longer this tile's)
+    const ids: string[] = [], gone = () => this.tiles.get(key) !== ids;
+    this.tiles.set(key, ids);
+    const [i, j] = key.split("_").map(Number), x0 = i * this.S - this.H, y0 = j * this.S - this.H;
     const add = (id: string, p: number[], cls: number, w: number, city: boolean, way: number, tol: number) => {
       let len = 0;
       for (let k = 0; k + 3 < p.length; k += 2) len += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
@@ -129,6 +150,7 @@ export class Traffic {
     };
     const served = new Set<string>();
     for (const q of d.s ?? []) {
+      if (g.due()) { await g.next(); if (gone()) return; }
       const p = q.slice(2), w = 2 * q[0];
       for (let k = 0; k + 3 < p.length; k += 2) { const n = Math.ceil(Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]) / 12) || 1;
         for (let m = 0; m <= n; m++) { const X = p[k] + (p[k + 2] - p[k]) * m / n, Y = p[k + 1] + (p[k + 3] - p[k + 1]) * m / n; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) served.add(`${Math.floor(X / 16) + a}_${Math.floor(Y / 16) + b}`); } }
@@ -144,6 +166,7 @@ export class Traffic {
     const at = (x: number, y: number) => `${Math.round(x)}_${Math.round(y)}`, use = new Map<string, number>();
     for (const r of rs) { const own = new Set<string>(); for (let k = 0; k < r.p.length; k += 2) own.add(at(r.p[k], r.p[k + 1])); for (const k of own) use.set(k, (use.get(k) ?? 0) + 1); }
     for (const r of rs) {
+      if (g.due()) { await g.next(); if (gone()) return; }
       const p = r.p;
       if (this.city && (d.s?.length ?? 0)) { let c = 0, n = 0; for (let k = 0; k < p.length; k += 2) { n++; if (served.has(`${Math.floor(p[k] / 16)}_${Math.floor(p[k + 1] / 16)}`)) c++; } if (c > n * 0.5) continue; }
       const way = r.cls <= 1 || r.cls === 3 ? this.half(r, rs) : 0;
@@ -156,9 +179,8 @@ export class Traffic {
         }
       }
     }
-    this.tiles.set(key, ids);
-    for (const id of ids) { const e = this.edges.get(id)!; if (!e.lanes.length) this.pave(e); }
-    for (const id of ids) this.fill(this.edges.get(id)!);
+    for (const id of ids) { if (g.due()) { await g.next(); if (gone()) return; } const e = this.edges.get(id)!; if (!e.lanes.length) this.pave(e); }
+    for (const id of ids) { if (g.due()) { await g.next(); if (gone()) return; } this.fill(this.edges.get(id)!); }
   }
 
   private clip(p: number[], x0: number, y0: number): number[][] {
@@ -255,7 +277,7 @@ export class Traffic {
           o.push(cut[i] + dy / l * off, cut[i + 1] - dx / l * off);
         }
         const q = this.piece(o, v); q.edge = e; q.dir = dir; q.lane = k; q.to = B; e.lanes.push(q); this.lanes.push(q);
-        for (let i = 0; i < q.n; i++) { const c = [q.s[i * 4], q.s[i * 4 + 1]]; const near = new Set<string>(); for (const a of [-2.3, 2.3]) for (const b of [-2.3, 2.3]) near.add(`${Math.floor((c[0] + a) / 8)}_${Math.floor((c[1] + b) / 8)}`); for (const m of near) { const l = this.lane.get(m); if (l) l.push(...c); else this.lane.set(m, [...c]); } }
+        this.mark(q, true);
       }
     }
   }
@@ -410,12 +432,10 @@ export class Traffic {
         for (const [k, l] of n.links) if (l.from!.edge === e || l.out!.edge === e) { l.dead = true; this.count -= l.q.length; l.q = []; n.links.delete(k); n.held.delete(l); }
         if (!n.edges.length) { const k = `${Math.floor(n.x / 16)}_${Math.floor(n.y / 16)}`; const l = this.nodes.get(k)?.filter((o) => o !== n); if (l?.length) this.nodes.set(k, l); else this.nodes.delete(k); }
       }
-      for (const p of e.lanes) { p.dead = true; this.count -= p.q.length; p.q = []; }
+      for (const p of e.lanes) { this.mark(p, false); p.dead = true; this.count -= p.q.length; p.q = []; }
     }
     this.tiles.delete(key); this.jobs.delete(key); this.kerb.delete(key);
     this.lanes = this.lanes.filter((p) => !p.dead); this.links = this.links.filter((p) => !p.dead);
-    this.lane.clear();
-    for (const q of this.lanes) for (let i = 0; i < q.n; i++) { const x = q.s[i * 4], y = q.s[i * 4 + 1], near = new Set<string>(); for (const a of [-2.3, 2.3]) for (const b of [-2.3, 2.3]) near.add(`${Math.floor((x + a) / 8)}_${Math.floor((y + b) / 8)}`); for (const m of near) { const l = this.lane.get(m); if (l) l.push(x, y); else this.lane.set(m, [x, y]); } }
   }
 
   /** drive on to this moment; time stands still in captures */
@@ -453,7 +473,7 @@ export class Traffic {
   each(cam: ArrayLike<number>, f: (x: number, y: number, z: number, h: number, slope: number, fade: number, a: Readonly<Agent>) => void) {
     const R = this.range, s = this;
     if (!s.on) return;
-    for (const l of [this.lanes, this.links]) for (const p of l) for (const a of p.q) {
+    for (const l of [this.lanes, this.links]) for (const p of l) if (p.q.length && Math.abs(p.s[0] - cam[0]) - p.len < R && Math.abs(p.s[1] - cam[1]) - p.len < R) for (const a of p.q) {
       // the middle of the car: half its length behind its nose
       const u = Math.min(0.99999, Math.max(0, (a.s - a.len / 2) / p.len)) * (p.n - 1), i = Math.floor(u), k = u - i, o = i * 4, q = p.s;
       let x = q[o] + (q[o + 4] - q[o]) * k, y = q[o + 1] + (q[o + 5] - q[o + 1]) * k; const h = q[o + 3] + (q[o + 7] - q[o + 3]) * k;

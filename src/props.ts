@@ -2,6 +2,7 @@
 // cones, distance signs and floodlight masts from night.json (tools/rb/ramps.py), runway lights and PAPI from the FAA's own list, street
 // and parking-lot lamps on the very spots their light comes from after dark (src/night.ts). Nothing stands in a road, on a
 // runway or in a building. Instanced, three versions by distance, only what is in view.
+import { giveWay } from "./slice";
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "./frame";
 import { buffer, shader } from "./gpu";
 import type { NightLights } from "./night";
@@ -117,8 +118,11 @@ export class Props implements Drawable {
     const free = (x: number, y: number, m: number) => !walls.some((w) => x > w.x0 - m && x < w.x1 + m && y > w.y0 - m && y < w.y1 + m && inside(w.o, x, y, m));
     const out: number[] = [];
     if (r) {
-      const { list, poles } = this.night!.roadLamps(r, f), cell = new Map<string, number[]>();      // road pieces by 40 m cell
+      const { list, poles } = await this.night!.roadLamps(r, f), cell = new Map<string, number[]>();      // road pieces by 40 m cell
+      const g = giveWay();
+      await g.next();
       for (const s of list) for (let i = 0; i + 3 < s.p.length; i += 2) {
+        if (g.due()) await g.next();
         const [ax, ay, bx, by] = s.p.slice(i, i + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 30));
         for (let q = 0; q < n; q++) {
           const x = ax + (bx - ax) * (q + 0.5) / n, y = ay + (by - ay) * (q + 0.5) / n, key = `${Math.floor(x / 40)}_${Math.floor(y / 40)}`;
@@ -132,7 +136,7 @@ export class Props implements Drawable {
         return false;
       };
       const cars = (f?.cars ?? []) as number[][];
-      for (const p of poles) if (!road(p.px, p.py) && free(p.px, p.py, 0.5) && !cars.some((c) => Math.abs(c[0] - p.px) < 2.5 && Math.abs(c[1] - p.py) < 2.5)) out.push(p.px, p.py, (Math.atan2(p.x - p.px, p.y - p.py) * 180) / Math.PI, id("street"), p.h / 9);
+      for (const p of poles) { if (g.due()) await g.next(); if (!road(p.px, p.py) && free(p.px, p.py, 0.5) && !cars.some((c) => Math.abs(c[0] - p.px) < 2.5 && Math.abs(c[1] - p.py) < 2.5)) out.push(p.px, p.py, (Math.atan2(p.x - p.px, p.y - p.py) * 180) / Math.PI, id("street"), p.h / 9); }
     }
     for (const p of this.night!.lotLamps(f)) if (free(p.x, p.y, 1.5) && !this.night!.byRunway(p.x, p.y)) out.push(p.x, p.y, ((Math.sin(p.x * 12.9 + p.y * 7.7) * 43758.5) % 1) * 180, id("lot"), 1);
     return out;

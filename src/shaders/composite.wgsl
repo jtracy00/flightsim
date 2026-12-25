@@ -327,7 +327,43 @@ fn toSRGB(c: vec3f) -> vec3f {
   return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
 }
 
-@fragment fn fs(i: VO) -> @location(0) vec4f {
+// the light as the camera takes it: colour lost in the dark, white balance, exposure
+fn grade(c0: vec3f, zdist: f32) -> vec3f {
+  var c = c0;
+  let r = RG + max(F.camPos.z, 0.0) / 1000.0;
+  let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
+  // eyes and film lose colour in the dark, blue last
+  c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - smoothstep(0.008, 0.055, max(c.r, max(c.g, c.b)) * F.exposure)));
+  // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
+  let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
+  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(mix(WB_LOW, WB_SKY, smoothstep(1500.0, 20000.0, zdist)))), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
+  // after sunset the light is the high blue sky's: film and cameras set for day record it blue
+  c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
+  return c * F.exposure * max(meterBuf[1], 0.01);
+}
+// ... and as film shows it
+fn film(x0: vec3f, frag: vec2f) -> vec4f {
+  var x = x0;
+  let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
+  // film's toe: at night the unlit parts of a picture fall to black (reference/night)
+  if (F.wx[5].w > 0.0) { let l = dot(x, vec3f(0.2126, 0.7152, 0.0722)); x *= mix(1.0, (l + 0.002) / (l + 0.020), F.wx[5].w); }
+  var t = aces(x);
+  // the curve bends each channel by itself, which turns a red sun's orange into yellow: near the horizon keep the light's own hue
+  let mx = max(max(x.r, x.g), max(x.b, 1e-6));
+  let hue = x / mx * aces(vec3f(mx)).x;
+  let white = smoothstep(2.0, 60.0, mx);
+  t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.40 * lowS);
+  // a print's contrast (Phase 20: the reference photos' darkest tenth stands at 15-50 of 255 and their lightest at 210-250,
+  // where the bare curve left 50-100 and 195-205). On the brightness, half of it on the colours, so greens don't turn neon.
+  let sg = toSRGB(t); let l0 = dot(sg, vec3f(0.2126, 0.7152, 0.0722)); let l1 = mix(l0, l0 * l0 * (3.0 - 2.0 * l0), CONTRAST * (1.0 - F.wx[5].w));
+  let ch = mix(sg, sg * sg * (3.0 - 2.0 * sg), CONTRAST * (1.0 - F.wx[5].w));
+  // dither against banding in the sky gradient
+  let n = fract(sin(dot(frag, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
+  t = saturate(mix(ch, sg * l1 / max(l0, 1e-4), 0.5)) + n / 255.0;
+  return vec4f(t, 1.0);
+}
+
+fn scene(i: VO) -> vec3f {
   let px = vec2i(i.pos.xy);
   let c4 = textureLoad(hdr, px, 0);
   var c = c4.rgb;
@@ -377,29 +413,60 @@ fn toSRGB(c: vec3f) -> vec3f {
   let em = textureLoad(emisTex, px, 0);
   c = c * (1.0 - saturate(em.a)) + em.rgb;
   c = max(c, vec3f(0.0));
-  // eyes and film lose colour in the dark, blue last
-  c = mix(c, dot(c, vec3f(0.18, 0.60, 0.22)) * vec3f(0.74, 0.92, 1.30), 0.55 * F.wx[5].w * (1.0 - smoothstep(0.008, 0.055, max(c.r, max(c.g, c.b)) * F.exposure)));
-  // a camera's white balance goes part of the way to a low sun's colour, as the photos show (reference/sky)
-  let lowS = smoothstep(0.34, 0.10, F.wx[7].z);
-  let warm = textureSampleLevel(transLUT, smp, transUV(r, max(F.wx[7].z, 0.06)), 0.0).rgb;
-  c *= mix(vec3f(1.0), pow(vec3f(dot(warm, vec3f(0.2126, 0.7152, 0.0722))) / warm, vec3f(mix(WB_LOW, WB_SKY, smoothstep(1500.0, 20000.0, zdist)))), lowS * smoothstep(-0.03, 0.05, F.wx[7].z));
-  // after sunset the light is the high blue sky's: film and cameras set for day record it blue
-  c *= mix(vec3f(1.0), vec3f(0.80, 1.0, 1.30), smoothstep(0.03, -0.03, F.wx[7].z) * (1.0 - F.wx[5].w));
-  var x = c * F.exposure * max(meterBuf[1], 0.01);
-  // film's toe: at night the unlit parts of a picture fall to black (reference/night)
-  if (F.wx[5].w > 0.0) { let l = dot(x, vec3f(0.2126, 0.7152, 0.0722)); x *= mix(1.0, (l + 0.002) / (l + 0.020), F.wx[5].w); }
-  var t = aces(x);
-  // the curve bends each channel by itself, which turns a red sun's orange into yellow: near the horizon keep the light's own hue
-  let mx = max(max(x.r, x.g), max(x.b, 1e-6));
-  let hue = x / mx * aces(vec3f(mx)).x;
-  let white = smoothstep(2.0, 60.0, mx);
-  t = mix(t, mix(hue, vec3f(aces(vec3f(mx)).x), white * 0.5), 0.40 * lowS);
-  // a print's contrast (Phase 20: the reference photos' darkest tenth stands at 15-50 of 255 and their lightest at 210-250,
-  // where the bare curve left 50-100 and 195-205). On the brightness, half of it on the colours, so greens don't turn neon.
-  let sg = toSRGB(t); let l0 = dot(sg, vec3f(0.2126, 0.7152, 0.0722)); let l1 = mix(l0, l0 * l0 * (3.0 - 2.0 * l0), CONTRAST * (1.0 - F.wx[5].w));
-  let ch = mix(sg, sg * sg * (3.0 - 2.0 * sg), CONTRAST * (1.0 - F.wx[5].w));
-  // dither against banding in the sky gradient
-  let n = fract(sin(dot(i.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
-  t = saturate(mix(ch, sg * l1 / max(l0, 1e-4), 0.5)) + n / 255.0;
-  return vec4f(t, 1.0);
+  return grade(c, zdist);
+}
+@fragment fn fs(i: VO) -> @location(0) vec4f { return film(scene(i), i.pos.xy); }
+
+// ---- below full size (WORKPLAN 21): the world is drawn small and brought up (upscale.wgsl) before the film curve; the jet and
+// the cockpit are a layer of their own at the window's full size, laid over it here
+fn pack(x: vec3f) -> vec3f { let m = max(x, vec3f(0.0)); return sqrt(m / (1.0 + max(m.r, max(m.g, m.b)))); }
+fn unpack(e: vec3f) -> vec3f { let m = e * e; return m / max(1.0 - max(m.r, max(m.g, m.b)), 2e-4); }
+@fragment fn fsSmall(i: VO) -> @location(0) vec4f { return vec4f(pack(scene(i)), 1.0); }
+
+@group(0) @binding(13) var big: texture_2d<f32>;            // the world, brought up, packed
+@group(0) @binding(14) var layerC: texture_2d<f32>;         // jet and cockpit: light (premultiplied), cover
+@group(0) @binding(15) var layerZ: texture_depth_multisampled_2d;
+@group(0) @binding(16) var<uniform> U: vec4f;               // sharpness, the eye is in the cockpit, -, -
+@fragment fn fsFinal(i: VO) -> @location(0) vec4f {
+  // robust contrast-adaptive sharpening, after AMD's FSR 1 (MIT)
+  let p = vec2i(i.pos.xy); let hi = vec2i(textureDimensions(big)) - 1;
+  let l = textureLoad(layerC, p, 0); var a = saturate(l.a);
+  var x = vec3f(0.0);
+  if (a < 0.999) {
+    let e = textureLoad(big, p, 0).rgb;
+    let b = textureLoad(big, max(p - vec2i(0, 1), vec2i(0)), 0).rgb; let d = textureLoad(big, max(p - vec2i(1, 0), vec2i(0)), 0).rgb;
+    let f = textureLoad(big, min(p + vec2i(1, 0), hi), 0).rgb; let h = textureLoad(big, min(p + vec2i(0, 1), hi), 0).rgb;
+    let mn = min(min(b, d), min(f, h)); let mx = max(max(b, d), max(f, h));
+    let lo = min(mn, e) / max(4.0 * mx, vec3f(1e-4)); let up = (1.0 - max(mx, e)) / min(4.0 * mn - 4.0, vec3f(-1e-4));
+    let q = max(-lo, up); let w = max(-0.1875, min(max(q.r, max(q.g, q.b)), 0.0)) * U.x;
+    x = unpack((w * (b + d + f + h) + e) / (4.0 * w + 1.0));
+  }
+  if (a > 0.0 || l.r + l.g + l.b > 0.0) {
+    var c = l.rgb; let k = vec2i(i.uv * F.viewport);
+    if (U.y < 0.5) {
+      // seen from outside, the world can stand before the jet; flames, vapour and rain are in the small picture's light
+      let z = max(textureLoad(layerZ, p, 0), textureLoad(layerZ, p, 3));
+      if (textureLoad(depthTex, k, 0) > z * 1.03) { a = 0.0; c = vec3f(0.0); }
+      let em = textureLoad(emisTex, k, 0); c = c * (1.0 - saturate(em.a)) + em.rgb * a;
+      if (a >= 0.999) { x = vec3f(0.0); }
+    }
+    x = x * (1.0 - a) + grade(max(c, vec3f(0.0)), 20.0);
+  }
+  return film(x, i.pos.xy);
+}
+// the small picture starts with what the layer wholly covers, two pixels in from its edge: nothing is shaded behind it
+struct MO { @location(0) c: vec4f, @builtin(frag_depth) z: f32 };
+@fragment fn fsMask(i: VO) -> MO {
+  let dim = vec2f(textureDimensions(layerC)); let s = 2.2 / F.viewport; let hi = vec2i(dim) - 1;
+  let p = vec2i(i.uv * dim); let c = textureLoad(layerC, p, 0);
+  if (c.a < 0.995) { discard; }
+  var z = textureLoad(layerZ, p, 0);
+  for (var k = 0; k < 8; k++) {
+    let o = array<vec2f, 8>(vec2f(-1.0, -1.0), vec2f(0.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0), vec2f(0.0, 1.0), vec2f(1.0, 1.0))[k];
+    let q = clamp(vec2i((i.uv + o * s) * dim), vec2i(0), hi);
+    if (textureLoad(layerC, q, 0).a < 0.995) { discard; }
+    z = min(z, textureLoad(layerZ, q, 0));
+  }
+  if (z <= 0.0) { discard; }
+  return MO(vec4f(c.rgb, 1.0), z);
 }

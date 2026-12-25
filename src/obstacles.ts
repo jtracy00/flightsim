@@ -358,6 +358,11 @@ function buildLong(B: Builder, br: Bridge, zAt: (x: number, y: number) => number
   }
 }
 
+/** where one thing stands in the four buffers (vertices, indices, lights, wires): first, room, used; the ground it was built on, x y z */
+interface Spot { from: number[]; cap: number[]; n: number[]; at: number[] }
+const SIZES = [9, 1, 4, 8];
+const arr = (B: Builder, q: number) => [B.v, B.i, B.lights, B.wires][q];
+
 export class Obstacles implements Drawable {
   visible = true;
   list: Obstacle[] = [];
@@ -374,9 +379,6 @@ export class Obstacles implements Drawable {
   private lb?: GPUBuffer;
   private n = 0;
   private nl = 0;
-  private zs: number[] = [];
-  private zl: number[] = [];
-  private frame = 0;
 
   constructor(private device: GPUDevice, private world: World) {}
 
@@ -425,30 +427,68 @@ export class Obstacles implements Drawable {
     this.rebuild();
   }
 
-  /** (re)build the merged mesh on the current ground; called again when finer height tiles move a base */
+  /** One merged mesh of everything, each thing in a place of its own in it. When finer height tiles move the ground under one,
+   *  only that one is built again, in its place or, grown, in the room left at the end (all of it at once took 100-300 ms) */
+  private things: ((B: Builder, zAt: (x: number, y: number) => number) => void)[] = [];
+  private spots: Spot[] = [];
+  private free = [0, 0, 0, 0];
+  private room = [0, 0, 0, 0];
+  private turn = 0;
+  private make(k: number): { B: Builder; at: number[] } {
+    const B = new Builder(), at: number[] = [];
+    this.things[k](B, (x, y) => { const z = this.world.heightAt(x, y); at.push(x, y, z); return z; });
+    return { B, at };
+  }
   private rebuild() {
-    const B = new Builder();
-    this.zs = this.list.map((o) => this.world.heightAt(o.x, o.y));
-    this.list.forEach((o, k) => build(B, o, this.zs[k]));
-    for (const l of this.lines) buildLine(B, l, (x, y) => this.world.heightAt(x, y));
-    for (const b of this.bridges) buildBridge(B, b, (x, y) => this.world.heightAt(x, y));
-    this.zl = this.lines.map((l) => this.world.heightAt(l.pylons[0][0], l.pylons[0][1]));
+    this.things = [
+      ...this.list.map((o) => (B: Builder, zAt: (x: number, y: number) => number) => build(B, o, zAt(o.x, o.y))),
+      ...this.lines.map((l) => (B: Builder, zAt: (x: number, y: number) => number) => buildLine(B, l, zAt)),
+      ...this.bridges.map((b) => (B: Builder, zAt: (x: number, y: number) => number) => buildBridge(B, b, zAt))];
+    const all = this.things.map((_, k) => this.make(k)), sum = [0, 0, 0, 0];
+    this.spots = all.map(({ B, at }) => { const n = SIZES.map((s, q) => arr(B, q).length / s), s: Spot = { from: [...sum], cap: n, n, at }; n.forEach((v, q) => { sum[q] += v; }); return s; });
+    this.room = sum.map((n) => n && Math.ceil(n * 1.15 + 2000)); this.free = sum;
     this.vb?.destroy(); this.ib?.destroy(); this.lb?.destroy(); this.wb?.destroy();
-    this.nw = B.wires.length / 8;
-    this.wb = this.nw ? buffer(this.device, new Float32Array(B.wires), GPUBufferUsage.VERTEX) : undefined;
-    const d = this.device;
-    this.n = B.i.length;
-    this.nl = B.lights.length / 4;
-    if (!this.n) return;
-    this.vb = buffer(d, new Float32Array(B.v), GPUBufferUsage.VERTEX);
-    this.ib = buffer(d, new Uint32Array(B.i), GPUBufferUsage.INDEX);
-    this.lb = buffer(d, new Float32Array(B.lights.length ? B.lights : [0, 0, 0, 0]), GPUBufferUsage.VERTEX);
+    const mk = (q: number, usage: number) => this.room[q] ? this.device.createBuffer({ size: this.room[q] * SIZES[q] * 4, usage: usage | GPUBufferUsage.COPY_DST, label: "obstacles" }) : undefined;
+    this.vb = mk(0, GPUBufferUsage.VERTEX); this.ib = mk(1, GPUBufferUsage.INDEX); this.lb = mk(2, GPUBufferUsage.VERTEX); this.wb = mk(3, GPUBufferUsage.VERTEX);
+    const data = SIZES.map((s, q) => q === 1 ? new Uint32Array(sum[q] * s) : new Float32Array(sum[q] * s));
+    all.forEach(({ B }, k) => { for (let q = 0; q < 4; q++) { const a = arr(B, q), o = this.spots[k].from[q] * SIZES[q], add = q === 1 ? this.spots[k].from[0] : 0, d = data[q]; for (let i = 0; i < a.length; i++) d[o + i] = a[i] + add; } });
+    [this.vb, this.ib, this.lb, this.wb].forEach((b, q) => { if (b && data[q].length) this.device.queue.writeBuffer(b, 0, data[q]); });
+    this.n = sum[1]; this.nl = sum[2]; this.nw = sum[3];
+  }
+  /** one thing on its ground as it is now */
+  private renew(k: number): boolean {
+    const { B, at } = this.make(k), s = this.spots[k], bufs = [this.vb, this.ib, this.lb, this.wb];
+    const n = SIZES.map((z, q) => arr(B, q).length / z), grown = n.map((v, q) => v > s.cap[q]);
+    if (n.some((v, q) => grown[q] && this.free[q] + v > this.room[q])) return false;
+    s.at = at;
+    for (let q = 0; q < 4; q++) {
+      const z = SIZES[q], old = s.from[q], oldN = s.n[q];
+      if (grown[q]) { s.from[q] = this.free[q]; s.cap[q] = n[q]; this.free[q] += n[q]; }
+      const a = arr(B, q), add = q === 1 ? s.from[0] : 0, len = grown[q] ? n[q] : Math.max(n[q], oldN);
+      // what is left over of the old one draws nothing: indices all alike, lights and wires far underground
+      const none = (d: Uint32Array | Float32Array, from: number) => { for (let i = from; i < d.length; i++) d[i] = q === 1 ? 0 : q === 2 ? -1e6 : q === 3 ? (i % 8 === 3 || i % 8 === 7 ? 0 : -1e6) : 0; };
+      const d = q === 1 ? new Uint32Array(len * z) : new Float32Array(len * z);
+      for (let i = 0; i < a.length; i++) d[i] = a[i] + add;
+      none(d, a.length);
+      if (d.length) this.device.queue.writeBuffer(bufs[q]!, s.from[q] * z * 4, d);
+      if (grown[q] && oldN && q) { const e = q === 1 ? new Uint32Array(oldN * z) : new Float32Array(oldN * z); none(e, 0); this.device.queue.writeBuffer(bufs[q]!, old * z * 4, e); }
+      s.n[q] = n[q];
+    }
+    this.n = this.free[1]; this.nl = this.free[2]; this.nw = this.free[3];
+    return true;
   }
 
-  prepare(_e: GPUCommandEncoder, _c: FrameContext) {
-    if ((!this.list.length && !this.lines.length && !this.bridges.length) || ++this.frame % 30 !== 0) return;
-    if (this.list.some((o, k) => Math.abs(this.world.heightAt(o.x, o.y) - this.zs[k]) > 0.05) ||
-        this.lines.some((l, k) => Math.abs(this.world.heightAt(l.pylons[0][0], l.pylons[0][1]) - this.zl[k]) > 0.05)) this.rebuild();
+  prepare(_e: GPUCommandEncoder, ctx: FrameContext) {
+    const N = this.spots.length;
+    if (!N) return;
+    // all looked at once in 30 frames, and no more than a couple of milliseconds of building in one
+    const t0 = performance.now(), cam = ctx.cam.pos;
+    for (let c = Math.ceil(N / 30); c > 0 && performance.now() - t0 < 2; c--) {
+      const k = this.turn++ % N, a = this.spots[k].at;
+      if (!a.length) continue;
+      const tol = Math.max(0.05, 4e-4 * (Math.hypot(a[0] - cam[0], a[1] - cam[1]) - 3000));      // (a third of a pixel, for the nearest end of a long line)
+      for (let i = 0; i < a.length; i += 3) if (Math.abs(this.world.heightAt(a[i], a[i + 1]) - a[i + 2]) > tol) { if (!this.renew(k)) { this.rebuild(); return; } break; }
+    }
   }
 
   draw(pass: GPURenderPassEncoder, g: GPUBindGroup, mode: "main" | "shadow") {

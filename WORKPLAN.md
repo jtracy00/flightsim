@@ -41,11 +41,14 @@ against photos like the trees.
 17. Night: ground lights (built)
 18. Seasons (built 2026-12-23)
 19. Realism pass: rain, vehicles, airfield models, trees, clouds (built 2026-12-24)
+20. Closer to real photographs (built 2026-12-25)
+21. Smooth in real play (built 2026-12-25)
 
 ---
 
 ## Open threads (read this first in a new session)
 
+- **Phase 21 (smooth in real play)** (2026-12-25): 1.05-1.4 times the frame rate at full size, 1.25-1.9 times in the smooth setting (key O). Open: whether smooth becomes the default; low flight over forest and 300 m over Manhattan still miss 60 fps; street views only partly won back (21.6).
 - **Phase 20 (closer to real photographs) is built** (2026-12-25): light and tone, city streets and facades, photo shadows and cars, trees, moving traffic, harbor ships.
   What is left is ranked in 20.8.
 - **Phase 19 (realism pass) is built** (2026-12-24): rain that mirrors the scene, Blender vehicles, boats and parked aircraft, street and ramp lamps,
@@ -2946,3 +2949,85 @@ The last gallery round found two faults the fixed views had missed, both fixed:
 
 Unchecked: tunnel mouths on screen (the rule keeps cars out; only the offline test covers it); right-hand driving was looked at in one nyc street only.
 Superseded files: none found.
+
+## Phase 21: Smooth in real play (2026-12-25)
+Goal: 60 fps median and p95 under 20 ms on fixed flights at the real window size, hot too, with nothing lost that a player would notice.
+
+### 21.1 The flight test (src/flighttest.ts)
+`?fly=air&ft=all` flies four fixed 15 s paths and saves `ft_<tag>_<region>.json`: `low` (over forest or town, 120-130 m), `cross` (300 m; Manhattan at nyc), `approach` (a 3 degree glide slope, from
+the cockpit), `turn` (78 degrees of bank, 1000 m radius). `&ftsoak=600` flies them for ten minutes first; `&ft=0` gives the console API `sim.ft`. Paths exist for pax, nyc and boulder.
+`tools/serve.mjs` serves a production build. A frame runs from one flight update to the next, so a stall is logged against the work that caused it. (The first runs logged it one frame late and
+made tile arrivals look guilty; the tables below hold, but not their lists of long frames.)
+
+### 21.2 Before: commit 25e7eda, Chrome 159, 1440x709 (full window), default settings, M1 8 GB
+Cool machine, fps / p50 / p95 / p99, ms, and GPU time from first pass to last, p50:
+
+| | low | cross | approach | turn |
+|---|---|---|---|---|
+| pax | 26.5 / 36.8 / 64.8 / 113, GPU 31.9 | 35.4 / 27.5 / 39.4 / 81, GPU 23.4 | 45.2 / 21.5 / 37.7 / 48, GPU 18.9 | 30.8 / 31.8 / 39.0 / 51, GPU 26.7 |
+| nyc | 32.7 / 29.8 / 56.6 / 96, GPU 27.9 | 31.0 / 32.0 / 56.2 / 81, GPU 28.4 | 45.4 / 21.7 / 38.0 / 48, GPU 18.9 | 34.5 / 28.1 / 44.6 / 75, GPU 24.5 |
+| boulder | 24.0 / 40.0 / 69.2 / 133, GPU 35.1 | 31.6 / 29.9 / 50.6 / 144, GPU 24.3 | 40.6 / 23.0 / 40.4 / 53, GPU 20.3 | 27.1 / 33.6 / 57.9 / 168, GPU 27.9 |
+| pax after 10 minutes | 24.1 / 40.9 / 50.6 / 68, GPU 36.3 | 31.9 / 30.7 / 38.5 / 56, GPU 25.8 | 42.3 / 23.3 / 42.8 / 46, GPU 21.3 | 29.3 / 34.0 / 40.7 / 49, GPU 28.1 |
+
+nyc `cross` and `turn` had not finished loading when they started. GPU memory 1.6-1.7 GB of textures and 0.3-0.4 GB of buffers; 1.7-4.2 GB of swap in use.
+
+### 21.3 What causes the lag, ranked (written before any fix was timed)
+1. **The GPU has 19-35 ms of work a frame and about 12 ms to do it in.** The page draws at the window's full CSS size; there is no upscaling and no automatic resolution (`renderer.render`
+   multiplies the CSS size by the fixed `?scale=`; Chrome stretches the result to the screen's 2880 px). Savings with parts switched off, on held views (pax low / boulder low / nyc cross):
+   - 0.707 scale (half the pixels): 6.8 / 8.1 / 8.7 ms. The biggest single lever.
+   - the jet seen from outside: 7.9 / 8.5 / 8.4 ms, of which about 3.4 in its additive pass, where nothing should show in level flight.
+   - ground: 1.0 / 6.0 / 5.3. Trees: 1.3 / 6.2 / 0.7, and 1.2-1.4 for their shadows. All shadow maps: 2.4 / 3.7 / 2.5. Clouds: 2.6 / 3.1 / 3.5. City buildings: 2.3 and 1.1 for shadows.
+   - everything off still leaves 5 ms.
+2. **The main thread stalls for 100-250 ms at a time**, which is the hitching (p99, and up to 1 s of each 15). Found by CPU profile, most of it new in Phase 20: `traffic.drop` rebuilt its
+   whole lane index (115 ms), `traffic.read` built a tile of roads at once (50-100), `obstacles.rebuild` rebuilt every pylon, wire and bridge of the region when the ground under any one of them moved (100-300), the
+   cockpit map asked for 66,000 ground heights at once (115), road lines (20), street lamps (20-30). `world.heightAt`, which they all use, looked up string keys through twelve levels.
+3. **Memory**: 2 GB on the GPU and 100-380 MB of heap on an 8 GB machine that is already swapping. Garbage collection 250-410 ms in 15 s, up to 95 ms at once.
+4. **Heat**: ten minutes of flying adds 2-4 ms of GPU time and takes 2-4 fps.
+5. **Chrome itself, little**: compositing and waiting add 4-5 ms a frame. Hardware acceleration is on for everything. The user's own Chrome, a clean one, the app's browser pane at the same size (54 against 47 fps, a cooler
+   machine), the dev server and a production build all come out alike. A second, hidden tab of the sim adds about 2 ms. Energy Saver could not be read.
+
+Tile uploads, first blamed, cost about 2 ms a tile on the GPU.
+
+### 21.4 What was changed
+**Stalls** (`src/slice.ts`: long jobs give way after 2.5 ms, one job a frame): the lane index is kept up instead of rebuilt; roads, lamps, painted lines and the cockpit map are made in slices; each pylon, wire
+and bridge is laid again alone; `heightAt` remembers the page over a point; height errors are worked out in the worker. Every frame: cockpit controls get a new matrix only when moved, building tiles are chosen
+every third frame, a debug statistic is no longer worked out unless asked for (3 ms of CPU a frame together on pax `cross`).
+**GPU, same picture**: the additive pass is skipped when no flame or vapour shows (3.4 ms); the jet and cockpit are drawn from coarser copies where their detail is finer than a pixel or a shadow texel
+(`src/aircraft/lod.ts`, made at load, the model itself untouched); shadow maps the jet's shadow is not in are drawn half as often; tree cards skip the depth-first pass when the scene is drawn small.
+**Smooth setting** (`?detail=auto`, key O, remembered; default is full size): the scene is drawn at 0.58-1 of the window, as large as 12.5 ms of GPU time allows (`Pace`), and brought up with an edge-following filter
+and light sharpening (`upscale.wgsl`). The jet, cockpit, HUD and text stay at full size in their own layer. Captures are always full size.
+
+### 21.5 After: fps / p95 ms, 15 s flights at 1440x709, old = 25e7eda
+Cool = after a four-minute rest; hot = the same flights again after 20 minutes of flying.
+
+| path | old, cool | full, cool | smooth, cool | old, hot | full, hot | smooth, hot |
+|---|---|---|---|---|---|---|
+| pax low | 28 / 59 | 34 / 45 | 49 / 28 | 24 / 56 | 32 / 45 | 45 / 32 |
+| pax cross | 36 / 37 | 40 / 34 | 57 / 23 | 32 / 45 | 37 / 35 | 53 / 25 |
+| pax approach | 48 / 36 | 54 / 30 | 60 / 18 | 42 / 42 | 50 / 36 | 60 / 19 |
+| pax turn | 32 / 38 | 40 / 31 | 55 / 23 | 30 / 40 | 37 / 33 | 50 / 25 |
+| nyc low | 32 / 57 | 44 / 41 | 58 / 23 | 30 / 64 | 39 / 46 | 54 / 33 |
+| nyc cross | 31 / 54 | 39 / 42 | 52 / 29 | 28 / 62 | 30 / 57 | 50 / 35 |
+| nyc approach | 45 / 38 | 51 / 31 | 60 / 19 | 42 / 41 | 45 / 38 | 60 / 19 |
+| nyc turn | 31 / 52 | 44 / 32 | 57 / 24 | 31 / 49 | 40 / 33 | 55 / 23 |
+| boulder low | 20 / 84 | 26 / 58 | 36 / 44 | 21 / 78 | 25 / 54 | 36 / 42 |
+| boulder cross | 29 / 47 | 32 / 42 | 44 / 34 | 28 / 55 | 30 / 58 | 47 / 30 |
+| boulder approach | 40 / 44 | 45 / 40 | 51 / 34 | 33 / 54 | 28 / 102 | 60 / 18 |
+| boulder turn | 25 / 73 | 32 / 40 | 44 / 36 | 26 / 69 | 22 / 121 | 46 / 29 |
+
+Boulder full size, hot `approach` and `turn`, had stalls of 200-430 ms that did not come back in two repeats (44 / 41, 45 / 40 and 32 / 41, 30 / 46). The cause was not found.
+On most smooth flights the scene sat at the smallest size, 0.58. p95 under 20 ms is met only by the three approaches, in smooth, hot too (one cool Boulder approach had stalls: 51 / 35).
+Pictures looked at: rain, snow, dusk, night, afterburner, cockpit, on the ground, New York, Boulder. Full size matches the old build. Smooth: forest and grass are a little softer; flicker between close frames is the same.
+
+### 21.6 The three views that got slower in Phase 20 (full size, 1280x800, busy ms, two passes)
+| view | old | new | lost in Phase 20 |
+|---|---|---|---|
+| nyc row_15m | 11.5, 11.5 | 10.4, 10.3 | 2.5 |
+| nyc canyon_30m | 14.7, 14.7 | 13.7, 13.3 | 3.4 |
+| pax edge_eye | 12.1, 12.1 | 11.3, 11.3 | 1.3 |
+
+About half, a third and two thirds won back. The rest is the new streets and house fronts themselves.
+
+### 21.7 Tried and dropped, and what still costs most
+Dropped: leaving out tree cards under 2-3 pixels (no gain; under 5 pixels 1.6-2.2 ms, not taken further); no depth-first pass for tree cards at full size (nothing gained); hiding buildings (the ground behind them costs more).
+Left, at 0.58 scale: ground, trees and their shadows about 8.5 ms of 17 (pax low); the jet and cockpit 2.5; clouds 1.7; about 5-6 ms with nothing drawn at all (sky tables, upscaling, clears).

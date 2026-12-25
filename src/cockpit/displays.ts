@@ -4,6 +4,7 @@
 //   HUD canvas (HUD_PX square): symbology in angular coordinates (azimuth / elevation from the design eye),
 //     sampled by the combiner shader through the eye ray, so it is collimated (conformal at infinity).
 // Page contents are a public-level approximation of the Hornet formats (no restricted data).
+import { giveWay } from "../slice";
 import type { F18 } from "../sim/f18.ts";
 import { D2R } from "../sim/f18_data.ts";
 import { DISP, DISP_H, DISP_W, HUD_EL0, HUD_PX, HUD_SPAN } from "./displays_layout.ts";
@@ -32,16 +33,23 @@ export class Displays {
   /** shaded-relief map built from the terrain heights (water below ~0.8 m), rebuilt while tiles stream in */
   private buildMap(st: PitState) {
     if (!this.heightAt) return;
-    if (this.map && st.time - this.mapT < (st.time < 90 ? 15 : 600)) return;
-    this.mapT = st.time;
+    if (this.mapBusy || (this.map && st.time - this.mapT < (st.time < 90 ? 15 : 600))) return;
+    this.mapT = st.time; this.mapBusy = true;
+    void this.drawMap().finally(() => { this.mapBusy = false; });
+  }
+  private mapBusy = false;
+  /** 66,000 ground heights: a few rows a frame, the old map up until the new one is whole */
+  private async drawMap() {
+    const way = giveWay();
     const N = 256, H = Displays.MAP_HALF, step = 2 * H / N;
-    const c = this.map ?? document.createElement("canvas");
+    const c = document.createElement("canvas");
     c.width = c.height = N;
     const g = c.getContext("2d")!;
     const img = g.createImageData(N, N);
     const hs = new Float32Array((N + 1) * (N + 1));
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) hs[j * (N + 1) + i] = this.heightAt(-H + i * step, H - j * step);
+    for (let j = 0; j <= N; j++) { if (way.due()) await way.next(); for (let i = 0; i <= N; i++) hs[j * (N + 1) + i] = this.heightAt!(-H + i * step, H - j * step); }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      if (!i && way.due()) await way.next();
       const h = hs[j * (N + 1) + i];
       const dx = hs[j * (N + 1) + i + 1] - h, dy = hs[(j + 1) * (N + 1) + i] - h;
       const shade = Math.max(0.55, Math.min(1.35, 1 + (-dx + dy) / step * 6));

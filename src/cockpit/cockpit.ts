@@ -2,6 +2,7 @@
 // env/BRDF helpers in aircraft.wgsl), adds group 2: control transforms, cockpit uniforms, the panel-art
 // atlas, the live display texture and the HUD texture. Draws before the jet so the canopy glass (drawn by
 // the jet, depth-writing) composites over it from outside.
+import { type Coarse, coarse, drawCoarse } from "../aircraft/lod";
 import { buffer, shader } from "../gpu";
 import { DEPTH_FORMAT, HDR_FORMAT, MSAA, SCENE_PRELUDE } from "../frame";
 import type { Drawable, FrameContext } from "../renderer";
@@ -54,7 +55,9 @@ export class Cockpit implements Drawable {
   hover = -1;
   private lampIdx: { ctl: number; id: string }[] = [];
   private nIdx = 0;
+  private at: number[] = [];
   private glassStart = 0;
+  private lods: Coarse[] = [];
   private vb!: GPUBuffer;
   private ib!: GPUBuffer;
   private ctlBuf!: GPUBuffer;
@@ -100,6 +103,7 @@ export class Cockpit implements Drawable {
     this.nIdx = I.length;
     this.vb = buffer(d, V, GPUBufferUsage.VERTEX);
     this.ib = buffer(d, I, GPUBufferUsage.INDEX);
+    this.lods = coarse(d, V, I, this.glassStart, [0.01, 0.03]);
     this.ctlData = new Float32Array((this.controls.length + 1) * CTL_FLOATS);
     this.ctlBuf = d.createBuffer({ size: this.ctlData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.pitBuf = d.createBuffer({ size: this.pitData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -174,6 +178,7 @@ export class Cockpit implements Drawable {
       if (!this.visible) return;
       pass.setPipeline(this.ownPipe);
       pass.setBindGroup(2, this.group2);
+      if (drawCoarse(pass, this.lods, 0.01)) return;
       pass.setVertexBuffer(0, this.vb);
       pass.setIndexBuffer(this.ib, "uint32");
       pass.drawIndexed(this.glassStart);
@@ -199,7 +204,10 @@ export class Cockpit implements Drawable {
       for (let i = 0; i < 16; i++) cd[k * CTL_FLOATS + i] = mb[i];
       cd.set([lit, hl, 0, 0], k * CTL_FLOATS + 16);
     };
-    put(0, ident());
+    // a control's matrix is worked out again only when it has moved
+    const moved = (k: number, a: number, b = 0) => { if (this.at[2 * k] === a && this.at[2 * k + 1] === b) return false; this.at[2 * k] = a; this.at[2 * k + 1] = b; return true; };
+    const turn = (k: number, p: V3, ax: V3, a: number) => { if (moved(k, a)) put(k, about(p, ax, a)); };
+    if (moved(0, 0)) put(0, ident());
     const lampOn = new Map<string, boolean>();
     const gearDownLocked = jet.surf.gear > 0.995, transit = jet.surf.gear > 0.005 && jet.surf.gear < 0.995;
     const test = st.lights.test;
@@ -215,33 +223,34 @@ export class Cockpit implements Drawable {
 
     this.controls.forEach((def, i) => {
       const k = i + 1;
-      let m = ident();
       const id = def.id;
       if (def.kind === "push") {
         const t = st.time - (st.pushT[id] ?? -9);
         const depth = t < 0.16 ? 0.0028 * Math.sin(Math.min(1, t / 0.16) * Math.PI) : 0;
-        m = trans([-def.axis[0] * depth, -def.axis[1] * depth, -def.axis[2] * depth]);
+        if (moved(k, depth)) put(k, trans([-def.axis[0] * depth, -def.axis[1] * depth, -def.axis[2] * depth]));
       } else if (def.kind === "toggle") {
         const n = def.positions?.length ?? 2, p = st.sw[id] ?? n - 1;
         const spring = id === "MPCD.CRS" || id === "MPCD.HDG";   // centred until flicked
         const tt = spring ? (st.time - (st.pushT[id] ?? -9) < 0.15 ? st.pushDir[id] ?? 1 : 0) : n > 1 ? (p / (n - 1)) * 2 - 1 : 0;
-        m = about(def.pivot, def.axis, follow(`t.${id}`, (tt * (def.throwDeg ?? 24) - (def.restDeg ?? 0)) * D, 40));
+        turn(k, def.pivot, def.axis, follow(`t.${id}`, (tt * (def.throwDeg ?? 24) - (def.restDeg ?? 0)) * D, 40));
       } else if (def.kind === "knob") {
         const n = def.positions?.length ?? 0;
         const v = st.knob[id] ?? (n ? 0 : 0.5);
         const a = n >= 2 ? (v / (n - 1) - 0.5) * 0.9 * Math.PI : -0.75 * Math.PI + 1.5 * Math.PI * (v >= 0 && v <= 1 ? v : ((v % 1) + 1) % 1);
-        m = about(def.pivot, def.axis, -follow(`k.${id}`, a, 30));
-      } else if (id === "GEAR") m = about(def.pivot, def.axis, -42 * D * smooth(gearH));
-      else if (id === "HOOK") m = about(def.pivot, def.axis, 28 * D * hookH);
+        turn(k, def.pivot, def.axis, -follow(`k.${id}`, a, 30));
+      } else if (id === "GEAR") turn(k, def.pivot, def.axis, -42 * D * smooth(gearH));
+      else if (id === "HOOK") turn(k, def.pivot, def.axis, 28 * D * hookH);
       else if (id === "THROTTLE") {
         const a = thr <= 0.75 ? 22 - 36 * (thr / 0.75) : -14 - 10 * ((thr - 0.75) / 0.25);
-        m = about(def.pivot, def.axis, a * D);
+        turn(k, def.pivot, def.axis, a * D);
       } else if (id === "STICK") {
-        m = mmul(about(def.pivot, def.axis2!, -sx * 14 * D), about(def.pivot, def.axis, sy * 13 * D));
-      } else if (id === "WINGFOLD") m = about(def.pivot, def.axis, follow("wfold", (2 - (st.sw[id] ?? 2)) * 40 * D, 20));
-      else if (id === "PEDAL.L") m = trans([ped * 0.04, 0, 0]);
-      else if (id === "PEDAL.R") m = trans([-ped * 0.04, 0, 0]);
-      put(k, m, lampOn.get(id) ? 1 : 0, k - 1 === this.hover ? 1 : 0);
+        const a = -sx * 14 * D, b = sy * 13 * D;
+        if (moved(k, a, b)) put(k, mmul(about(def.pivot, def.axis2!, a), about(def.pivot, def.axis, b)));
+      } else if (id === "WINGFOLD") turn(k, def.pivot, def.axis, follow("wfold", (2 - (st.sw[id] ?? 2)) * 40 * D, 20));
+      else if (id === "PEDAL.L") { if (moved(k, ped)) put(k, trans([ped * 0.04, 0, 0])); }
+      else if (id === "PEDAL.R") { if (moved(k, ped)) put(k, trans([-ped * 0.04, 0, 0])); }
+      else moved(k, 0) && put(k, ident());
+      cd[k * CTL_FLOATS + 16] = lampOn.get(id) ? 1 : 0; cd[k * CTL_FLOATS + 17] = k - 1 === this.hover ? 1 : 0;
     });
     for (const l of this.lampIdx) cd[l.ctl * CTL_FLOATS + 16] = lampOn.get(l.id) ? 1 : 0;
     this.device.queue.writeBuffer(this.ctlBuf, 0, cd);
@@ -284,13 +293,16 @@ export class Cockpit implements Drawable {
     pass.setBindGroup(0, g);
     pass.setBindGroup(1, this.ac.group1);
     pass.setBindGroup(2, this.group2);
+    if (drawCoarse(pass, this.lods, this.ac.detail)) return;
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint32");
     pass.drawIndexed(this.glassStart);
   }
 
   /** HUD combiner: additive symbology + faint reflection, depth-tested, after the scene */
-  drawEmissive(pass: GPURenderPassEncoder, g: GPUBindGroup) {
+  layered = false;
+  drawEmissive(pass: GPURenderPassEncoder, g: GPUBindGroup) { if (!this.layered) this.drawNear(pass, g); }
+  drawNear(pass: GPURenderPassEncoder, g: GPUBindGroup) {
     if (!this.visible || !this.ac.pose) return;
     pass.setPipeline(this.combPipe);
     pass.setBindGroup(0, g);
